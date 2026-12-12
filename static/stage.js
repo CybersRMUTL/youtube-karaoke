@@ -554,7 +554,9 @@ async function applyState(st) {
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
       loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
-      showSongTransition(prevSong ? "จบเพลงแล้ว • เพลงถัดไป" : "กำลังเริ่มเพลง", currentSong);
+      if (prevSong) {
+        showSongTransition("จบเพลงแล้ว • เพลงถัดไป", currentSong);
+      }
     } else {
       videoEl.pause();
       videoEl.removeAttribute("src");
