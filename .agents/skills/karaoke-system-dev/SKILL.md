@@ -80,6 +80,17 @@ Two passes, both needing a finished AI separation:
 ### Static Files & Updates
 - `/static` is served with `Cache-Control: no-cache`; do not use `?v=` cache busting. The state snapshot carries `build` (SHA-1 of static html/js/css). `static/update-banner.js` (`handleServerHello`) shows a yellow "🔄 มีการอัปเดตระบบ" reload button on open tabs when the build changes. A stale `stage.js` once made a fixed bug look unfixed.
 
+### Running the Server (`scripts/karaoke`)
+- `karaoke` (linked once into a PATH folder: `ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke`) works from any folder.
+  - It follows its symlink back to the repo, `cd`s there and execs `.venv/bin/uvicorn app.main:app` on `0.0.0.0:8000`.
+  - `KARAOKE_HOST` / `KARAOKE_PORT` or `--port` / `--port=` override the defaults; extra args go to uvicorn.
+- `karaoke` **restarts**: it first stops the karaoke server listening on that port, then starts a new one. `karaoke stop` only stops it.
+  - It stops only `app.main:app` processes, plus a `--reload` parent: TERM first, KILL after 10 s.
+  - If the port is held by another program, it reports it and exits 1 without touching it.
+- The user's server runs without `--reload`. Python changes take effect only after `karaoke` (the static build banner alone won't load new server code). A restart clears the in-memory queue.
+  - Before telling the user a fix is live, check that the server's start time (`ps -o lstart= -p $(lsof -tiTCP:8000 -sTCP:LISTEN)`) is after the commit. A "still broken" report was once just an unrestarted server.
+  - Don't restart the user's server yourself without asking.
+
 ### Guest Queue Permissions (`app/main.py`, `static/join.js`)
 - Guests may reorder (`POST /api/queue/{queue_id}/reorder`) and delete (`DELETE /api/queue/{queue_id}?is_guest=true&requested_by=...`) **only** their own queued songs when `guest_requests_enabled` is true.
 
@@ -103,5 +114,5 @@ Two passes, both needing a finished AI separation:
    ```bash
    node --check static/control.js && node --check static/stage.js && node --check static/join.js
    ```
-3. For UI or audio changes, run a throwaway server on another port with a test PIN and `KARAOKE_SKIP_AI_WARMUP=1` (the user's own server is on 8000), e.g. `.venv/bin/uvicorn app.main:app --port 8765` with `KARAOKE_ADMIN_PIN=246810`. Log in on `/control`, put a song on stage via `POST /api/queue/add` (`play_now: true`), and check `/control` at 375px and 1280px plus `/stage?debug=1`. Delete any temporary `.claude/launch.json` afterwards.
+3. For UI or audio changes, run a throwaway server on another port (e.g. `KARAOKE_SKIP_AI_WARMUP=1 karaoke --host 127.0.0.1 --port 8766`, then `karaoke stop --port 8766`) with a test PIN and `KARAOKE_SKIP_AI_WARMUP=1` (the user's own server is on 8000), e.g. `.venv/bin/uvicorn app.main:app --port 8765` with `KARAOKE_ADMIN_PIN=246810`. Log in on `/control`, put a song on stage via `POST /api/queue/add` (`play_now: true`), and check `/control` at 375px and 1280px plus `/stage?debug=1`. Delete any temporary `.claude/launch.json` afterwards.
 4. Sound quality (guide level, chorus, vocal cut) can't be judged from tests or the browser: say so and ask the user to listen.
