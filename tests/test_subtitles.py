@@ -1,6 +1,6 @@
 """Tests for karaoke classification and subtitle parsing."""
 
-from app.lyrics_service import clean_song_title, compute_auto_offset_ms, parse_lrc
+from app.lyrics_service import _title_match_score, clean_song_title, compute_auto_offset_ms, parse_lrc
 from app.youtube_service import (
     is_karaoke_video,
     parse_json3_subtitles,
@@ -92,3 +92,9 @@ def test_compute_auto_offset_ms():
     assert compute_auto_offset_ms(lrc_lines, yt_lines, 200, 201) == 0
     # MV has 12s intro -> offset +12000ms
     assert compute_auto_offset_ms(lrc_lines, yt_lines, 212, 200) == 12000
+
+
+def test_title_match_score_prevents_wrong_song():
+    parts = ["18 ฝน - เสือ ธนพล", "18 ฝน", "เสือ ธนพล"]
+    assert _title_match_score(parts, "18 ฝน", "ธนพล อินทฤทธิ์") == 1.0
+    assert _title_match_score(parts, "04 เสือ ธนพล - หัวใจเดียวกัน_01", "เสือ ธนพล") < 0.5

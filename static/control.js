@@ -83,6 +83,9 @@ applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
 const settingsDialog = document.getElementById("settings-dialog");
 const btnOpenSettings = document.getElementById("btn-open-settings");
 const btnOpenSettingsMob = document.getElementById("btn-open-settings-mob");
+const sfxDialog = document.getElementById("sfx-dialog");
+const btnOpenSfx = document.getElementById("btn-open-sfx");
+const btnOpenSfxMob = document.getElementById("btn-open-sfx-mob");
 const mobTabs = document.querySelectorAll("[data-mob-view]");
 
 let roomState = null;
@@ -93,6 +96,8 @@ let lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null
 
 btnOpenSettings?.addEventListener("click", () => settingsDialog.showModal());
 btnOpenSettingsMob?.addEventListener("click", () => settingsDialog.showModal());
+btnOpenSfx?.addEventListener("click", () => sfxDialog.showModal());
+btnOpenSfxMob?.addEventListener("click", () => sfxDialog.showModal());
 
 function popButton(btn) {
   if (!btn) return;

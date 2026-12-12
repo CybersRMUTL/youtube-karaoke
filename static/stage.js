@@ -94,247 +94,46 @@ function showSongTransition(label, song) {
   }, 3800);
 }
 
-function playSfx(effect) {
-  const ctx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
+const sfxBufferCache = new Map();
+
+async function playSfx(effect) {
+  const sfxUrl = `/static/sfx/${encodeURIComponent(effect)}.mp3`;
+  const vol = typeof lastAudioFx.sfx_volume === "number" ? lastAudioFx.sfx_volume : 1.0;
+
+  // Fallback to HTMLAudioElement if Web Audio API isn't unlocked yet
+  if (!audioCtx) {
+    try {
+      const audio = new Audio(sfxUrl);
+      audio.volume = Math.min(1.0, Math.max(0.0, vol));
+      await audio.play();
+    } catch {
+      // ignore autoplay block
+    }
+    return;
   }
-  const dest = masterGain && ctx === audioCtx ? masterGain : ctx.destination;
-  const now = ctx.currentTime;
 
-  // Dedicated SFX bus: Gain -> Compressor so SFX always matches music loudness
-  const sfxBus = ctx.createGain();
-  sfxBus.gain.value = typeof lastAudioFx.sfx_volume === "number" ? lastAudioFx.sfx_volume : 1.0;
+  if (audioCtx.state === "suspended") {
+    await audioCtx.resume().catch(() => {});
+  }
 
-  const sfxComp = ctx.createDynamicsCompressor();
-  sfxComp.threshold.value = -16;
-  sfxComp.knee.value = 6;
-  sfxComp.ratio.value = 6;
-  sfxComp.attack.value = 0.003;
-  sfxComp.release.value = 0.12;
-
-  const sfxMakeup = ctx.createGain();
-  sfxMakeup.gain.value = 1.65;
-
-  sfxBus.connect(sfxComp);
-  sfxComp.connect(sfxMakeup);
-  sfxMakeup.connect(dest);
-
-  const makeNoise = (durSec, decaySec) => {
-    const len = Math.floor(ctx.sampleRate * durSec);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      d[i] = (Math.random() * 2 - 1) * (decaySec ? Math.exp(-i / (ctx.sampleRate * decaySec)) : 1);
+  try {
+    let buffer = sfxBufferCache.get(effect);
+    if (!buffer) {
+      const resp = await fetch(sfxUrl);
+      if (!resp.ok) return;
+      const arr = await resp.arrayBuffer();
+      buffer = await audioCtx.decodeAudioData(arr);
+      sfxBufferCache.set(effect, buffer);
     }
-    return buf;
-  };
-
-  if (effect === "applause") {
-    // Dense crowd applause: 28 overlapping claps + crowd noise bed
-    const bed = ctx.createBufferSource();
-    bed.buffer = makeNoise(1.8, 0.9);
-    const bedBp = ctx.createBiquadFilter();
-    bedBp.type = "bandpass";
-    bedBp.frequency.value = 1600;
-    bedBp.Q.value = 0.7;
-    const bedG = ctx.createGain();
-    bedG.gain.setValueAtTime(0.01, now);
-    bedG.gain.linearRampToValueAtTime(0.65, now + 0.15);
-    bedG.gain.exponentialRampToValueAtTime(0.02, now + 1.8);
-    bed.connect(bedBp);
-    bedBp.connect(bedG);
-    bedG.connect(sfxBus);
-    bed.start(now);
-
-    for (let i = 0; i < 28; i++) {
-      const t = now + (i * 0.055) + Math.random() * 0.03;
-      const src = ctx.createBufferSource();
-      src.buffer = makeNoise(0.11, 0.028);
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.value = 1000 + Math.random() * 1400;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.75, t);
-      g.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(sfxBus);
-      src.start(t);
-    }
-  } else if (effect === "cheer") {
-    // Bright fanfare + crowd roar
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-      const t = now + idx * 0.07;
-      const osc = ctx.createOscillator();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(freq, t);
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = 3200;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.55, t);
-      g.gain.exponentialRampToValueAtTime(0.01, t + 0.7);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.72);
-    });
-  } else if (effect === "drumroll") {
-    // Punchy snare roll + crash cymbal
-    for (let i = 0; i < 18; i++) {
-      const t = now + i * 0.06;
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(190 + i * 4, t);
-      osc.frequency.exponentialRampToValueAtTime(65, t + 0.05);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.45 + i * 0.025, t);
-      g.gain.exponentialRampToValueAtTime(0.01, t + 0.055);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.06);
-    }
-    const crashT = now + 1.12;
-    const crash = ctx.createBufferSource();
-    crash.buffer = makeNoise(1.0, 0.32);
-    const hp = ctx.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.value = 2800;
-    const cg = ctx.createGain();
-    cg.gain.setValueAtTime(0.95, crashT);
-    cg.gain.exponentialRampToValueAtTime(0.01, crashT + 0.95);
-    crash.connect(hp);
-    hp.connect(cg);
-    cg.connect(sfxBus);
-    crash.start(crashT);
-  } else if (effect === "score") {
-    // Bright karaoke score chime
-    [587.33, 739.99, 880, 1174.66, 1479.98].forEach((freq, idx) => {
-      const t = now + idx * 0.08;
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.7, t);
-      g.gain.exponentialRampToValueAtTime(0.01, t + 0.55);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.56);
-    });
-  } else if (effect === "horn") {
-    // Classic DJ Party Airhorn (dual detuned sawtooth bursts)
-    [0, 0.16, 0.34].forEach((offset, idx) => {
-      const t = now + offset;
-      const dur = idx === 2 ? 0.55 : 0.12;
-      [349.23, 466.16, 698.46].forEach((freq) => {
-        const osc = ctx.createOscillator();
-        osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(freq * 0.96, t);
-        osc.frequency.linearRampToValueAtTime(freq, t + 0.04);
-        const lp = ctx.createBiquadFilter();
-        lp.type = "lowpass";
-        lp.frequency.value = 2800;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.45, t);
-        g.gain.exponentialRampToValueAtTime(0.01, t + dur);
-        osc.connect(lp);
-        lp.connect(g);
-        g.connect(sfxBus);
-        osc.start(t);
-        osc.stop(t + dur + 0.02);
-      });
-    });
-  } else if (effect === "bell") {
-    // Contest "Pass!" bright double bell
-    [1046.5, 1318.5].forEach((freq, idx) => {
-      const t = now + idx * 0.18;
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.85, t);
-      g.gain.exponentialRampToValueAtTime(0.005, t + 0.8);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.82);
-    });
-  } else if (effect === "buzzer") {
-    // Game-show funny buzzer
-    [130.81, 138.59].forEach((freq) => {
-      const osc = ctx.createOscillator();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(freq, now);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.65, now);
-      g.gain.exponentialRampToValueAtTime(0.01, now + 0.65);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(now);
-      osc.stop(now + 0.67);
-    });
-  } else if (effect === "laugh") {
-    // Playful comedy "wah-wah-wah-waaah"
-    [
-      { f: 392, t: 0, d: 0.18 },
-      { f: 370, t: 0.2, d: 0.18 },
-      { f: 349, t: 0.4, d: 0.18 },
-      { f: 330, t: 0.6, d: 0.55 },
-    ].forEach(({ f, t, d }) => {
-      const osc = ctx.createOscillator();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(f, now + t);
-      if (d > 0.3) osc.frequency.linearRampToValueAtTime(f * 0.9, now + t + d);
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = 1800;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.6, now + t);
-      g.gain.exponentialRampToValueAtTime(0.01, now + t + d);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(sfxBus);
-      osc.start(now + t);
-      osc.stop(now + t + d + 0.02);
-    });
-  } else if (effect === "wow") {
-    // Sparkly rising shimmer
-    [523.25, 659.25, 783.99, 987.77, 1318.5, 1567.98].forEach((freq, idx) => {
-      const t = now + idx * 0.055;
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.65, t);
-      g.gain.exponentialRampToValueAtTime(0.005, t + 0.65);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.67);
-    });
-  } else if (effect === "countdown") {
-    // 3 - 2 - 1 - GO!
-    [
-      { f: 440, t: 0, d: 0.15 },
-      { f: 440, t: 0.45, d: 0.15 },
-      { f: 440, t: 0.9, d: 0.15 },
-      { f: 880, t: 1.35, d: 0.45 },
-    ].forEach(({ f, t, d }) => {
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(f, now + t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.85, now + t);
-      g.gain.exponentialRampToValueAtTime(0.01, now + t + d);
-      osc.connect(g);
-      g.connect(sfxBus);
-      osc.start(now + t);
-      osc.stop(now + t + d + 0.02);
-    });
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    const gainNode = audioCtx.createGain();
+    gainNode.gain.value = vol;
+    src.connect(gainNode);
+    gainNode.connect(masterGain || audioCtx.destination);
+    src.start(0);
+  } catch {
+    // ignore decode/playback errors
   }
 }
 

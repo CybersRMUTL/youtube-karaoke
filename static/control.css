@@ -256,6 +256,7 @@ body {
 
 @media (min-width: 1100px) {
   .mobile-tabs,
+  .mob-only-actions,
   .mob-only-settings {
     display: none;
   }
@@ -272,14 +273,13 @@ body {
   }
   .deck-column {
     min-block-size: 0;
+    overflow-y: auto;
+    padding-right: 0.25rem;
   }
   .qr-card-panel {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    min-block-size: 0;
-    overflow-y: auto;
   }
   .scroll-list {
     flex: 1 1 auto;
@@ -658,56 +658,75 @@ input[type="range"] {
   color: var(--accent-text);
 }
 
-/* Party Soundboard Bar */
-.sfx-section {
-  margin-top: 0.55rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--border);
+/* Dedicated SFX Modal */
+.sfx-dialog {
+  inline-size: min(94vw, 720px);
+}
+
+.sfx-modal-body {
+  padding: 1.25rem 1.35rem;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 1rem;
+  overflow-y: auto;
+  max-block-size: calc(90dvh - 66px);
 }
 
-.sfx-head {
+.sfx-controls-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.sfx-vol-wrap {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.sfx-vol-wrap input[type="range"] {
-  inline-size: 92px;
-}
-
-.sfx-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.32rem;
-}
-
-.sfx-btn {
-  font-size: 0.75rem;
-  padding: 0.24rem 0.52rem;
-  min-block-size: 28px;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 14px;
   background: var(--surface);
-  border-color: var(--accent-border);
+  border: 1px solid var(--border);
 }
 
-.sfx-btn.sfx-score {
+.sfx-vol-modal {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.sfx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+  gap: 0.7rem;
+}
+
+.sfx-big-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 84px;
+  padding: 0.75rem 0.5rem;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.sfx-ico {
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.sfx-big-btn.sfx-score {
   background: var(--peach-soft);
   color: var(--peach-text);
   border-color: #fed7aa;
+}
+
+.mob-only-actions {
+  display: flex;
+  gap: 0.4rem;
 }
 
 /* Deck Tabs */
@@ -932,34 +951,43 @@ input[type="range"] {
 /* QR Tab */
 .qr-panel-body {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  text-align: center;
-  gap: 0.65rem;
-  padding: 0.4rem;
+  gap: 0.85rem;
 }
 
 .qr-box {
-  padding: 0.65rem;
-  border-radius: 16px;
+  padding: 0.45rem;
+  border-radius: 14px;
   background: #ffffff;
   border: 2px solid var(--accent-border);
   display: inline-flex;
+  flex-shrink: 0;
+}
+
+.qr-info-col {
+  flex: 1 1 180px;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
 }
 
 .qr-desc {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   color: var(--muted);
-  max-inline-size: 320px;
+  text-align: left;
 }
 
 .qr-url {
-  padding: 0.4rem 0.8rem;
-  border-radius: 10px;
+  padding: 0.3rem 0.65rem;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--accent-text);
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
 

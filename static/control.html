@@ -19,6 +19,9 @@
         <button type="button" class="theme-dot" data-theme-pick="mint" title="มิ้นท์พาสเทล" aria-label="ธีมมิ้นท์พาสเทล"></button>
         <button type="button" class="theme-dot" data-theme-pick="peach" title="พีชพาสเทล" aria-label="ธีมพีชพาสเทล"></button>
       </div>
+      <button type="button" class="btn-secondary settings-trigger" id="btn-open-sfx">
+        🎉 เอฟเฟกต์
+      </button>
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-settings">
         ⚙ ตั้งค่าเสียง &amp; ซับ
       </button>
@@ -129,50 +132,32 @@
             <button type="button" class="icon-btn" id="btn-key-up" aria-label="เพิ่มคีย์ 1">+</button>
           </div>
         </div>
-
-        <div class="sfx-section">
-          <div class="sfx-head">
-            <span class="key-bar-label">เอฟเฟกต์ปาร์ตี้ (10 เสียง):</span>
-            <button type="button" class="preset-btn active" id="btn-toggle-auto-score" aria-pressed="true">
-              🏆 คะแนนอัตโนมัติ: เปิด
-            </button>
-            <div class="sfx-vol-wrap">
-              <label for="sfx-volume-slider">🔊 ดังเอฟเฟกต์</label>
-              <input type="range" id="sfx-volume-slider" min="0" max="1.5" step="0.05" value="1">
-            </div>
-          </div>
-          <div class="sfx-bar" role="group" aria-label="เอฟเฟกต์ปาร์ตี้">
-            <button type="button" class="sfx-btn" data-sfx="applause">👏 ปรบมือ</button>
-            <button type="button" class="sfx-btn" data-sfx="cheer">🎉 เชียร์</button>
-            <button type="button" class="sfx-btn" data-sfx="drumroll">🥁 กลองรัว</button>
-            <button type="button" class="sfx-btn" data-sfx="horn">📯 แตรปาร์ตี้</button>
-            <button type="button" class="sfx-btn" data-sfx="bell">🔔 ระฆังผ่าน</button>
-            <button type="button" class="sfx-btn" data-sfx="wow">🤩 ว้าว</button>
-            <button type="button" class="sfx-btn" data-sfx="laugh">😂 เสียงฮา</button>
-            <button type="button" class="sfx-btn" data-sfx="buzzer">❌ ตกรอบ</button>
-            <button type="button" class="sfx-btn" data-sfx="countdown">⏱ นับถอยหลัง</button>
-            <button type="button" class="sfx-btn sfx-score" data-sfx="score">🏆 ให้คะแนน</button>
-          </div>
-        </div>
       </section>
 
       <!-- Direct Guest QR Panel (No tabs needed) -->
       <section class="panel qr-card-panel" id="panel-fx" aria-labelledby="qr-heading">
         <div class="panel-head">
           <h2 id="qr-heading">QR ขอเพลง (Guest)</h2>
-          <button type="button" class="btn-secondary mob-only-settings" id="btn-open-settings-mob">
-            ⚙ ตั้งค่าเสียง &amp; ซับ
-          </button>
+          <div class="mob-only-actions">
+            <button type="button" class="btn-secondary mob-only-settings" id="btn-open-sfx-mob">
+              🎉 เอฟเฟกต์
+            </button>
+            <button type="button" class="btn-secondary mob-only-settings" id="btn-open-settings-mob">
+              ⚙ ตั้งค่า
+            </button>
+          </div>
         </div>
         <div class="qr-panel-body">
-          <button type="button" class="btn-toggle active" id="btn-toggle-guest" aria-pressed="true">
-            ระบบขอเพลงจาก Guest: เปิดอยู่
-          </button>
           <div class="qr-box" id="ctrl-qr-box">
-            <img src="/api/qr.svg?target=join" alt="QR Code สำหรับมือถือสแกนขอเพลง" width="150" height="150">
+            <img src="/api/qr.svg?target=join" alt="QR Code สำหรับมือถือสแกนขอเพลง" width="104" height="104">
           </div>
-          <p class="qr-desc" id="ctrl-qr-desc">ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย</p>
-          <code class="qr-url" id="qr-join-url">Loading...</code>
+          <div class="qr-info-col">
+            <button type="button" class="btn-toggle active" id="btn-toggle-guest" aria-pressed="true">
+              ระบบขอเพลงจาก Guest: เปิดอยู่
+            </button>
+            <p class="qr-desc" id="ctrl-qr-desc">ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย</p>
+            <code class="qr-url" id="qr-join-url">Loading...</code>
+          </div>
         </div>
       </section>
     </div>
@@ -302,6 +287,71 @@
           </div>
         </div>
       </section>
+    </div>
+  </dialog>
+
+  <!-- Dedicated Party Soundboard Dialog -->
+  <dialog id="sfx-dialog" class="settings-dialog sfx-dialog" closedby="any" aria-labelledby="sfx-dialog-title">
+    <div class="dialog-header">
+      <h2 id="sfx-dialog-title">🎉 เอฟเฟกต์ปาร์ตี้ &amp; ให้คะแนน</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่างเอฟเฟกต์">✕ ปิด</button>
+      </form>
+    </div>
+
+    <div class="sfx-modal-body">
+      <div class="sfx-controls-row">
+        <button type="button" class="btn-toggle active" id="btn-toggle-auto-score" aria-pressed="true">
+          🏆 คะแนนอัตโนมัติก่อนจบเพลง: เปิด
+        </button>
+        <div class="sfx-vol-modal">
+          <label for="sfx-volume-slider">🔊 ความดังเสียงเอฟเฟกต์</label>
+          <input type="range" id="sfx-volume-slider" min="0" max="1.5" step="0.05" value="1">
+        </div>
+      </div>
+
+      <div class="sfx-grid" role="group" aria-label="เอฟเฟกต์ปาร์ตี้ 10 เสียง">
+        <button type="button" class="sfx-big-btn" data-sfx="applause">
+          <span class="sfx-ico">👏</span>
+          <span>ปรบมือ</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="cheer">
+          <span class="sfx-ico">🎉</span>
+          <span>เชียร์</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="drumroll">
+          <span class="sfx-ico">🥁</span>
+          <span>กลองรัว</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="horn">
+          <span class="sfx-ico">📯</span>
+          <span>แตรปาร์ตี้</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="bell">
+          <span class="sfx-ico">🔔</span>
+          <span>ระฆังผ่าน</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="wow">
+          <span class="sfx-ico">🤩</span>
+          <span>ว้าว</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="laugh">
+          <span class="sfx-ico">😂</span>
+          <span>เสียงฮา</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="buzzer">
+          <span class="sfx-ico">❌</span>
+          <span>ตกรอบ</span>
+        </button>
+        <button type="button" class="sfx-big-btn" data-sfx="countdown">
+          <span class="sfx-ico">⏱</span>
+          <span>นับถอยหลัง</span>
+        </button>
+        <button type="button" class="sfx-big-btn sfx-score" data-sfx="score">
+          <span class="sfx-ico">🏆</span>
+          <span>ให้คะแนน</span>
+        </button>
+      </div>
     </div>
   </dialog>
 
