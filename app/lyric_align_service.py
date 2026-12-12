@@ -47,6 +47,9 @@ MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung 
 _COMBINING = set("ัิีึืุู็่้๊๋์ํ")
 
 _model_lock = threading.Lock()
+# transformers' lazy imports break when two threads import it for the first time at once
+# (e.g. Stage and Control asking for subtitles together), so all imports go through this.
+_import_lock = threading.Lock()
 _model: Any = None
 _vocab: dict[str, int] | None = None
 _device = "cpu"
@@ -71,8 +74,9 @@ def _load_model() -> tuple[Any, dict[str, int]]:
     global _model, _vocab, _device
     with _model_lock:
         if _model is None:
-            import torch
-            from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2ForCTC
+            with _import_lock:
+                import torch
+                from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2ForCTC
 
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
             _device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -88,9 +92,11 @@ def get_vocab() -> dict[str, int]:
     """Model vocabulary (character -> index), from the tokenizer files only."""
     global _vocab
     if _vocab is None:
-        from transformers import Wav2Vec2CTCTokenizer
+        with _import_lock:
+            if _vocab is None:
+                from transformers import Wav2Vec2CTCTokenizer
 
-        _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
+                _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
     return _vocab
 
 
