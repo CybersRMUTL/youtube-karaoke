@@ -594,8 +594,23 @@ button.is-popped {
 /* Now Playing */
 .np-badges {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.35rem;
+}
+
+/* Keep the title on one line; badges move under it when space runs out. */
+.np-panel .panel-head {
+  flex-wrap: wrap;
+}
+
+.np-panel .panel-head h2 {
+  white-space: nowrap;
+}
+
+.np-badges > * {
+  white-space: nowrap;
 }
 
 .empty-msg {
@@ -649,27 +664,88 @@ input[type="range"] {
   accent-color: var(--accent-strong);
 }
 
+/* Now Playing controls: fixed grid so buttons line up at every width */
+.np-controls {
+  container-type: inline-size;
+}
+
 .quick-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
   gap: 0.45rem;
   margin-top: 0.6rem;
 }
 
-.quick-bar .btn-toggle {
-  margin-left: auto;
+.transport {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 0.45rem;
 }
 
-/* Easy Key Presets Bar */
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.transport > button,
+.mode-grid > button {
+  inline-size: 100%;
+  min-inline-size: 0;
+  justify-content: center;
+  text-align: center;
+  padding-inline: 0.45rem;
+  /* Wrap rather than truncate: the on/off state must always be readable. */
+  overflow-wrap: anywhere;
+}
+
 .key-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "label presets fine";
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   margin-top: 0.6rem;
   padding-top: 0.6rem;
   border-top: 1px solid var(--border);
+}
+
+.key-bar-label {
+  grid-area: label;
+}
+
+.key-presets {
+  grid-area: presets;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.key-presets .preset-btn {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.key-fine {
+  grid-area: fine;
+}
+
+/* Wide panel: all four mode buttons on one row */
+@container (min-width: 620px) {
+  .mode-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Narrow panel: label + fine stepper on top, presets full width below */
+@container (max-width: 459px) {
+  .key-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "label fine"
+      "presets presets";
+  }
 }
 
 .key-bar-label {
@@ -693,7 +769,6 @@ input[type="range"] {
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
-  margin-left: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;

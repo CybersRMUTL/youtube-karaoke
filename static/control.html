@@ -181,32 +181,40 @@
           <span id="time-duration">0:00</span>
         </div>
 
-        <div class="quick-bar">
-          <button type="button" class="btn-primary" id="btn-play-pause">▶ เล่น / หยุด</button>
-          <button type="button" class="btn-secondary" id="btn-next">⏭ ถัดไป</button>
-          <button type="button" class="btn-toggle" id="btn-vocal-cut" aria-pressed="false">
-            ตัดเสียงร้อง: ปิด
-          </button>
-          <button type="button" class="btn-toggle" id="btn-guide-vocal" aria-pressed="false">
-            🎙 ลดเสียงร้อง: ปิด
-          </button>
-          <button type="button" class="btn-toggle active" id="btn-toggle-subs" aria-pressed="true">
-            ซับ: เปิด
-          </button>
-          <button type="button" class="btn-toggle" id="btn-listen-mode" aria-pressed="false" title="โหมดฟังเพลง: เปิดเสียงนักร้องเต็มรูปแบบ + ปรับปรุงเสียง Enhanced">
-            🎧 ฟังเพลง: ปิด
-          </button>
-        </div>
+        <div class="np-controls">
+          <div class="quick-bar">
+            <div class="transport">
+              <button type="button" class="btn-primary" id="btn-play-pause">▶ เล่น / หยุด</button>
+              <button type="button" class="btn-secondary" id="btn-next">⏭ ถัดไป</button>
+            </div>
+            <div class="mode-grid" role="group" aria-label="โหมดเสียงร้องและซับ">
+              <button type="button" class="btn-toggle" id="btn-vocal-cut" aria-pressed="false">
+                ตัดเสียงร้อง: ปิด
+              </button>
+              <button type="button" class="btn-toggle" id="btn-guide-vocal" aria-pressed="false">
+                🎙 ลดเสียงร้อง: ปิด
+              </button>
+              <button type="button" class="btn-toggle active" id="btn-toggle-subs" aria-pressed="true">
+                ซับ: เปิด
+              </button>
+              <button type="button" class="btn-toggle" id="btn-listen-mode" aria-pressed="false">
+                🎧 ฟังเพลง: ปิด
+              </button>
+            </div>
+          </div>
 
-        <div class="key-bar" role="group" aria-label="ปรับคีย์เพลง">
-          <span class="key-bar-label">คีย์:</span>
-          <button type="button" class="preset-btn" data-key-preset="-4">คีย์ผู้ชาย (−4)</button>
-          <button type="button" class="preset-btn active" data-key-preset="0">ปกติ (0)</button>
-          <button type="button" class="preset-btn" data-key-preset="4">คีย์ผู้หญิง (+4)</button>
-          <div class="key-fine">
-            <button type="button" class="icon-btn" id="btn-key-down" aria-label="ลดคีย์ 1">−</button>
-            <span class="key-val" id="key-readout">0</span>
-            <button type="button" class="icon-btn" id="btn-key-up" aria-label="เพิ่มคีย์ 1">+</button>
+          <div class="key-bar" role="group" aria-label="ปรับคีย์เพลง">
+            <span class="key-bar-label">คีย์:</span>
+            <div class="key-presets">
+              <button type="button" class="preset-btn" data-key-preset="-4">ผู้ชาย (−4)</button>
+              <button type="button" class="preset-btn active" data-key-preset="0">ปกติ (0)</button>
+              <button type="button" class="preset-btn" data-key-preset="4">ผู้หญิง (+4)</button>
+            </div>
+            <div class="key-fine">
+              <button type="button" class="icon-btn" id="btn-key-down" aria-label="ลดคีย์ 1">−</button>
+              <span class="key-val" id="key-readout">0</span>
+              <button type="button" class="icon-btn" id="btn-key-up" aria-label="เพิ่มคีย์ 1">+</button>
+            </div>
           </div>
         </div>
       </section>
