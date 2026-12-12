@@ -569,6 +569,18 @@ button.is-popped {
   color: var(--peach-text);
 }
 
+.badge.nosub {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid currentColor;
+}
+
+.badge.pending {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed currentColor;
+}
+
 .badge.req {
   background: var(--accent-soft);
   color: var(--accent-text);

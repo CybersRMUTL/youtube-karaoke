@@ -303,13 +303,22 @@ async def search_lrclib(
             }
         )
 
-    # Never return an unrelated song: the title must match, or (when the title can't be
-    # compared, e.g. a romanised track name) the artist and the length must both match.
+    # Never return an unrelated song: the title must match. Only when the titles can't be
+    # compared (Thai title vs. a romanised track name) may artist + exact length stand in;
+    # within one script, a prolific artist easily has another song of the same length.
+    def _thai(text: str) -> bool:
+        return any("\u0e00" <= ch <= "\u0e7f" for ch in text)
+
+    query_thai = any(_thai(p) for p in query_parts)
     candidates = [
         c
         for c in candidates
         if c["title_score"] >= 0.5
-        or (c["artist_score"] >= 0.75 and c["duration_match"] == "exact")
+        or (
+            c["artist_score"] >= 0.75
+            and c["duration_match"] == "exact"
+            and _thai(_track_title_only(c["track_name"])) != query_thai
+        )
     ]
 
     candidates.sort(

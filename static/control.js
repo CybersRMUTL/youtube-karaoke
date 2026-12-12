@@ -296,6 +296,7 @@ function renderState(st) {
     lrcSourceBadge.className = "badge";
   }
 
+  subtitleStatus = st.subtitle_status || {};
   renderQueue(st.queue || []);
   if (lastSearchData) {
     renderSearchResults(lastSearchData);
@@ -343,6 +344,7 @@ function buildSongRow(
     draggableHandle = false,
     inQueue = false,
     onToggleMode = null,
+    lyricsBadge = false,
     actions = [],
   }
 ) {
@@ -396,6 +398,9 @@ function buildSongRow(
   }
   meta.appendChild(badge);
 
+  const sb = showRequester ? subtitleBadge(song) : lyricsBadge ? searchLyricsBadge(song) : null;
+  if (sb) meta.appendChild(sb);
+
   if (showRequester) {
     const reqBadge = document.createElement("span");
     reqBadge.className = "badge req";
@@ -434,6 +439,67 @@ function makeButton({ text, className = "", ariaLabel = "", disabled = false, on
     onClick(e, btn);
   });
   return btn;
+}
+
+// video_id -> what subtitles the server found ("synced" | "lrc" | "yt" | "auto" | "none").
+let subtitleStatus = {};
+const SUBTITLE_BADGES = {
+  synced: { text: "ซับ ✓ ตรงเสียง", cls: "badge" },
+  lrc: { text: "มีซับ", cls: "badge" },
+  yt: { text: "มีซับ (YouTube)", cls: "badge" },
+  auto: { text: "ซับอัตโนมัติ", cls: "badge sub" },
+  none: { text: "ไม่มีซับ", cls: "badge nosub" },
+};
+
+// Search results: video_id -> lyric status from /api/lyrics/check.
+const searchLyrics = {};
+
+async function checkSearchLyrics(results) {
+  const songs = results
+    .filter((s) => !s.is_karaoke && !(s.video_id in searchLyrics))
+    .map(({ video_id, title, channel, duration }) => ({ video_id, title, channel, duration }));
+  if (songs.length === 0) return;
+  songs.forEach((s) => (searchLyrics[s.video_id] = null)); // in flight
+  try {
+    const resp = await fetch("/api/lyrics/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs }),
+    });
+    if (!resp.ok) throw new Error(String(resp.status));
+    Object.assign(searchLyrics, (await resp.json()).status || {});
+  } catch {
+    songs.forEach((s) => delete searchLyrics[s.video_id]);
+    return;
+  }
+  if (lastSearchData) renderSearchResults(lastSearchData, { recheck: false });
+}
+
+function searchLyricsBadge(song) {
+  if (song.is_karaoke) return null;
+  const kind = subtitleStatus[song.video_id] || searchLyrics[song.video_id];
+  const el = document.createElement("span");
+  if (!kind) {
+    el.className = "badge pending";
+    el.textContent = "เช็กเนื้อเพลง…";
+  } else if (kind === "none") {
+    el.className = "badge nosub";
+    el.textContent = "ไม่พบเนื้อเพลง";
+  } else {
+    el.className = "badge";
+    el.textContent = kind === "auto" ? "ซับอัตโนมัติ" : "มีเนื้อเพลง";
+  }
+  return el;
+}
+
+function subtitleBadge(song) {
+  // Karaoke-version videos carry their own lyrics on screen.
+  if (song.is_karaoke) return null;
+  const info = SUBTITLE_BADGES[subtitleStatus[song.video_id]];
+  const el = document.createElement("span");
+  el.className = info ? info.cls : "badge pending";
+  el.textContent = info ? info.text : "เช็กซับ…";
+  return el;
 }
 
 function renderQueue(queue) {
@@ -497,7 +563,7 @@ function renderQueue(queue) {
   });
 }
 
-function renderSearchResults(data) {
+function renderSearchResults(data, { recheck = true } = {}) {
   lastSearchData = data;
   const results = data.results || [];
   const queuedIds = getQueuedVideoIds();
@@ -537,8 +603,9 @@ function renderSearchResults(data) {
         onClick: () => openPlaylistPicker(song),
       }),
     ];
-    resultsList.appendChild(buildSongRow(song, { inQueue, actions }));
+    resultsList.appendChild(buildSongRow(song, { inQueue, actions, lyricsBadge: true }));
   });
+  if (recheck) checkSearchLyrics(results);
 }
 
 searchForm.addEventListener("submit", async (e) => {
@@ -726,6 +793,10 @@ async function refreshSubtitleMeta(videoId, lrcId) {
         lrcSourceBadge.textContent = "LRCLIB (เทียบเวลา)";
         lrcSourceBadge.className = "badge";
       }
+    } else if (data.source === "description") {
+      // Official channel's own lyrics from the video description, timed by listening.
+      lrcSourceBadge.textContent = "เนื้อเพลงจากช่องทางการ";
+      lrcSourceBadge.className = "badge";
     } else if (data.source === "youtube_manual") {
       lrcSourceBadge.textContent = "YouTube ซับแท้";
       lrcSourceBadge.className = "badge";

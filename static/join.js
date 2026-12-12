@@ -196,7 +196,31 @@ updateGateVisibility();
   }
 }
 
-function renderResults(results) {
+// video_id -> lyric status for search results ("lrc" | "none" | ... ; null while checking).
+const searchLyrics = {};
+
+async function checkSearchLyrics(results) {
+  const songs = results
+    .filter((s) => !s.is_karaoke && !(s.video_id in searchLyrics))
+    .map(({ video_id, title, channel, duration }) => ({ video_id, title, channel, duration }));
+  if (songs.length === 0) return;
+  songs.forEach((s) => (searchLyrics[s.video_id] = null));
+  try {
+    const resp = await fetch("/api/lyrics/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs }),
+    });
+    if (!resp.ok) throw new Error(String(resp.status));
+    Object.assign(searchLyrics, (await resp.json()).status || {});
+  } catch {
+    songs.forEach((s) => delete searchLyrics[s.video_id]);
+    return;
+  }
+  if (lastSearchResults) renderResults(lastSearchResults, false);
+}
+
+function renderResults(results, recheck = true) {
   lastSearchResults = results;
   const queuedIds = getQueuedVideoIds();
   resultsEl.innerHTML = "";
@@ -231,7 +255,15 @@ function renderResults(results) {
     badge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
     const dur = document.createElement("span");
     dur.textContent = song.duration_text;
-    meta.append(badge, dur);
+    meta.append(badge);
+    if (!song.is_karaoke) {
+      const kind = (lastState?.subtitle_status || {})[song.video_id] || searchLyrics[song.video_id];
+      const lb = document.createElement("span");
+      lb.className = !kind ? "badge pending" : kind === "none" ? "badge nosub" : "badge";
+      lb.textContent = !kind ? "เช็กเนื้อเพลง…" : kind === "none" ? "ไม่พบเนื้อเพลง" : "มีเนื้อเพลง";
+      meta.append(lb);
+    }
+    meta.append(dur);
     info.append(title, meta);
 
     const btn = document.createElement("button");
@@ -243,6 +275,7 @@ function renderResults(results) {
     li.append(img, info, btn);
     resultsEl.appendChild(li);
   });
+  if (recheck) checkSearchLyrics(results);
 }
 
 function renderState(st) {
@@ -341,7 +374,16 @@ updateGateVisibility();
     req.textContent = isMine ? `โดย ${item.requested_by} (ของคุณ)` : `โดย ${item.requested_by || "Host"}`;
     const dur = document.createElement("span");
     dur.textContent = item.duration_text;
-    meta.append(req, dur);
+    meta.append(req);
+    // Karaoke-version videos carry their own lyrics; for the rest, say if there are subs.
+    const subKind = item.is_karaoke ? null : (st.subtitle_status || {})[item.video_id];
+    if (subKind) {
+      const sb = document.createElement("span");
+      sb.className = subKind === "none" ? "badge nosub" : "badge";
+      sb.textContent = subKind === "none" ? "ไม่มีซับ" : subKind === "auto" ? "ซับอัตโนมัติ" : "มีซับ";
+      meta.append(sb);
+    }
+    meta.append(dur);
     info.append(title, meta);
 
     li.append(numEl, img, info);

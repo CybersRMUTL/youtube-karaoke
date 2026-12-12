@@ -404,3 +404,128 @@ def test_lrclib_keeps_romanised_title_when_artist_and_length_match(monkeypatch):
         search_lrclib("พงษ์สิทธิ์ คำภีร์ - หนุ่มน้อย", target_duration=309, target_artist="พงษ์สิทธิ์ คำภีร์")
     )
     assert [r["id"] for r in results] == [404]
+
+
+def test_lrclib_never_swaps_in_another_song_of_the_same_length(monkeypatch):
+    async def fake_query_lrclib(q, client):
+        return [
+            {
+                "id": 505,
+                "trackName": "เหงา...ไม่เข้าใจ",
+                "artistName": "คาราบาว",
+                "duration": 289,
+                "syncedLyrics": "[00:05.00]other song",
+            },
+        ]
+
+    monkeypatch.setattr(lyrics_service, "_query_lrclib", fake_query_lrclib)
+    results = asyncio.run(
+        search_lrclib("คาราบาว - หลงวัฒน์ (คอนเสิร์ต 35 ปี)", target_duration=288, target_artist="คาราบาว")
+    )
+    assert results == []
+
+
+def test_cache_pruning_keeps_songs_in_the_room(monkeypatch, tmp_path):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_MAX_CACHE_FILES", 2)
+    monkeypatch.setattr("app.ai_vocal_service.remove_ai_cache", lambda _v: None)
+    import os, time as _t
+
+    for i, vid in enumerate(["queued00001", "oldsong0001", "played00001"]):
+        p = tmp_path / f"{vid}.mp4"
+        p.write_bytes(b"x")
+        os.utime(p, (_t.time() - 100 + i, _t.time() - 100 + i))
+    monkeypatch.setattr(ys, "_cache_protector", lambda: {"queued00001"})
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def download(self, urls):
+            (tmp_path / "newsong0001.part.mp4").write_bytes(b"y")
+
+    monkeypatch.setattr(ys.yt_dlp, "YoutubeDL", FakeYDL)
+    ys._download_media_sync("newsong0001", tmp_path / "newsong0001.mp4")
+    left = sorted(p.stem for p in tmp_path.glob("*.mp4"))
+    # Oldest unprotected files go first; the queued song stays although it is the oldest.
+    assert left == ["newsong0001", "queued00001"]
+
+
+def test_description_lyrics_skip_blurbs_credits_and_links():
+    from app.youtube_service import description_lyric_lines, is_official_channel
+
+    desc = """"เพลงดัง" บทเพลงจากศิลปินขวัญใจ
+【เนื้อเพลง】
+เขาเดินเข้าออก ในซอยทุกวัน
+เพื่อนฝูงทุกคนต่างรักใคร่เขา
+
+ทุกๆตอนเช้า แต่งตัวไปเรียน
+
+คำร้อง : ใครสักคน
+ทำนอง/เรียบเรียง: อีกคน
+ติดตามได้ที่ https://example.com
+#เพลงไทย
+Spotify: https://example.com/x
+"""
+    lines = description_lyric_lines(desc)
+    texts = [t for t, _p in lines]
+    assert texts[1:] == [
+        "เขาเดินเข้าออก ในซอยทุกวัน",
+        "เพื่อนฝูงทุกคนต่างรักใคร่เขา",
+        "ทุกๆตอนเช้า แต่งตัวไปเรียน",
+    ]
+    # Paragraphs: the blurb and first verse share one, the next verse has its own.
+    paras = [p for _t, p in lines]
+    assert paras[1] == paras[2] < paras[3]
+    assert is_official_channel({"channel": "Carabao Official"})
+    assert is_official_channel({"channel": "Someone", "channel_is_verified": True})
+    assert not is_official_channel({"channel": "Lyrics Fan 99 Thai"})
+
+
+def test_description_lyrics_write_out_repeated_choruses():
+    from app.youtube_service import description_lyric_lines
+
+    desc = """Lyrics
+
+ท่อนแรกบรรทัดหนึ่ง
+ท่อนแรกบรรทัดสอง
+
+* ก่อนฮุคบรรทัดหนึ่ง
+ก่อนฮุคบรรทัดสอง
+
+** ฮุคบรรทัดหนึ่ง
+ฮุคบรรทัดสอง
+
+ท่อนสองบรรทัดหนึ่ง
+
+( * , ** )
+
+สะพานบรรทัดหนึ่ง
+
+(ซ้ำ ** x2)
+#เพลงไทย
+"""
+    lines = description_lyric_lines(desc)
+    assert [t for t, _p in lines] == [
+        "ท่อนแรกบรรทัดหนึ่ง", "ท่อนแรกบรรทัดสอง",
+        "ก่อนฮุคบรรทัดหนึ่ง", "ก่อนฮุคบรรทัดสอง",
+        "ฮุคบรรทัดหนึ่ง", "ฮุคบรรทัดสอง",
+        "ท่อนสองบรรทัดหนึ่ง",
+        "ก่อนฮุคบรรทัดหนึ่ง", "ก่อนฮุคบรรทัดสอง",
+        "ฮุคบรรทัดหนึ่ง", "ฮุคบรรทัดสอง",
+        "สะพานบรรทัดหนึ่ง",
+        "ฮุคบรรทัดหนึ่ง", "ฮุคบรรทัดสอง",
+        "ฮุคบรรทัดหนึ่ง", "ฮุคบรรทัดสอง",
+    ]
+    # Each repeated chorus is its own paragraph, so each is kept only if it is sung.
+    paras = [p for _t, p in lines]
+    assert paras[7] == paras[8] != paras[9] == paras[10]
+    assert paras[12] != paras[14]

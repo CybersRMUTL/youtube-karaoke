@@ -46,8 +46,10 @@ from app.youtube_service import (
     ensure_media_cached,
     get_subtitles,
     invalidate_subtitles,
+    is_media_cached,
     prefetch_media,
     search_songs,
+    set_cache_protector,
     set_alignment_requester,
     validate_video_id,
 )
@@ -61,14 +63,17 @@ async def lifespan(_app: FastAPI):
     # The AI worker always processes the song on stage first.
     set_priority_provider(state.current_playhead)
     set_alignment_requester(_request_lyric_alignment)
+    set_cache_protector(lambda: set(state.room_video_ids()))
     if not os.environ.get("KARAOKE_SKIP_AI_WARMUP"):
         asyncio.get_running_loop().create_task(warm_up())
+    watcher = asyncio.get_running_loop().create_task(_keep_room_ready())
     pin = get_host_pin()
     print(f"\n{'=' * 54}")
     print(f"  [HOST CONTROL PIN] : {pin}")
     print("  (กำหนดเองได้ผ่าน env: KARAOKE_ADMIN_PIN=...)")
     print(f"{'=' * 54}\n", flush=True)
     yield
+    watcher.cancel()
 
 
 app = FastAPI(title="YouTube Karaoke System", version="1.0.0", lifespan=lifespan)
@@ -328,6 +333,57 @@ async def api_search(
         raise HTTPException(status_code=502, detail=f"YouTube search failed: {exc}") from exc
 
 
+class LyricsCheckSong(BaseModel):
+    video_id: str
+    title: str = Field(default="", max_length=300)
+    channel: str = Field(default="", max_length=200)
+    duration: int = Field(default=0, ge=0)
+
+
+class LyricsCheckPayload(BaseModel):
+    songs: list[LyricsCheckSong] = Field(default_factory=list, max_length=30)
+
+
+_lyrics_found: dict[str, bool] = {}
+_lyrics_check_sem = asyncio.Semaphore(4)
+
+
+async def _has_synced_lyrics(song: LyricsCheckSong) -> bool:
+    """Search result → are there synced lyrics for it? From LRCLIB only (no download),
+    so the host can see it before adding the song."""
+    if song.video_id in _lyrics_found:
+        return _lyrics_found[song.video_id]
+    async with _lyrics_check_sem:
+        try:
+            hits = await search_lrclib(
+                song.title, target_duration=song.duration or None, target_artist=song.channel
+            )
+        except Exception:
+            return False  # not cached: try again next time
+    found = bool(hits)
+    if len(_lyrics_found) > 2000:
+        _lyrics_found.clear()
+    _lyrics_found[song.video_id] = found
+    return found
+
+
+@app.post("/api/lyrics/check")
+async def api_lyrics_check(payload: LyricsCheckPayload) -> dict[str, Any]:
+    """{video_id: "synced"|"lrc"|"yt"|"auto"|"none"} for search results. A song the room
+    already checked in full (audio included) uses that answer."""
+    songs = []
+    for s in payload.songs:
+        try:
+            validate_video_id(s.video_id)
+        except ValueError:
+            continue
+        songs.append(s)
+    known = {s.video_id: state.subtitle_status[s.video_id] for s in songs if s.video_id in state.subtitle_status}
+    rest = [s for s in songs if s.video_id not in known]
+    found = await asyncio.gather(*(_has_synced_lyrics(s) for s in rest))
+    return {"status": {**known, **{s.video_id: ("lrc" if f else "none") for s, f in zip(rest, found)}}}
+
+
 @app.get("/api/subtitles/{video_id}")
 async def api_subtitles(
     video_id: str,
@@ -377,9 +433,77 @@ def _queue_ai(video_id: str) -> None:
     trigger_ai_separation(video_id, on_ready=_broadcast_ai_ready, on_chunk=_broadcast_ai_chunk)
 
 
+def _subtitles_changed(video_id: str) -> None:
+    invalidate_subtitles(video_id)
+    # Re-check what the queue shows: the audio check may now accept or reject lyrics.
+    state.subtitle_status.pop(video_id, None)
+
+
+def _subtitle_kind(result: dict[str, Any]) -> str:
+    if not result.get("has_subtitles"):
+        return "none"
+    source = result.get("source")
+    if source == "description":
+        return "synced"
+    if source == "lrclib":
+        return "synced" if "pronunciation_aligned" in result else "lrc"
+    if source == "youtube_manual":
+        return "yt"
+    return "auto"
+
+
+_SUBTITLE_WATCH_INTERVAL_S = 2.0
+_READY_AHEAD = 3  # queued songs kept downloaded (and separated) before their turn
+
+
+def _prepare_upcoming() -> None:
+    """Have the next songs downloaded and AI-separated before they play, whatever way they
+    entered the queue (request, playlist, mode change) and even if a prefetch failed."""
+    upcoming = state.room_video_ids()[: _READY_AHEAD + 1]
+    for vid in upcoming:
+        if not is_media_cached(vid):
+            prefetch_media(vid)
+    if state.listen_mode:
+        return
+    songs = ([state.current_song] if state.current_song else []) + list(state.queue)
+    for song in songs[: _READY_AHEAD + 1]:
+        if not song.get("is_karaoke"):
+            _queue_ai(song["video_id"])  # no-op when done or already queued
+
+
+async def _keep_room_ready() -> None:
+    """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
+    whether each song in the room has subtitles, so the queue can show it."""
+    failures: dict[str, int] = {}
+    while True:
+        await asyncio.sleep(_SUBTITLE_WATCH_INTERVAL_S)
+        try:
+            _prepare_upcoming()
+        except Exception as exc:
+            print(f"[Queue] preparing upcoming songs failed: {exc}", flush=True)
+        todo = [
+            v
+            for v in state.room_video_ids()
+            if v not in state.subtitle_status and failures.get(v, 0) < 3
+        ]
+        if not todo:
+            continue
+        vid = todo[0]
+        try:
+            result = await get_subtitles(vid)
+        except Exception as exc:
+            failures[vid] = failures.get(vid, 0) + 1
+            print(f"[Subtitles] status check failed for {vid}: {exc}", flush=True)
+            continue
+        kind = _subtitle_kind(result)
+        if state.subtitle_status.get(vid) != kind:
+            state.subtitle_status[vid] = kind
+            await state.broadcast()
+
+
 async def _broadcast_ai_ready(video_id: str) -> None:
     # A fresh vocal map can re-time LRC lyrics, so drop stale subtitle results.
-    invalidate_subtitles(video_id)
+    _subtitles_changed(video_id)
     await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
     _request_lyric_alignment(video_id)
 
@@ -404,7 +528,7 @@ async def _run_lyric_alignment(video_id: str) -> None:
             ok = await asyncio.to_thread(lyric_align_service.compute_emissions, video_id)
         if ok:
             # Subtitles re-time from the audio; open Stage/Control pages reload them.
-            invalidate_subtitles(video_id)
+            _subtitles_changed(video_id)
             await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
     except Exception as exc:
         print(f"[Lyric Align] {video_id} failed: {exc}", flush=True)

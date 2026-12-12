@@ -692,3 +692,50 @@ def test_guide_vocal_mode_rides_on_vocal_cut():
     snap = client.post("/api/listen-mode", json={"enabled": True}).json()
     assert snap["audio_fx"]["guide_vocal"] is False and snap["audio_fx"]["vocal_cut"] is False
     client.post("/api/listen-mode", json={"enabled": False})
+
+
+def test_queue_reports_which_songs_have_subtitles():
+    _reset_state()
+    assert app_main._subtitle_kind({"has_subtitles": False}) == "none"
+    assert app_main._subtitle_kind({"has_subtitles": True, "source": "lrclib"}) == "lrc"
+    assert (
+        app_main._subtitle_kind({"has_subtitles": True, "source": "lrclib", "pronunciation_aligned": {}})
+        == "synced"
+    )
+    assert app_main._subtitle_kind({"has_subtitles": True, "source": "youtube_auto"}) == "auto"
+    state.queue.append(state._make_queue_item({"video_id": "abcdefghijk", "title": "x"}))
+    state.subtitle_status.update({"abcdefghijk": "none", "zzzzzzzzzzz": "lrc"})
+    # Only songs in the room are sent; a song that left the queue isn't.
+    assert state.snapshot()["subtitle_status"] == {"abcdefghijk": "none"}
+    app_main._subtitles_changed("abcdefghijk")
+    assert "abcdefghijk" not in state.subtitle_status
+    state.subtitle_status.clear()
+    _reset_state()
+
+
+def test_lyrics_check_for_search_results(monkeypatch):
+    _reset_state()
+    app_main._lyrics_found.clear()
+    calls = []
+
+    async def fake_search(title, target_duration=None, target_artist=""):
+        calls.append(title)
+        return [{"id": 1}] if "found" in title else []
+
+    monkeypatch.setattr(app_main, "search_lrclib", fake_search)
+    state.subtitle_status["ccccccccccc"] = "synced"  # already checked in full
+    client = TestClient(app)
+    body = {
+        "songs": [
+            {"video_id": "aaaaaaaaaaa", "title": "found song", "channel": "x", "duration": 200},
+            {"video_id": "bbbbbbbbbbb", "title": "missing song", "channel": "x", "duration": 200},
+            {"video_id": "ccccccccccc", "title": "found too", "channel": "x", "duration": 200},
+            {"video_id": "bad id!", "title": "found", "channel": "x", "duration": 1},
+        ]
+    }
+    resp = client.post("/api/lyrics/check", json=body)
+    assert resp.status_code == 200
+    assert resp.json()["status"] == {"aaaaaaaaaaa": "lrc", "bbbbbbbbbbb": "none", "ccccccccccc": "synced"}
+    client.post("/api/lyrics/check", json=body)
+    assert sorted(calls) == ["found song", "missing song"]  # cached the second time
+    state.subtitle_status.clear()

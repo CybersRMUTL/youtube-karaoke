@@ -536,6 +536,18 @@ button.is-popped {
   color: var(--peach-text);
 }
 
+.badge.pending {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed currentColor;
+}
+
+.badge.nosub {
+  background: transparent;
+  color: #e11d48;
+  border: 1px solid currentColor;
+}
+
 .toast {
   position: fixed;
   bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));

@@ -262,10 +262,17 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
     downloaded = candidates[0]
     downloaded.replace(dest_path)
 
-    # Prune oldest cached files if over limit
-    mp4_files = sorted(CACHE_DIR.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
-    while len(mp4_files) > _MAX_CACHE_FILES:
+    # Prune oldest cached files if over limit, but never a song that is playing or queued:
+    # it would have to download and separate again when its turn comes.
+    keep = _cache_protector() if _cache_protector else set()
+    mp4_files = sorted(
+        (p for p in CACHE_DIR.glob("*.mp4") if p.stem not in keep),
+        key=lambda p: p.stat().st_mtime,
+    )
+    excess = len(list(CACHE_DIR.glob("*.mp4"))) - _MAX_CACHE_FILES
+    while excess > 0 and mp4_files:
         oldest = mp4_files.pop(0)
+        excess -= 1
         if oldest != dest_path:
             oldest.unlink(missing_ok=True)
             from app.ai_vocal_service import remove_ai_cache
@@ -289,16 +296,37 @@ async def ensure_media_cached(video_id: str) -> Path:
     return dest_path
 
 
+_cache_protector: Callable[[], set[str]] | None = None
+_prefetching: set[str] = set()
+
+
+def set_cache_protector(fn: Callable[[], set[str]] | None) -> None:
+    """Register a callable naming video ids whose files must not be pruned (the room)."""
+    global _cache_protector
+    _cache_protector = fn
+
+
+def is_media_cached(video_id: str) -> bool:
+    p = CACHE_DIR / f"{video_id}.mp4"
+    return p.exists() and p.stat().st_size > 0
+
+
 def prefetch_media(video_id: str) -> None:
-    """Fire-and-forget background prefetch for queued songs."""
+    """Fire-and-forget background prefetch for queued songs (once at a time per song)."""
+    if video_id in _prefetching:
+        return
+
     async def _run() -> None:
         try:
             await ensure_media_cached(video_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[Prefetch] {video_id} failed: {exc}", flush=True)
+        finally:
+            _prefetching.discard(video_id)
 
     try:
         asyncio.get_running_loop().create_task(_run())
+        _prefetching.add(video_id)
     except RuntimeError:
         pass
 
@@ -567,6 +595,144 @@ def set_alignment_requester(fn: Callable[[str], None] | None) -> None:
     _alignment_requester = fn
 
 
+_OFFICIAL_CHANNEL_RE = re.compile(
+    r"official|records|music|entertainment|grammy|rsmusic|genie|smallroom|spicydisc|"
+    r"wayfer|muzik|ค่าย|เพลง",
+    re.IGNORECASE,
+)
+_DESC_SKIP_RE = re.compile(
+    r"https?://|www\.|[#@©℗®]|^\W*(?:เนื้อร้อง|คำร้อง|ทำนอง|เรียบเรียง|ศิลปิน|ผลิต|"
+    r"เนื้อเพลง|ติดตาม|สั่งซื้อ|ดาวน์โหลด|ฟังเพลง|รับชม|ช่องทาง|ลิขสิทธิ์|lyrics?|music|arrang|"
+    r"produc|composer|artist|label|follow|subscribe|official|download|stream|listen)\b",
+    re.IGNORECASE,
+)
+_THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+
+
+def is_official_channel(info: dict[str, Any]) -> bool:
+    """The uploader is the artist or label: YouTube-verified, or a label-style name."""
+    if info.get("channel_is_verified"):
+        return True
+    name = f"{info.get('channel') or ''} {info.get('uploader') or ''}"
+    return bool(_OFFICIAL_CHANNEL_RE.search(name))
+
+
+_SECTION_LABEL_RE = re.compile(r"(\*+|#+(?=\s))\s*(.*)")
+
+
+def _repeat_marker(line: str) -> list[str] | None:
+    """Labels named by a repeat line such as "( * , ** )", "(ซ้ำ **)" or "** x2"."""
+    s = re.sub(r"ซ้ำ|ท่อน|repeat|chorus|hook", " ", line, flags=re.IGNORECASE)
+    times = 1
+    m = re.search(r"[x×]\s*(\d)\s*[\])）】]*\s*$", s, flags=re.IGNORECASE)
+    if m:
+        times = int(m.group(1))
+        s = s[: m.start()]
+    tokens = re.sub(r"[\[\]()（）【】,，、&+/]|และ", " ", s).split()
+    if tokens and all(re.fullmatch(r"\*+|#+", t) for t in tokens):
+        return tokens * min(times, 4)
+    return None
+
+
+def description_lyric_lines(description: str) -> list[tuple[str, int]]:
+    """Candidate lyric lines from a video description, with their paragraph number (blank
+    lines separate paragraphs): Thai text, no links, credits, tags or 【headings】.
+    Sections marked "* ..." / "** ..." are written out again wherever the description
+    says to repeat them ("( * , ** )"): the singer sings every chorus, so the lyrics
+    must hold every one, or the lines after the first chorus are timed to the wrong words."""
+    out: list[tuple[str, int]] = []
+    sections: dict[str, list[str]] = {}
+    label: str | None = None
+    para = 0
+    for raw in (description or "").splitlines():
+        line = re.sub(r"\s+", " ", raw).strip(" \t-–—•")
+        if not line:
+            para += 1
+            label = None
+            continue
+        repeat = _repeat_marker(line)
+        if repeat and not (len(repeat) == 1 and repeat[0] not in sections):
+            for name in repeat:
+                if sections.get(name):
+                    para += 1
+                    out.extend((t, para) for t in sections[name])
+            para += 1
+            label = None
+            continue
+        m = _SECTION_LABEL_RE.fullmatch(line)
+        if m:
+            label = m.group(1)
+            sections[label] = []
+            line = m.group(2).strip()
+            if not line:
+                continue
+        line = line.strip("*")
+        if re.fullmatch(r"[\[【(（].*[\]】)）]", line):
+            continue  # a heading such as 【เนื้อเพลง】
+        if len(line) < 3 or not _THAI_RE.search(line) or _DESC_SKIP_RE.search(line):
+            continue
+        if ":" in line and len(line.split(":", 1)[0]) <= 25:
+            continue  # "Key: value" credits
+        out.append((line, para))
+        if label is not None:
+            sections[label].append(line)
+    return out
+
+
+async def _lyrics_from_official_description(
+    video_id: str, info: dict[str, Any]
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Use the official channel's own lyrics (video description) when the singer is heard
+    singing them. Lines outside the sung block (credits, promo) are dropped."""
+    if not is_official_channel(info):
+        return None
+    texts = description_lyric_lines(info.get("description") or "")
+    if len(texts) < 6:
+        return None
+    from app import lyric_align_service as la
+
+    if not la.is_available():
+        return None
+    emissions = await asyncio.to_thread(la.load_emissions, video_id)
+    if emissions is None:
+        if _alignment_requester and _ai_stems_ready(video_id):
+            _alignment_requester(video_id)  # subtitles reload once it has listened
+        return None
+    dur_ms = int(info.get("duration") or 0) * 1000 or len(emissions) * la.FRAME_MS
+    step = dur_ms / (len(texts) + 1)
+    lines = [
+        {
+            "start_ms": int(step * (i + 0.5)),
+            "end_ms": int(step * (i + 1.5)),
+            "text": t,
+            "words": [],
+            "desc_para": para,
+        }
+        for i, (t, para) in enumerate(texts)
+    ]
+    aligned, status = await asyncio.to_thread(la.align_for_video, video_id, lines, emissions)
+    if status != "ok" or not aligned:
+        return None
+    timed, ctc_info = aligned
+    # Keep whole paragraphs the singer was heard singing from; drop the rest (blurbs,
+    # credits, promo text that happen to be Thai).
+    sung_paras = {ln["desc_para"] for ln in timed if ln.get("timing") == "ctc"}
+    kept = [ln for ln in timed if ln["desc_para"] in sung_paras]
+    for ln in kept:
+        ln.pop("desc_para", None)
+    return kept, {**ctc_info, "shown": len(kept), "source": "description"}
+
+
+def _ai_stems_ready(video_id: str) -> bool:
+    try:
+        from app.ai_vocal_service import load_manifest
+
+        m = load_manifest(video_id)
+        return bool(m and m.get("complete"))
+    except Exception:
+        return False
+
+
 _LRC_VERIFY_CANDIDATES = 3  # LRCLIB hits checked against the singer before giving up
 
 
@@ -608,7 +774,7 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                 for ln in lines
             ]
         ctc_info = None
-        if la.is_available():
+        if la.is_available() and not result.get("pronunciation_aligned"):
             emissions = await asyncio.to_thread(la.load_emissions, video_id)
             if emissions is None:
                 if data and _alignment_requester:
@@ -783,7 +949,24 @@ async def _fetch_subtitles_uncached(
                 flush=True,
             )
 
-    # 4. Fallback: YouTube Automatic Captions (ASR)
+    # 4. Lyrics the official channel wrote in the video description, timed by listening.
+    desc = await _lyrics_from_official_description(video_id, info)
+    if desc:
+        lines, ctc_info = desc
+        return {
+            "video_id": video_id,
+            "has_subtitles": True,
+            "language": "th",
+            "source": "description",
+            "duration_match": "exact",
+            "auto_offset_ms": 0,
+            "lrc_track": f"คำอธิบายคลิป — {info.get('channel') or info.get('uploader') or ''}",
+            "available_languages": available,
+            "pronunciation_aligned": ctc_info,
+            "lines": lines,
+        }
+
+    # 5. Fallback: YouTube Automatic Captions (ASR)
     auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)
     if auto_pick:
         picked_lang, _src, fmts = auto_pick

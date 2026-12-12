@@ -51,6 +51,8 @@ class KaraokeStateManager:
         self.guest_requests_enabled: bool = True
         self.auto_score_enabled: bool = True
         self.listen_mode: bool = False
+        # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
+        self.subtitle_status: dict[str, str] = {}
         self.build_id: str | None = None
         self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
@@ -84,7 +86,17 @@ class KaraokeStateManager:
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
             "listen_mode": self.listen_mode,
+            "subtitle_status": self._subtitle_status_for_room(),
         }
+
+    def room_video_ids(self) -> list[str]:
+        ids = [s["video_id"] for s in self.queue]
+        if self.current_song is not None:
+            ids.insert(0, self.current_song["video_id"])
+        return list(dict.fromkeys(ids))
+
+    def _subtitle_status_for_room(self) -> dict[str, str]:
+        return {v: self.subtitle_status[v] for v in self.room_video_ids() if v in self.subtitle_status}
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
