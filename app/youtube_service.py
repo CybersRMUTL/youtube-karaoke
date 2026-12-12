@@ -40,6 +40,7 @@ PREFERRED_LANGS = ("th", "en", "ja", "ko", "zh", "zh-Hans", "zh-Hant")
 
 _INFO_CACHE_TTL_SEC = 900  # 15 minutes
 _info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_sub_cache: dict[tuple[str, str | None, int | None], tuple[float, dict[str, Any]]] = {}
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
 _MAX_CACHE_FILES = 20
@@ -488,6 +489,22 @@ async def get_subtitles(
     3. LRCLIB Synced LRC (ranked by duration match + auto-offset via YT vocal start)
     4. YouTube Automatic Captions (ASR fallback)
     """
+    cache_key = (video_id, lang, lrc_id)
+    now = time.monotonic()
+    cached_sub = _sub_cache.get(cache_key)
+    if cached_sub and (now - cached_sub[0]) < _INFO_CACHE_TTL_SEC:
+        return cached_sub[1]
+
+    result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
+    _sub_cache[cache_key] = (now, result)
+    return result
+
+
+async def _fetch_subtitles_uncached(
+    video_id: str,
+    lang: str | None = None,
+    lrc_id: int | None = None,
+) -> dict[str, Any]:
     info = await get_video_info(video_id)
     available = get_available_subtitle_tracks(info)
     yt_duration = int(info.get("duration") or 0)

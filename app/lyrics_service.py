@@ -121,6 +121,14 @@ def _classify_duration_match(lrc_dur: int | None, target_dur: int | None) -> tup
     return "mismatch", diff
 
 
+async def _query_lrclib(q: str, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    resp = await client.get("https://lrclib.net/api/search", params={"q": q})
+    if resp.status_code != 200:
+        return []
+    data = resp.json()
+    return data if isinstance(data, list) else []
+
+
 async def search_lrclib(query: str, target_duration: int | None = None) -> list[dict[str, Any]]:
     """Search LRCLIB for synced LRC lyrics and rank by duration proximity."""
     clean_q = clean_song_title(query)
@@ -128,13 +136,14 @@ async def search_lrclib(query: str, target_duration: int | None = None) -> list[
         return []
 
     async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-        resp = await client.get("https://lrclib.net/api/search", params={"q": clean_q})
-        if resp.status_code != 200:
-            return []
-        raw_items = resp.json()
-
-    if not isinstance(raw_items, list):
-        return []
+        raw_items = await _query_lrclib(clean_q, client)
+        # Fallback: if "Artist - Title" returned nothing, try without dash or each side
+        if not raw_items and re.search(r"\s[-–—]\s", clean_q):
+            parts = [p.strip() for p in re.split(r"\s[-–—]\s", clean_q) if p.strip()]
+            for candidate_q in [" ".join(parts), *parts]:
+                raw_items = await _query_lrclib(candidate_q, client)
+                if raw_items:
+                    break
 
     candidates: list[dict[str, Any]] = []
     for item in raw_items:

@@ -345,6 +345,14 @@ async function loadSubtitlesForSong(song, lang, lrcId = null) {
     const resp = await fetch(`/api/subtitles/${encodeURIComponent(song.video_id)}${qs}`);
     if (!resp.ok) return;
     currentLyricsData = await resp.json();
+    if (
+      currentLyricsData &&
+      !currentLyricsData.has_subtitles &&
+      !song.is_karaoke &&
+      currentLyricsConfig.mode !== "off"
+    ) {
+      showToast("ไม่พบซับ/เนื้อเพลงอัตโนมัติ (ค้นหาเพิ่มได้ที่ ⚙ ตั้งค่าเสียง & ซับ)");
+    }
   } catch {
     currentLyricsData = null;
   }
@@ -518,8 +526,8 @@ function updateLyricsFrame() {
         lyricNextEl.textContent = nextLine ? nextLine.text : "";
         lyricsOverlay.hidden = false;
       } else {
-        // Check if upcoming line is within 2 seconds (show preview)
-        const upcoming = lines.find((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 2000);
+        // Check if upcoming line is within 15 seconds (show preview during intro/gaps)
+        const upcoming = lines.find((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 15000);
         if (upcoming) {
           lyricCurrentBase.textContent = "♪ ... ♪";
           lyricCurrentFill.textContent = "♪ ... ♪";
