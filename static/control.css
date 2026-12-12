@@ -357,16 +357,45 @@ button {
   padding: 0.38rem 0.78rem;
   background: var(--surface);
   color: var(--text);
-  transition: background 0.12s ease, filter 0.12s ease;
+  transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease, filter 0.12s ease;
 }
 
 button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
+button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
 button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+@keyframes btn-pop {
+  0% { box-shadow: 0 0 0 0 var(--accent); transform: scale(0.95); }
+  50% { box-shadow: 0 0 0 6px transparent; transform: scale(1.03); }
+  100% { box-shadow: 0 0 0 0 transparent; transform: scale(1); }
+}
+
+button.is-popped {
+  animation: btn-pop 0.35s ease-out;
+}
+
+.btn-added {
+  background: var(--mint-soft);
+  color: var(--mint-text);
+  border-color: #6ee7b7;
+}
+
+.btn-added:hover:not(:disabled) {
+  background: #a7f3d0;
+}
+
+.song-row.in-queue {
+  background: #f0fdf9;
+  border-color: #a7f3d0;
 }
 
 .btn-primary {

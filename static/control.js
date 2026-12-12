@@ -79,6 +79,23 @@ const mobTabs = document.querySelectorAll("[data-mob-view]");
 let roomState = null;
 let isDraggingSeek = false;
 let ws = null;
+let lastSearchData = null;
+
+function popButton(btn) {
+  if (!btn) return;
+  btn.classList.remove("is-popped");
+  void btn.offsetWidth;
+  btn.classList.add("is-popped");
+}
+
+function getQueuedVideoIds() {
+  const ids = new Set();
+  if (roomState?.current_song?.video_id) {
+    ids.add(roomState.current_song.video_id);
+  }
+  (roomState?.queue || []).forEach((q) => ids.add(q.video_id));
+  return ids;
+}
 
 function setDeckTab(target) {
   const tabs = [
@@ -202,6 +219,9 @@ function renderState(st) {
   offsetReadout.textContent = `${Number(offsetSec) > 0 ? "+" : ""}${offsetSec}s`;
 
   renderQueue(st.queue || []);
+  if (lastSearchData) {
+    renderSearchResults(lastSearchData);
+  }
 
   const guestEnabled = st.guest_requests_enabled !== false;
   btnToggleGuest.setAttribute("aria-pressed", String(guestEnabled));
@@ -216,9 +236,12 @@ function renderState(st) {
     : "ปิดรับขอเพลงจากมือถืออยู่ — กดปุ่มด้านบนเพื่อเปิดให้เพื่อนสแกนขอเพลง";
 }
 
-function buildSongRow(song, { titlePrefix = "", showRequester = false, draggableHandle = false, actions = [] }) {
+function buildSongRow(
+  song,
+  { titlePrefix = "", showRequester = false, draggableHandle = false, inQueue = false, actions = [] }
+) {
   const li = document.createElement("li");
-  li.className = "song-row";
+  li.className = inQueue ? "song-row in-queue" : "song-row";
   if (song.queue_id) {
     li.dataset.queueId = song.queue_id;
   }
@@ -279,7 +302,10 @@ function makeButton({ text, className = "", ariaLabel = "", disabled = false, on
   btn.textContent = text;
   if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
   btn.disabled = disabled;
-  btn.addEventListener("click", onClick);
+  btn.addEventListener("click", (e) => {
+    popButton(btn);
+    onClick(e, btn);
+  });
   return btn;
 }
 
@@ -337,7 +363,9 @@ function renderQueue(queue) {
 }
 
 function renderSearchResults(data) {
+  lastSearchData = data;
   const results = data.results || [];
+  const queuedIds = getQueuedVideoIds();
   resultsList.innerHTML = "";
 
   if (results.length === 0) {
@@ -350,11 +378,16 @@ function renderSearchResults(data) {
     : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`;
 
   results.forEach((song) => {
+    const inQueue = queuedIds.has(song.video_id);
     const actions = [
       makeButton({
-        text: "+ คิว",
-        className: "btn-primary",
-        onClick: () => postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false }),
+        text: inQueue ? "✓ อยู่ในคิวแล้ว" : "+ คิว",
+        className: inQueue ? "btn-added" : "btn-primary",
+        onClick: async (_e, btn) => {
+          btn.textContent = "✓ เพิ่มแล้ว!";
+          btn.className = "btn-added is-popped";
+          await postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false });
+        },
       }),
       makeButton({
         text: "▶",
@@ -363,7 +396,7 @@ function renderSearchResults(data) {
         onClick: () => postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: true }),
       }),
     ];
-    resultsList.appendChild(buildSongRow(song, { actions }));
+    resultsList.appendChild(buildSongRow(song, { inQueue, actions }));
   });
 }
 
@@ -474,6 +507,13 @@ btnToggleGuest.addEventListener("click", () => {
 btnLogout.addEventListener("click", async () => {
   await fetch("/api/auth/logout", { method: "POST" });
   location.reload();
+});
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
 });
 
 enableQueueDragSort(queueList, {

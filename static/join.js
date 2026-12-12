@@ -44,7 +44,24 @@ applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
 let guestName = (localStorage.getItem("karaoke_guest_name") || "").trim();
 let guestRequestsEnabled = true;
 let lastState = null;
+let lastSearchResults = [];
 let toastTimer = null;
+
+function popButton(btn) {
+  if (!btn) return;
+  btn.classList.remove("is-popped");
+  void btn.offsetWidth;
+  btn.classList.add("is-popped");
+}
+
+function getQueuedVideoIds() {
+  const ids = new Set();
+  if (lastState?.current_song?.video_id) {
+    ids.add(lastState.current_song.video_id);
+  }
+  (lastState?.queue || []).forEach((q) => ids.add(q.video_id));
+  return ids;
+}
 
 function showToast(msg) {
   toastEl.textContent = msg;
@@ -83,7 +100,14 @@ nameForm.addEventListener("submit", (e) => {
   if (!val) return;
   guestName = val;
   localStorage.setItem("karaoke_guest_name", guestName);
-  updateGateVisibility();
+  document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
+});
+
+updateGateVisibility();
   if (lastState) renderState(lastState);
 });
 
@@ -91,7 +115,14 @@ btnChangeName.addEventListener("click", () => {
   guestNameInput.value = guestName;
   guestName = "";
   localStorage.removeItem("karaoke_guest_name");
-  updateGateVisibility();
+  document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
+});
+
+updateGateVisibility();
   guestNameInput.focus();
 });
 
@@ -115,15 +146,27 @@ if (savedTab === "queue" || savedTab === "search") {
   switchTab(savedTab);
 }
 
-async function requestSong(song) {
+async function requestSong(song, btnEl) {
   if (!guestRequestsEnabled) {
     showToast("ระบบปิดรับขอเพลงชั่วคราว");
     return;
   }
   if (!guestName) {
-    updateGateVisibility();
+    document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
+});
+
+updateGateVisibility();
     showToast("กรุณาระบุชื่อของคุณก่อนเลือกเพลง");
     return;
+  }
+
+  if (btnEl) {
+    btnEl.textContent = "✓ เพิ่มแล้ว!";
+    btnEl.className = "btn-added is-popped";
   }
 
   const resp = await fetch("/api/queue/add", {
@@ -153,6 +196,8 @@ async function requestSong(song) {
 }
 
 function renderResults(results) {
+  lastSearchResults = results;
+  const queuedIds = getQueuedVideoIds();
   resultsEl.innerHTML = "";
   if (results.length === 0) {
     statusEl.textContent = "ไม่พบเพลงที่ค้นหา ลองพิมพ์คำค้นอื่น";
@@ -161,8 +206,9 @@ function renderResults(results) {
   statusEl.textContent = `พบ ${results.length} รายการ`;
 
   results.forEach((song) => {
+    const inQueue = queuedIds.has(song.video_id);
     const li = document.createElement("li");
-    li.className = "g-item";
+    li.className = inQueue ? "g-item in-queue" : "g-item";
 
     const img = document.createElement("img");
     img.className = "g-thumb";
@@ -189,9 +235,9 @@ function renderResults(results) {
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn-primary";
-    btn.textContent = "+ ขอเพลง";
-    btn.addEventListener("click", () => requestSong(song));
+    btn.className = inQueue ? "btn-added" : "btn-primary";
+    btn.textContent = inQueue ? "✓ อยู่ในคิวแล้ว" : "+ ขอเพลง";
+    btn.addEventListener("click", () => requestSong(song, btn));
 
     li.append(img, info, btn);
     resultsEl.appendChild(li);
@@ -201,7 +247,14 @@ function renderResults(results) {
 function renderState(st) {
   lastState = st;
   guestRequestsEnabled = st.guest_requests_enabled !== false;
-  updateGateVisibility();
+  document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
+});
+
+updateGateVisibility();
 
   const cur = st.current_song;
   nowTitle.textContent = cur
@@ -230,7 +283,14 @@ function renderState(st) {
       chip.addEventListener("click", () => {
         guestName = n;
         localStorage.setItem("karaoke_guest_name", guestName);
-        updateGateVisibility();
+        document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
+});
+
+updateGateVisibility();
         if (lastState) renderState(lastState);
       });
       recentChipsBox.appendChild(chip);
@@ -286,6 +346,10 @@ function renderState(st) {
     li.append(numEl, img, info);
     queueListEl.appendChild(li);
   });
+
+  if (lastSearchResults.length > 0) {
+    renderResults(lastSearchResults);
+  }
 }
 
 searchForm.addEventListener("submit", async (e) => {
@@ -357,6 +421,13 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => {
   fetchInitialState();
   connectWs();
+});
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    popButton(btn);
+  }
 });
 
 updateGateVisibility();
