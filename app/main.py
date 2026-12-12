@@ -38,6 +38,7 @@ from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     ensure_media_cached,
     get_subtitles,
+    invalidate_subtitles,
     prefetch_media,
     search_songs,
     validate_video_id,
@@ -329,6 +330,8 @@ async def api_lyrics_search(
 
 
 async def _broadcast_ai_ready(video_id: str) -> None:
+    # A fresh vocal map can re-time LRC lyrics, so drop stale subtitle results.
+    invalidate_subtitles(video_id)
     await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
 
 

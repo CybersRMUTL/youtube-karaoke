@@ -234,29 +234,31 @@ async function initAudioGraph() {
   const splitter = audioCtx.createChannelSplitter(2);
   const merger = audioCtx.createChannelMerger(2);
 
-  // Clean Center-Channel Band-Limited Vocal Subtraction (Fallback while AI separates):
-  // Extract Mono Center = (L + R) * 0.5 -> Band-limit (220Hz - 3400Hz, gentle Q=0.5) -> Subtract from L and R
-  // This preserves full stereo bass (<220Hz) and highs (>3400Hz) with zero crossover phase distortion or clipping.
-  const centerSumL = audioCtx.createGain();
-  centerSumL.gain.value = 0.5;
-  const centerSumR = audioCtx.createGain();
-  centerSumR.gain.value = 0.5;
+  // Zero-Phase-Mismatch Side + Mono Bass Vocal Cut (Fallback while AI separates):
+  // 1) Side_L = (L - R) * 0.5, Side_R = (R - L) * 0.5 -> zero Biquad phase shift (no hollow comb-filtering!)
+  // 2) Bass_mono = LP_160Hz((L + R) * 0.5) -> restores center bass cleanly
+  const sideLPos = audioCtx.createGain();
+  sideLPos.gain.value = 0.5;
+  const sideRNeg = audioCtx.createGain();
+  sideRNeg.gain.value = -0.5;
 
-  const centerHp = audioCtx.createBiquadFilter();
-  centerHp.type = "highpass";
-  centerHp.frequency.value = 220;
-  centerHp.Q.value = 0.5;
+  const sideRPos = audioCtx.createGain();
+  sideRPos.gain.value = 0.5;
+  const sideLNeg = audioCtx.createGain();
+  sideLNeg.gain.value = -0.5;
 
-  const centerLp = audioCtx.createBiquadFilter();
-  centerLp.type = "lowpass";
-  centerLp.frequency.value = 3400;
-  centerLp.Q.value = 0.5;
+  const bassSumL = audioCtx.createGain();
+  bassSumL.gain.value = 0.5;
+  const bassSumR = audioCtx.createGain();
+  bassSumR.gain.value = 0.5;
 
-  const centerInvert = audioCtx.createGain();
-  centerInvert.gain.value = -0.9;
+  const bassLp = audioCtx.createBiquadFilter();
+  bassLp.type = "lowpass";
+  bassLp.frequency.value = 160;
+  bassLp.Q.value = 0.707;
 
   const vocalBandMakeup = audioCtx.createGain();
-  vocalBandMakeup.gain.value = 1.05;
+  vocalBandMakeup.gain.value = 1.15;
 
   masterGain = audioCtx.createGain();
   masterGain.gain.value = 1.0;
@@ -295,19 +297,24 @@ async function initAudioGraph() {
   instSource.connect(aiInstGain);
   aiInstGain.connect(fxBus);
 
-  // Vocal cut fallback path: L/R direct + inverted band-limited center
+  // Vocal cut fallback path: (L - R) / (R - L) + mono bass (<160Hz)
   source.connect(splitter);
-  splitter.connect(merger, 0, 0);
-  splitter.connect(merger, 1, 1);
+  splitter.connect(sideLPos, 0);
+  splitter.connect(sideRNeg, 1);
+  sideLPos.connect(merger, 0, 0);
+  sideRNeg.connect(merger, 0, 0);
 
-  splitter.connect(centerSumL, 0);
-  splitter.connect(centerSumR, 1);
-  centerSumL.connect(centerHp);
-  centerSumR.connect(centerHp);
-  centerHp.connect(centerLp);
-  centerLp.connect(centerInvert);
-  centerInvert.connect(merger, 0, 0);
-  centerInvert.connect(merger, 0, 1);
+  splitter.connect(sideRPos, 1);
+  splitter.connect(sideLNeg, 0);
+  sideRPos.connect(merger, 0, 1);
+  sideLNeg.connect(merger, 0, 1);
+
+  splitter.connect(bassSumL, 0);
+  splitter.connect(bassSumR, 1);
+  bassSumL.connect(bassLp);
+  bassSumR.connect(bassLp);
+  bassLp.connect(merger, 0, 0);
+  bassLp.connect(merger, 0, 1);
 
   merger.connect(vocalBandMakeup);
   vocalBandMakeup.connect(vocalCutGain);
@@ -502,7 +509,6 @@ async function loadSubtitlesForSong(song, lang, lrcId = null) {
       currentLyricsData &&
       !currentLyricsData.has_subtitles &&
       !song.is_karaoke &&
-      !listenMode &&
       currentLyricsConfig.mode !== "off"
     ) {
       showToast("ไม่พบซับ/เนื้อเพลงอัตโนมัติ (ค้นหาเพิ่มได้ที่ ⚙ ตั้งค่าเสียง & ซับ)");
@@ -612,7 +618,6 @@ async function applyState(st) {
       hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
       if (
         !currentSong.is_karaoke &&
-        !listenMode &&
         currentLyricsData &&
         !currentLyricsData.has_subtitles &&
         currentLyricsConfig.mode !== "off"
@@ -702,7 +707,7 @@ function updateLyricsFrame() {
   if (currentSong && currentLyricsData && currentLyricsData.has_subtitles) {
     const mode = currentLyricsConfig.mode || "auto";
     const shouldShow =
-      mode === "always" || (!listenMode && mode === "auto" && !currentSong.is_karaoke);
+      mode === "always" || (mode === "auto" && !currentSong.is_karaoke);
 
     if (shouldShow) {
       const manualOffset = currentLyricsConfig.offset_ms || 0;
@@ -887,6 +892,8 @@ function connectWebSocket() {
     } else if (data.type === "ai_vocal_ready") {
       if (currentSong && data.video_id === currentSong.video_id) {
         loadAiInstrumental(data.video_id, true);
+        // The AI vocal map may re-time LRC lyrics to this exact recording.
+        loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
       }
     }
   };

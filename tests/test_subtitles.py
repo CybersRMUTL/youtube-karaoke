@@ -137,3 +137,55 @@ def test_lrclib_prefers_matching_artist_over_duration(monkeypatch):
     )
     assert results[0]["id"] == 202
     assert results[0]["artist_name"] == "Hum"
+
+
+# ---------------------------------------------------------------------------
+# Vocal-activity alignment
+# ---------------------------------------------------------------------------
+
+from app.lyrics_service import align_lines_to_vocals  # noqa: E402
+
+
+def _two_verse_lines() -> list[dict]:
+    lrc = "\n".join(
+        [f"[00:{10 + 4 * i:02d}.00]verse one line {i}" for i in range(8)]
+        + [f"[01:{10 + 4 * i:02d}.00]verse two line {i}" for i in range(8)]
+    )
+    return parse_lrc(lrc)
+
+
+def _activity_for(lines: list[dict], scale: float, shifts: list[int], total_ms: int) -> list[float]:
+    frame = 100
+    act = [0.05] * (total_ms // frame)
+    sec = 0
+    for i, ln in enumerate(lines):
+        if i and ln["start_ms"] - lines[i - 1]["end_ms"] > 3000:
+            sec += 1
+        a = int((scale * ln["start_ms"] + shifts[sec]) / frame) + 2
+        b = int((scale * ln["end_ms"] + shifts[sec]) / frame) - 2
+        for f in range(max(0, a), min(len(act), b)):
+            act[f] = 0.95
+    return act
+
+
+def test_align_recovers_tempo_and_section_shifts():
+    lines = _two_verse_lines()
+    act = _activity_for(lines, scale=1.2, shifts=[6000, 15000], total_ms=150_000)
+    result = align_lines_to_vocals(lines, act, 100)
+    assert result is not None
+    new_lines, info = result
+    assert info["scale"] == pytest.approx(1.2, abs=0.02)
+    for old, new in zip(lines, new_lines):
+        sec_shift = 6000 if old["start_ms"] < 60_000 else 15000
+        assert abs(new["start_ms"] - (1.2 * old["start_ms"] + sec_shift)) <= 700
+
+
+def test_align_leaves_matching_timing_alone():
+    lines = _two_verse_lines()
+    act = _activity_for(lines, scale=1.0, shifts=[0, 0], total_ms=110_000)
+    assert align_lines_to_vocals(lines, act, 100) is None
+
+
+def test_align_rejects_flat_activity():
+    lines = _two_verse_lines()
+    assert align_lines_to_vocals(lines, [0.5] * 1500, 100) is None

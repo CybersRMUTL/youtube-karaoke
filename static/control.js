@@ -654,9 +654,20 @@ async function refreshSubtitleMeta(videoId, lrcId) {
       lrcSourceBadge.textContent = "ไม่พบซับไตเติล";
       lrcSourceBadge.className = "badge sub";
     } else if (data.source === "lrclib") {
-      const matchTag = data.duration_match === "exact" ? "ตรงจังหวะ" : "เทียบเวลา";
-      lrcSourceBadge.textContent = `LRCLIB (${matchTag})`;
-      lrcSourceBadge.className = "badge";
+      if (data.vocal_aligned) {
+        lrcSourceBadge.textContent = "LRCLIB (AI จัดจังหวะตามเสียงร้องแล้ว)";
+        lrcSourceBadge.className = "badge";
+      } else if (data.duration_match === "exact") {
+        lrcSourceBadge.textContent = "LRCLIB (ตรงจังหวะ)";
+        lrcSourceBadge.className = "badge";
+      } else if (data.duration_match === "mismatch") {
+        const diffTxt = data.duration_diff ? ` ${data.duration_diff}วิ` : "";
+        lrcSourceBadge.textContent = `LRCLIB (เวลาต่าง${diffTxt} — กดจูนซับ)`;
+        lrcSourceBadge.className = "badge sub";
+      } else {
+        lrcSourceBadge.textContent = "LRCLIB (เทียบเวลา)";
+        lrcSourceBadge.className = "badge";
+      }
     } else if (data.source === "youtube_manual") {
       lrcSourceBadge.textContent = "YouTube ซับแท้";
       lrcSourceBadge.className = "badge";
@@ -819,6 +830,10 @@ function connectWebSocket() {
         roomState.playback.is_playing = data.is_playing;
       }
       renderProgress(data.position, data.duration, data.is_playing);
+    } else if (data.type === "ai_vocal_ready") {
+      if (roomState?.current_song?.video_id === data.video_id) {
+        refreshSubtitleMeta(data.video_id, roomState?.lyrics?.lrc_id || null);
+      }
     }
   };
   ws.onclose = () => {

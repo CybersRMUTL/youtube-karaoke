@@ -356,3 +356,165 @@ def compute_auto_offset_ms(
         if -45000 <= shift <= 0:
             return shift
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Vocal-activity alignment (uses the AI vocal stem envelope)
+# ---------------------------------------------------------------------------
+
+_ALIGN_SECTION_GAP_MS = 3000
+_ALIGN_MAX_SHIFT_MS = 90_000
+_ALIGN_SHIFT_STEP_MS = 200
+_ALIGN_SCALES = tuple(round(0.80 + 0.01 * i, 2) for i in range(51))  # 0.80 .. 1.30
+_ALIGN_LAMBDA_PER_SEC = 1.0
+_ALIGN_PRE_MARGIN_MS = 2500
+
+
+def _lrc_sections(lines: list[dict[str, Any]]) -> list[tuple[int, int, list[tuple[int, int]]]]:
+    """Group lines into vocal sections separated by instrumental gaps.
+
+    Returns [(first_idx, last_idx, [(span_start_ms, span_end_ms), ...]), ...].
+    """
+    sections: list[tuple[int, int, list[tuple[int, int]]]] = []
+    first = 0
+    spans: list[tuple[int, int]] = []
+    for i, ln in enumerate(lines):
+        start, end = int(ln["start_ms"]), int(ln["end_ms"])
+        if spans and start - spans[-1][1] > _ALIGN_SECTION_GAP_MS:
+            sections.append((first, i - 1, spans))
+            first, spans = i, []
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, max(end, start + 300)))
+    if spans:
+        sections.append((first, len(lines) - 1, spans))
+    return sections
+
+
+def align_lines_to_vocals(
+    lines: list[dict[str, Any]],
+    activity: list[float],
+    frame_ms: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Re-time LRC lines against a vocal-activity envelope of the actual video audio.
+
+    Model: video_time = scale * lrc_time + shift_of_section. One scale for the whole song
+    (tempo / speed difference between releases) and an independent shift per vocal section
+    (intro / solo lengths that differ). Solved with a small DP over sections.
+    Returns (new_lines, info) or None when the evidence is too weak.
+    """
+    import numpy as np
+
+    if len(lines) < 4 or len(activity) < 50 or frame_ms <= 0:
+        return None
+
+    act = np.asarray(activity, dtype=np.float32)
+    lo, hi = np.percentile(act, 25), np.percentile(act, 90)
+    if hi - lo < 0.2:
+        return None
+    thr = (lo + hi) / 2.0
+    sig = act - thr  # >0 where singing, <0 where not
+    n_frames = len(sig)
+    # Prefix sums let us score any interval in O(1).
+    csum = np.concatenate([[0.0], np.cumsum(sig, dtype=np.float64)])
+
+    sections = _lrc_sections(lines)
+    step = _ALIGN_SHIFT_STEP_MS
+    shifts = np.arange(-_ALIGN_MAX_SHIFT_MS, _ALIGN_MAX_SHIFT_MS + step, step, dtype=np.float64)
+    lam = _ALIGN_LAMBDA_PER_SEC * np.abs(shifts[:, None] - shifts[None, :]) / 1000.0
+
+    def interval_score(a_ms: np.ndarray, b_ms: np.ndarray) -> np.ndarray:
+        a = np.clip(np.round(a_ms / frame_ms), 0, n_frames).astype(np.int64)
+        b = np.clip(np.round(b_ms / frame_ms), 0, n_frames).astype(np.int64)
+        return csum[b] - csum[a]
+
+    def section_scores(scale: float, spans: list[tuple[int, int]]) -> np.ndarray:
+        total = np.zeros_like(shifts)
+        prev_end = None
+        for s0, s1 in spans:
+            a, b = scale * s0 + shifts, scale * s1 + shifts
+            total += interval_score(a, b)
+            if prev_end is not None:  # short pauses inside a section should be quiet
+                total -= interval_score(prev_end, a)
+            prev_end = b
+        # Silence just before the section anchors its onset.
+        first = scale * spans[0][0] + shifts
+        total -= interval_score(first - _ALIGN_PRE_MARGIN_MS, first)
+        # Off-screen placement is invalid.
+        last = scale * spans[-1][1] + shifts
+        total[(first < -frame_ms) | (last > (n_frames + 20) * frame_ms)] = -1e9
+        return total
+
+    def solve(scale: float) -> tuple[float, list[int]]:
+        back: list[np.ndarray] = []
+        score = section_scores(scale, sections[0][2])
+        for idx in range(1, len(sections)):
+            prev_last = sections[idx - 1][2][-1][1]
+            cur_first = sections[idx][2][0][0]
+            # Ordering: this section must start after the previous one ends.
+            gap = scale * (cur_first - prev_last)
+            cand = score[:, None] - lam
+            order_bad = shifts[:, None] > shifts[None, :] + gap
+            cand = np.where(order_bad, -1e9, cand)
+            best_prev = np.argmax(cand, axis=0)
+            score = cand[best_prev, np.arange(len(shifts))] + section_scores(scale, sections[idx][2])
+            back.append(best_prev)
+        j = int(np.argmax(score))
+        best = float(score[j])
+        path = [j]
+        for bp in reversed(back):
+            j = int(bp[j])
+            path.append(j)
+        path.reverse()
+        return best, path
+
+    identity_score, _ = solve(1.0)
+    zero_idx = int(np.argmin(np.abs(shifts)))
+    identity_fixed = float(
+        sum(section_scores(1.0, sec[2])[zero_idx] for sec in sections)
+    )
+
+    best_scale, best_score, best_path = 1.0, identity_score, solve(1.0)[1]
+    for scale in _ALIGN_SCALES:
+        if scale == 1.0:
+            continue
+        sc, path = solve(scale)
+        if sc > best_score:
+            best_scale, best_score, best_path = scale, sc, path
+
+    vocal_frames = sum((s1 - s0) for sec in sections for s0, s1 in sec[2]) / frame_ms * best_scale
+    if vocal_frames <= 0:
+        return None
+    quality = best_score / vocal_frames
+    gain = (best_score - identity_fixed) / vocal_frames
+    # Weak or contradictory evidence: keep the original timing.
+    if quality < 0.08 or gain < 0.03:
+        return None
+
+    section_shift = [float(shifts[j]) for j in best_path]
+    new_lines: list[dict[str, Any]] = []
+    for sec_idx, (first, last, _spans) in enumerate(sections):
+        sh = section_shift[sec_idx]
+        for ln in lines[first : last + 1]:
+            def _map(t: int) -> int:
+                return max(0, int(round(best_scale * t + sh)))
+
+            new_lines.append(
+                {
+                    **ln,
+                    "start_ms": _map(ln["start_ms"]),
+                    "end_ms": _map(ln["end_ms"]),
+                    "words": [
+                        {**w, "start_ms": _map(w["start_ms"]), "end_ms": _map(w["end_ms"])}
+                        for w in ln.get("words") or []
+                    ],
+                }
+            )
+
+    info = {
+        "scale": best_scale,
+        "section_shifts_ms": [int(s) for s in section_shift],
+        "quality": round(float(quality), 3),
+    }
+    return new_lines, info

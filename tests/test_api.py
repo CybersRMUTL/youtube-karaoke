@@ -1,9 +1,17 @@
 """Integration tests for FastAPI routes, Host auth, queue, audio FX, and WebSocket sync."""
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app import main as app_main
 from app.auth import get_host_pin
 from app.main import app, playlist_service, state
+
+
+@pytest.fixture(autouse=True)
+def _disable_background_media_jobs(monkeypatch):
+    monkeypatch.setattr(app_main, "prefetch_media", lambda _vid: None)
+    monkeypatch.setattr(app_main, "trigger_ai_separation", lambda _vid, on_ready=None: None)
 
 
 def _reset_state():

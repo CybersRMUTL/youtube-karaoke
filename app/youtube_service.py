@@ -14,6 +14,7 @@ import httpx
 import yt_dlp
 
 from app.lyrics_service import (
+    align_lines_to_vocals,
     compute_auto_offset_ms,
     get_lrclib_by_id,
     parse_lrc,
@@ -476,6 +477,33 @@ async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> list[dict[s
     return []
 
 
+def invalidate_subtitles(video_id: str) -> None:
+    """Drop cached subtitle results for video_id (e.g. once its AI vocal map is ready)."""
+    for key in [k for k in _sub_cache if k[0] == video_id]:
+        _sub_cache.pop(key, None)
+
+
+async def _align_with_vocal_map(
+    video_id: str, lines: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Re-time LRC lines using the AI vocal-activity map of this video, if one exists."""
+    from app.ai_vocal_service import load_vocal_activity
+
+    vocal_map = load_vocal_activity(video_id)
+    if not vocal_map:
+        return None
+    try:
+        return await asyncio.to_thread(
+            align_lines_to_vocals,
+            lines,
+            vocal_map["activity"],
+            int(vocal_map.get("frame_ms") or 100),
+        )
+    except Exception as exc:
+        print(f"[Lyrics] Vocal alignment failed for {video_id}: {exc}", flush=True)
+        return None
+
+
 async def get_subtitles(
     video_id: str,
     lang: str | None = None,
@@ -520,8 +548,16 @@ async def _fetch_subtitles_uncached(
         record = await get_lrclib_by_id(lrc_id)
         if record:
             lines = parse_lrc(record["synced_lyrics"], yt_duration_ms)
-            yt_lines = await _get_yt_anchor_lines() if lines else []
-            auto_offset = compute_auto_offset_ms(lines, yt_lines, yt_duration, record.get("duration"))
+            aligned = await _align_with_vocal_map(video_id, lines) if lines else None
+            if aligned:
+                lines, align_info = aligned
+                auto_offset = 0
+            else:
+                align_info = None
+                yt_lines = await _get_yt_anchor_lines() if lines else []
+                auto_offset = compute_auto_offset_ms(
+                    lines, yt_lines, yt_duration, record.get("duration")
+                )
             return {
                 "video_id": video_id,
                 "has_subtitles": len(lines) > 0,
@@ -529,6 +565,7 @@ async def _fetch_subtitles_uncached(
                 "source": "lrclib",
                 "duration_match": "manual",
                 "auto_offset_ms": auto_offset,
+                "vocal_aligned": align_info,
                 "lrc_track": f"{record['track_name']} — {record['artist_name']}",
                 "available_languages": available,
                 "lines": lines,
@@ -568,17 +605,25 @@ async def _fetch_subtitles_uncached(
             best = lrc_candidates[0]
             lines = parse_lrc(best["synced_lyrics"], yt_duration_ms)
             if lines:
-                yt_lines = await _get_yt_anchor_lines()
-                auto_offset = compute_auto_offset_ms(
-                    lines, yt_lines, yt_duration, best.get("duration")
-                )
+                aligned = await _align_with_vocal_map(video_id, lines)
+                if aligned:
+                    lines, align_info = aligned
+                    auto_offset = 0
+                else:
+                    align_info = None
+                    yt_lines = await _get_yt_anchor_lines()
+                    auto_offset = compute_auto_offset_ms(
+                        lines, yt_lines, yt_duration, best.get("duration")
+                    )
                 return {
                     "video_id": video_id,
                     "has_subtitles": True,
                     "language": "lrc",
                     "source": "lrclib",
                     "duration_match": best["duration_match"],
+                    "duration_diff": best.get("duration_diff"),
                     "auto_offset_ms": auto_offset,
+                    "vocal_aligned": align_info,
                     "lrc_track": f"{best['track_name']} — {best['artist_name']}",
                     "available_languages": available,
                     "lines": lines,
