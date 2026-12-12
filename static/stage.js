@@ -254,7 +254,10 @@ async function initAudioGraph() {
   invertR.gain.value = -1;
 
   const diffGain = audioCtx.createGain();
-  diffGain.gain.value = 0.85;
+  diffGain.gain.value = 1.55; // Makeup gain so mid-band doesn't drop when L-R cancels center
+
+  const vocalBandMakeup = audioCtx.createGain();
+  vocalBandMakeup.gain.value = 1.25;
 
   // 3) High Band (>3500 Hz) preserved in stereo
   const hpL = audioCtx.createBiquadFilter();
@@ -321,7 +324,8 @@ async function initAudioGraph() {
   hpL.connect(merger, 0, 0);
   hpR.connect(merger, 0, 1);
 
-  merger.connect(vocalCutGain);
+  merger.connect(vocalBandMakeup);
+  vocalBandMakeup.connect(vocalCutGain);
   vocalCutGain.connect(eqNodes[0]);
 
   for (let i = 0; i < eqNodes.length - 1; i++) {
