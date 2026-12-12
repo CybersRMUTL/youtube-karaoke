@@ -36,6 +36,16 @@ python3 -m venv .venv
 KARAOKE_ADMIN_PIN=123456 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+### รันจากโฟลเดอร์ไหนก็ได้
+
+ลิงก์สคริปต์ `scripts/karaoke` เข้าไปในโฟลเดอร์ที่อยู่ใน `PATH` ครั้งเดียว:
+
+```bash
+ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke
+```
+
+จากนั้นพิมพ์ `karaoke` ได้จากทุกที่ (ค่าเริ่มต้น `0.0.0.0:8000`) อาร์กิวเมนต์เพิ่มเติมส่งต่อให้ uvicorn เช่น `karaoke --port 8080` หรือ `karaoke --reload` และใช้ตัวแปร `KARAOKE_HOST` / `KARAOKE_PORT` ได้
+
 ## หน้าเว็บที่ใช้งาน
 - `/` — หน้าเลือกบทบาทและแสดง URL วง LAN
 - `/stage` — หน้าจอโปรเจ็คเตอร์และเครื่องเสียง

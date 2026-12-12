@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Start the karaoke server from any folder.
+#   karaoke                  -> 0.0.0.0:8000
+#   karaoke --port 8080      -> extra arguments go to uvicorn (later ones win)
+#   KARAOKE_PORT=8080 karaoke
+set -euo pipefail
+
+# Follow symlinks (e.g. ~/.local/bin/karaoke) back to the repository.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ "$src" != /* ]] && src="$dir/$src"
+done
+repo="$(cd -P "$(dirname "$src")/.." && pwd)"
+
+uvicorn="$repo/.venv/bin/uvicorn"
+if [ ! -x "$uvicorn" ]; then
+  echo "karaoke: $uvicorn not found. Create the virtualenv first:" >&2
+  echo "  cd \"$repo\" && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" >&2
+  exit 1
+fi
+
+cd "$repo"  # app imports and .cache/ are relative to the repository
+exec "$uvicorn" app.main:app \
+  --host "${KARAOKE_HOST:-0.0.0.0}" \
+  --port "${KARAOKE_PORT:-8000}" \
+  "$@"
