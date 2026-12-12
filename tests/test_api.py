@@ -32,7 +32,7 @@ def _reset_state():
             "vocal_cut": False,
             "vocal_cut_strength": 1.0,
             "guide_vocal": False,
-            "guide_vocal_level": 0.25,
+            "guide_vocal_level": 0.6,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
@@ -671,6 +671,10 @@ def test_guide_vocal_mode_rides_on_vocal_cut():
 
     fx = client.post("/api/audio-fx", json={"guide_vocal": True, "guide_vocal_level": 0.3}).json()["audio_fx"]
     assert fx["guide_vocal"] is True and fx["vocal_cut"] is True and fx["guide_vocal_level"] == 0.3
+
+    fx = client.post("/api/audio-fx", json={"guide_vocal_level": 1.5}).json()["audio_fx"]
+    assert fx["guide_vocal_level"] == 1.5
+    assert client.post("/api/audio-fx", json={"guide_vocal_level": 1.6}).status_code == 422
 
     # Switching to a full cut keeps vocal_cut on and drops the guide
     fx = client.post("/api/audio-fx", json={"vocal_cut": True, "guide_vocal": False}).json()["audio_fx"]

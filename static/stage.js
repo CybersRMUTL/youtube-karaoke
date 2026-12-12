@@ -502,15 +502,15 @@ function buildGuideVocalChain(destination) {
 
   const highpass = audioCtx.createBiquadFilter();
   highpass.type = "highpass";
-  highpass.frequency.value = 160;
+  highpass.frequency.value = 140;
   const lowpass = audioCtx.createBiquadFilter();
   lowpass.type = "lowpass";
-  lowpass.frequency.value = 6500;
+  lowpass.frequency.value = 9000;
   guideVocalIn.connect(highpass);
   highpass.connect(lowpass);
 
   const direct = audioCtx.createGain();
-  direct.gain.value = 0.6;
+  direct.gain.value = 0.9;
   lowpass.connect(direct);
   direct.connect(guideVocalOut);
 
@@ -529,7 +529,7 @@ function buildGuideVocalChain(destination) {
     lfoDepth.connect(d.delayTime);
     lfo.start();
     const g = audioCtx.createGain();
-    g.gain.value = 0.45;
+    g.gain.value = 0.3;
     const panner = audioCtx.createStereoPanner();
     panner.pan.value = pan;
     lowpass.connect(d);
@@ -541,7 +541,7 @@ function buildGuideVocalChain(destination) {
   const reverb = audioCtx.createConvolver();
   reverb.buffer = makeReverbImpulse(audioCtx, 1.8, 2.5);
   const reverbGain = audioCtx.createGain();
-  reverbGain.gain.value = 0.35;
+  reverbGain.gain.value = 0.22;
   lowpass.connect(reverb);
   reverb.connect(reverbGain);
   reverbGain.connect(guideVocalOut);
@@ -556,7 +556,7 @@ function applyVocalGains() {
   const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
   const useAi = Boolean(fx.vocal_cut && aiCovering);
   const guide = Boolean(fx.vocal_cut && fx.guide_vocal);
-  const guideLevel = guide ? (fx.guide_vocal_level ?? 0.25) : 0.0;
+  const guideLevel = guide ? (fx.guide_vocal_level ?? 0.6) : 0.0;
   // Before AI covers this part, a little of the original mix stands in for the guide.
   const dry = useAi ? 1 - strength : Math.max(1 - strength, guideLevel * 0.6);
   dryGain.gain.setTargetAtTime(dry, now, 0.04);

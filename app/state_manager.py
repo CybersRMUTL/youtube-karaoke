@@ -35,7 +35,7 @@ class KaraokeStateManager:
             "vocal_cut_strength": 1.0,
             # Guide vocal: keep the singer as a soft chorus over the AI instrumental.
             "guide_vocal": False,
-            "guide_vocal_level": 0.25,
+            "guide_vocal_level": 0.6,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [5.0, -2.0, 0.0, 1.0, 2.0],
@@ -349,7 +349,7 @@ class KaraokeStateManager:
             if self.audio_fx["vocal_cut"] and (vocal_cut or guide_vocal):
                 self.listen_mode = False
             if guide_vocal_level is not None:
-                self.audio_fx["guide_vocal_level"] = max(0.0, min(1.0, float(guide_vocal_level)))
+                self.audio_fx["guide_vocal_level"] = max(0.0, min(1.5, float(guide_vocal_level)))
             if vocal_cut_strength is not None:
                 self.audio_fx["vocal_cut_strength"] = max(0.0, min(1.0, float(vocal_cut_strength)))
             if pitch_semitones is not None:
