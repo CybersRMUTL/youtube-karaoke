@@ -36,6 +36,7 @@ class KaraokeStateManager:
             "eq_preset": "bass",
             "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
             "audio_enhance": True,
+            "sfx_volume": 1.0,
         }
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
@@ -290,6 +291,7 @@ class KaraokeStateManager:
         eq_preset: str | None = None,
         eq_bands: list[float] | None = None,
         audio_enhance: bool | None = None,
+        sfx_volume: float | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if vocal_cut is not None:
@@ -306,6 +308,8 @@ class KaraokeStateManager:
                 ]
             if audio_enhance is not None:
                 self.audio_fx["audio_enhance"] = bool(audio_enhance)
+            if sfx_volume is not None:
+                self.audio_fx["sfx_volume"] = max(0.0, min(1.5, float(sfx_volume)))
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap

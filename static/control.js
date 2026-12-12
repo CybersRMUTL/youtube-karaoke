@@ -31,6 +31,7 @@ const btnKeyUp = document.getElementById("btn-key-up");
 const keyReadout = document.getElementById("key-readout");
 const keyPresetBtns = document.querySelectorAll("[data-key-preset]");
 const sfxBtns = document.querySelectorAll("[data-sfx]");
+const sfxVolumeSlider = document.getElementById("sfx-volume-slider");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const offsetReadout = document.getElementById("offset-readout");
@@ -202,6 +203,10 @@ function renderState(st) {
   btnAudioEnhance.setAttribute("aria-pressed", String(enhanceOn));
   btnAudioEnhance.classList.toggle("active", enhanceOn);
   btnAudioEnhance.textContent = enhanceOn ? "✨ เปิดอยู่" : "ปิดอยู่";
+
+  if (typeof fx.sfx_volume === "number" && sfxVolumeSlider) {
+    sfxVolumeSlider.value = String(fx.sfx_volume);
+  }
   const bands = Array.isArray(fx.eq_bands) ? fx.eq_bands : [0, 0, 0, 0, 0];
   eqBandInputs.forEach((input, idx) => {
     const val = Number(bands[idx] ?? 0);
@@ -481,6 +486,10 @@ sfxBtns.forEach((btn) => {
       body: JSON.stringify({ effect: btn.dataset.sfx }),
     });
   });
+});
+
+sfxVolumeSlider?.addEventListener("input", () => {
+  postJson("/api/audio-fx", { sfx_volume: Number(sfxVolumeSlider.value) });
 });
 
 btnKeyDown.addEventListener("click", () => {

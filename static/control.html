@@ -130,12 +130,26 @@
           </div>
         </div>
 
-        <div class="sfx-bar" role="group" aria-label="เอฟเฟกต์ปาร์ตี้">
-          <span class="key-bar-label">เอฟเฟกต์:</span>
-          <button type="button" class="sfx-btn" data-sfx="applause">👏 ปรบมือ</button>
-          <button type="button" class="sfx-btn" data-sfx="cheer">🎉 เชียร์</button>
-          <button type="button" class="sfx-btn" data-sfx="drumroll">🥁 กลองรัว</button>
-          <button type="button" class="sfx-btn sfx-score" data-sfx="score">🏆 ให้คะแนน</button>
+        <div class="sfx-section">
+          <div class="sfx-head">
+            <span class="key-bar-label">เอฟเฟกต์ปาร์ตี้ (10 เสียง):</span>
+            <div class="sfx-vol-wrap">
+              <label for="sfx-volume-slider">🔊 ดังเอฟเฟกต์</label>
+              <input type="range" id="sfx-volume-slider" min="0" max="1.5" step="0.05" value="1">
+            </div>
+          </div>
+          <div class="sfx-bar" role="group" aria-label="เอฟเฟกต์ปาร์ตี้">
+            <button type="button" class="sfx-btn" data-sfx="applause">👏 ปรบมือ</button>
+            <button type="button" class="sfx-btn" data-sfx="cheer">🎉 เชียร์</button>
+            <button type="button" class="sfx-btn" data-sfx="drumroll">🥁 กลองรัว</button>
+            <button type="button" class="sfx-btn" data-sfx="horn">📯 แตรปาร์ตี้</button>
+            <button type="button" class="sfx-btn" data-sfx="bell">🔔 ระฆังผ่าน</button>
+            <button type="button" class="sfx-btn" data-sfx="wow">🤩 ว้าว</button>
+            <button type="button" class="sfx-btn" data-sfx="laugh">😂 เสียงฮา</button>
+            <button type="button" class="sfx-btn" data-sfx="buzzer">❌ ตกรอบ</button>
+            <button type="button" class="sfx-btn" data-sfx="countdown">⏱ นับถอยหลัง</button>
+            <button type="button" class="sfx-btn sfx-score" data-sfx="score">🏆 ให้คะแนน</button>
+          </div>
         </div>
       </section>
 

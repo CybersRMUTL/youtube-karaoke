@@ -76,7 +76,18 @@ class LoginPayload(BaseModel):
 
 
 class SfxPayload(BaseModel):
-    effect: Literal["applause", "cheer", "drumroll", "score"]
+    effect: Literal[
+        "applause",
+        "cheer",
+        "drumroll",
+        "score",
+        "horn",
+        "bell",
+        "buzzer",
+        "laugh",
+        "wow",
+        "countdown",
+    ]
 
 
 class MovePayload(BaseModel):
@@ -102,6 +113,7 @@ class AudioFxPayload(BaseModel):
     eq_preset: Literal["flat", "karaoke", "bass", "clear", "warm", "custom"] | None = None
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
+    sfx_volume: float | None = Field(default=None, ge=0.0, le=1.5)
 
 
 class LyricsPayload(BaseModel):
@@ -377,6 +389,7 @@ async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
         eq_preset=payload.eq_preset,
         eq_bands=payload.eq_bands,
         audio_enhance=payload.audio_enhance,
+        sfx_volume=payload.sfx_volume,
     )
 
 

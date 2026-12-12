@@ -659,19 +659,47 @@ input[type="range"] {
 }
 
 /* Party Soundboard Bar */
+.sfx-section {
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.sfx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.sfx-vol-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sfx-vol-wrap input[type="range"] {
+  inline-size: 92px;
+}
+
 .sfx-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
-  margin-top: 0.55rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--border);
+  gap: 0.32rem;
 }
 
 .sfx-btn {
-  font-size: 0.78rem;
-  padding: 0.28rem 0.6rem;
+  font-size: 0.75rem;
+  padding: 0.24rem 0.52rem;
+  min-block-size: 28px;
   background: var(--surface);
   border-color: var(--accent-border);
 }
@@ -680,7 +708,6 @@ input[type="range"] {
   background: var(--peach-soft);
   color: var(--peach-text);
   border-color: #fed7aa;
-  margin-left: auto;
 }
 
 /* Deck Tabs */

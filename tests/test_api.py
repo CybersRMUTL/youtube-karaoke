@@ -283,3 +283,11 @@ def test_party_soundboard_sfx():
     res_score = host_client.post("/api/sfx", json={"effect": "score"})
     assert res_score.status_code == 200
     assert 80 <= res_score.json()["score"] <= 100
+
+    res_horn = host_client.post("/api/sfx", json={"effect": "horn"})
+    assert res_horn.status_code == 200
+    assert res_horn.json()["effect"] == "horn"
+
+    res_vol = host_client.post("/api/audio-fx", json={"sfx_volume": 1.35})
+    assert res_vol.status_code == 200
+    assert res_vol.json()["audio_fx"]["sfx_volume"] == 1.35
