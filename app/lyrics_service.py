@@ -93,13 +93,21 @@ def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list[dict[
     entries.sort(key=lambda x: x["start_ms"])
 
     for i in range(len(entries)):
+        text_len = len(entries[i]["text"].replace(" ", ""))
+        # Estimate realistic singing duration (~160ms per char, 2.5s..6s)
+        est_sing_ms = max(2500, min(6000, text_len * 160))
         if i + 1 < len(entries):
             nxt = entries[i + 1]["start_ms"]
-            entries[i]["end_ms"] = max(entries[i]["start_ms"] + 300, min(nxt, entries[i]["start_ms"] + 12000))
+            gap = nxt - entries[i]["start_ms"]
+            # If there is a long instrumental gap before the next line, don't stretch the color sweep
+            if gap > 6000:
+                entries[i]["end_ms"] = entries[i]["start_ms"] + min(gap - 200, est_sing_ms)
+            else:
+                entries[i]["end_ms"] = max(entries[i]["start_ms"] + 300, nxt)
         else:
-            fallback_end = entries[i]["start_ms"] + 6000
+            fallback_end = entries[i]["start_ms"] + est_sing_ms
             if total_duration_ms and total_duration_ms > entries[i]["start_ms"]:
-                fallback_end = min(total_duration_ms, entries[i]["start_ms"] + 8000)
+                fallback_end = min(total_duration_ms, fallback_end)
             entries[i]["end_ms"] = fallback_end
 
         if entries[i]["words"]:

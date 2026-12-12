@@ -496,9 +496,10 @@ body {
 .lyric-line.active {
   position: relative;
   display: inline-block;
-  font-size: clamp(1.5rem, 3.4vw, 2.9rem);
+  font-size: clamp(1.3rem, 2.9vw, 2.65rem);
   font-weight: 800;
   line-height: 1.35;
+  max-inline-size: 100%;
 }
 
 .lyric-base {
