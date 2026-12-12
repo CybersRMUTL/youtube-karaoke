@@ -37,6 +37,7 @@ CHUNK_DEFAULT_S = 30.0
 CONTEXT_S = 3.0  # extra audio fed to the model on each side of a chunk
 CROSSFADE_S = 0.08  # each chunk (except the last) carries this much extra tail for crossfading
 VOCAL_FRAME_MS = 100
+FINE_FRAME_MS = 20  # lyric line onsets / sweep
 
 ChunkCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 ReadyCallback = Callable[[str], Awaitable[None]]
@@ -82,10 +83,16 @@ def get_vocal_map_path(video_id: str) -> Path:
     return CACHE_DIR / f"{video_id}.vocal.json"
 
 
+def get_fine_vocal_path(video_id: str) -> Path:
+    validate_video_id(video_id)
+    return CACHE_DIR / f"{video_id}.vocal{FINE_FRAME_MS}.json"
+
+
 def remove_ai_cache(video_id: str) -> None:
     """Delete every AI artifact for video_id (used by media cache pruning)."""
     shutil.rmtree(get_ai_dir(video_id), ignore_errors=True)
     get_vocal_map_path(video_id).unlink(missing_ok=True)
+    get_fine_vocal_path(video_id).unlink(missing_ok=True)
     (CACHE_DIR / f"{video_id}.inst.mp3").unlink(missing_ok=True)  # legacy whole-song output
 
 
@@ -156,6 +163,49 @@ def get_ai_status(video_id: str) -> dict[str, Any]:
         "stems": list(STEMS),
         "chunks": _public_chunks(manifest),
     }
+
+
+def load_fine_vocal_db(video_id: str) -> dict | None:
+    """Vocal loudness (dB) per FINE_FRAME_MS frame, built from the separated vocal stems.
+
+    Precise enough to find where each sung line starts and where the singer breathes,
+    which the 100 ms activity map is too coarse for. Returns {frame_ms, db} or None when
+    the song has no complete set of vocal stems.
+    """
+    path = get_fine_vocal_path(video_id)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict) and data.get("db"):
+                return data
+        except (OSError, ValueError):
+            pass
+    manifest = load_manifest(video_id)
+    if not manifest or not manifest.get("complete"):
+        return None
+    try:
+        import numpy as np
+        import soundfile as sf
+
+        total = int(round(float(manifest["duration"]) * SAMPLE_RATE))
+        mono = np.zeros(total, dtype=np.float32)
+        for c in manifest["chunks"]:
+            vp = get_chunk_path(video_id, c["index"], "vocals")
+            if not vp.exists():
+                return None
+            audio, _sr = sf.read(str(vp), dtype="float32", always_2d=True)
+            s = int(round(c["start"] * SAMPLE_RATE))
+            n = min(int(round((c["end"] - c["start"]) * SAMPLE_RATE)), len(audio), total - s)
+            if n > 0:
+                mono[s : s + n] = audio[:n].mean(axis=1)
+        data = {"frame_ms": FINE_FRAME_MS, "db": _frame_db(mono, FINE_FRAME_MS)}
+    except Exception as exc:  # corrupt / partial stems: fall back to the coarse map
+        print(f"[AI Vocal] Fine vocal map failed for {video_id}: {exc}", flush=True)
+        return None
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+    return data
 
 
 def load_vocal_activity(video_id: str) -> dict | None:

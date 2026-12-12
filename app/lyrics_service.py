@@ -518,3 +518,201 @@ def align_lines_to_vocals(
         "quality": round(float(quality), 3),
     }
     return new_lines, info
+
+
+# ---------------------------------------------------------------------------
+# Per-line refinement against the separated vocal track
+# ---------------------------------------------------------------------------
+
+_REFINE_EARLY_MS = 2000  # how far a line may move earlier
+_REFINE_LATE_MS = 1500  # ... or later
+_REFINE_DRIFT_COST_PER_SEC = 0.8  # changing the offset between neighbouring lines
+_REFINE_PRIOR_COST_PER_SEC = 0.15  # moving away from the given timing at all
+_REFINE_MIN_LINE_GAP_MS = 300
+_LINE_PAUSE_END_MS = 2000  # a pause this long ends the line's singing (solo / break follows)
+_LINE_HOLD_AFTER_MS = 1500  # keep a finished line on screen this long before a long break
+
+
+def _voiced_segments(db, frame_ms: int):
+    """Singing segments [(start_frame, end_frame)] from vocal loudness in dB (numpy array)."""
+    import numpy as np
+
+    ref = float(np.percentile(db, 95))
+    x = np.clip(db, ref - 35.0, ref)
+    # Otsu split between breath/bleed and singing, kept in a sane range.
+    hist, edges = np.histogram(x, bins=70)
+    centers = (edges[:-1] + edges[1:]) / 2
+    w0 = np.cumsum(hist)
+    w1 = w0[-1] - w0
+    m0 = np.cumsum(hist * centers)
+    mu0 = m0 / np.maximum(w0, 1)
+    mu1 = (m0[-1] - m0) / np.maximum(w1, 1)
+    between = w0 * w1 * (mu0 - mu1) ** 2
+    # Middle of the best plateau (two well-separated levels tie over a whole range).
+    best = np.flatnonzero(between >= between.max() * 0.999)
+    split = float((centers[best[0]] + centers[best[-1]]) / 2)
+    split = min(max(split, ref - 14.0), ref - 7.0)
+    on_thr, off_thr = split + 2.0, split - 2.0
+
+    voiced = np.zeros(len(db), dtype=bool)
+    state = False
+    for i, v in enumerate(db):
+        if not state and v > on_thr:
+            state = True
+        elif state and v < off_thr:
+            state = False
+        voiced[i] = state
+
+    segs: list[list[int]] = []
+    i, n = 0, len(voiced)
+    while i < n:
+        if voiced[i]:
+            j = i
+            while j < n and voiced[j]:
+                j += 1
+            if segs and (i - segs[-1][1]) * frame_ms <= 80:  # consonant / tiny dip
+                segs[-1][1] = j
+            else:
+                segs.append([i, j])
+            i = j
+        else:
+            i += 1
+    return [(a, b) for a, b in segs if (b - a) * frame_ms >= 100]
+
+
+def _sweep_knots(segs_ms: list[tuple[int, int]]) -> list[list[float]] | None:
+    """Sweep curve [[ms, fraction], ...]: moves while the singer sings, pauses on breaths."""
+    total = sum(b - a for a, b in segs_ms)
+    if total <= 0:
+        return None
+    knots: list[list[float]] = []
+    acc = 0
+    for a, b in segs_ms:
+        knots.append([int(a), round(acc / total, 4)])
+        acc += b - a
+        knots.append([int(b), round(acc / total, 4)])
+    knots[-1][1] = 1.0
+    return knots
+
+
+def refine_lines_with_vocals(
+    lines: list[dict[str, Any]],
+    db_values: list[float],
+    frame_ms: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Snap each line's start to where the singer actually comes in and give it a sweep
+    curve that follows the singing.
+
+    Line starts: Viterbi over a grid of per-line offsets. A position scores when it is a
+    vocal onset after a pause (longer pause = stronger), offsets may drift slowly between
+    neighbouring lines, so lines with no clear onset follow their neighbours.
+    Lines that already carry word timings are left as they are.
+    Returns (new_lines, info) or None when the vocal track gives no usable evidence.
+    """
+    import numpy as np
+
+    if not lines or frame_ms <= 0 or len(db_values) < 100:
+        return None
+    db = np.asarray(db_values, dtype=np.float64)
+    segs = _voiced_segments(db, frame_ms)
+    if len(segs) < 3:
+        return None
+    n_frames = len(db)
+
+    # Onset strength per frame: the start of a voiced segment, weighted by the pause before it.
+    onset = np.zeros(n_frames + 1, dtype=np.float64)
+    prev_end = None
+    for a, b in segs:
+        gap_ms = (a - prev_end) * frame_ms if prev_end is not None else 1000
+        strength = 0.25 + min(gap_ms, 800) / 800.0
+        for k, w in ((-2, 0.5), (-1, 0.85), (0, 1.0), (1, 0.85), (2, 0.5)):
+            if 0 <= a + k <= n_frames:
+                onset[a + k] = max(onset[a + k], strength * w)
+        prev_end = b
+    # Starting a line in the middle of a sung phrase is unlikely.
+    inside = np.zeros(n_frames + 1, dtype=np.float64)
+    for a, b in segs:
+        inside[min(a + 4, b) : b] = 0.25
+
+    refine_idx = [i for i, ln in enumerate(lines) if not ln.get("words")]
+    if not refine_idx:
+        return None
+    step = frame_ms
+    offsets = np.arange(-_REFINE_EARLY_MS, _REFINE_LATE_MS + step, step, dtype=np.float64)
+    drift = _REFINE_DRIFT_COST_PER_SEC * np.abs(offsets[:, None] - offsets[None, :]) / 1000.0
+    prior = _REFINE_PRIOR_COST_PER_SEC * np.abs(offsets) / 1000.0
+
+    def emission(start_ms: int) -> np.ndarray:
+        pos = np.round((start_ms + offsets) / frame_ms).astype(np.int64)
+        ok = (pos >= 0) & (pos <= n_frames)
+        pc = np.clip(pos, 0, n_frames)
+        e = np.where(ok, onset[pc] - inside[pc], -1e9)
+        return e - prior
+
+    score = emission(lines[refine_idx[0]]["start_ms"])
+    back: list[np.ndarray] = []
+    for prev_i, i in zip(refine_idx, refine_idx[1:]):
+        # Order: this line must still start after the previous one (with some room).
+        gap = lines[i]["start_ms"] - lines[prev_i]["start_ms"] - _REFINE_MIN_LINE_GAP_MS
+        cand = score[:, None] - drift
+        cand = np.where(offsets[:, None] > offsets[None, :] + gap, -1e9, cand)
+        best_prev = np.argmax(cand, axis=0)
+        score = cand[best_prev, np.arange(len(offsets))] + emission(lines[i]["start_ms"])
+        back.append(best_prev)
+    j = int(np.argmax(score))
+    path = [j]
+    for bp in reversed(back):
+        j = int(bp[j])
+        path.append(j)
+    path.reverse()
+    shift = {i: int(offsets[k]) for i, k in zip(refine_idx, path)}
+
+    seg_ms = [(a * frame_ms, b * frame_ms) for a, b in segs]
+    new_lines: list[dict[str, Any]] = []
+    starts = [ln["start_ms"] + shift.get(i, 0) for i, ln in enumerate(lines)]
+    snapped = 0
+    for i, ln in enumerate(lines):
+        if i not in shift:
+            new_lines.append(dict(ln))
+            continue
+        start = max(0, starts[i])
+        nxt = max(0, starts[i + 1]) if i + 1 < len(lines) else None
+        end = max(start + 200, ln["end_ms"] + shift[i])
+        if nxt is not None:
+            # A line that ran up to the next one keeps doing so (no flash of "♪ ... ♪"),
+            # and no line may overlap the next.
+            if ln["end_ms"] >= lines[i + 1]["start_ms"] - 50 or end > nxt:
+                end = nxt
+        window_end = nxt if nxt is not None else end
+        if onset[min(n_frames, max(0, round(start / frame_ms)))] >= 0.5:
+            snapped += 1
+        # Singing that belongs to this line: from its start until the next line starts.
+        own: list[tuple[int, int]] = []
+        for a, b in seg_ms:
+            a, b = max(a, start), min(b, window_end)
+            if b - a < 60:
+                continue
+            if own and a - own[-1][1] > _LINE_PAUSE_END_MS:
+                break  # long break: the rest is a solo / the next part
+            own.append((a, b))
+        knots = _sweep_knots(own)
+        out = {**ln, "start_ms": start, "end_ms": end}
+        if knots:
+            knots[0][0] = start  # the sweep begins exactly at the line start
+            out["sweep"] = knots
+            sung_to = knots[-1][0]
+            if nxt is not None and nxt - sung_to > _LINE_HOLD_AFTER_MS + 2000:
+                # Long break before the next line: clear the screen so "♪ ... ♪" and the
+                # upcoming line show during the solo.
+                out["end_ms"] = sung_to + _LINE_HOLD_AFTER_MS
+            elif sung_to > end:
+                out["end_ms"] = min(nxt, sung_to) if nxt is not None else sung_to
+        new_lines.append(out)
+
+    moved = [abs(v) for v in shift.values()]
+    info = {
+        "lines": len(shift),
+        "snapped": snapped,
+        "median_shift_ms": int(np.median(moved)) if moved else 0,
+    }
+    return new_lines, info

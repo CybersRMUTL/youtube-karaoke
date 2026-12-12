@@ -18,6 +18,7 @@ from app.lyrics_service import (
     compute_auto_offset_ms,
     get_lrclib_by_id,
     parse_lrc,
+    refine_lines_with_vocals,
     search_lrclib,
 )
 
@@ -557,6 +558,49 @@ async def _align_with_vocal_map(
         return None
 
 
+async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Snap line starts and sweep curves to the singer, using the separated vocal track."""
+    lines = result.get("lines") or []
+    if not lines:
+        return result
+    from app.ai_vocal_service import load_fine_vocal_db, load_vocal_activity
+
+    try:
+        data = await asyncio.to_thread(load_fine_vocal_db, video_id)
+        if data:
+            db, frame_ms = data["db"], int(data["frame_ms"])
+        else:
+            coarse = load_vocal_activity(video_id)
+            if not coarse:
+                return result
+            # The coarse map is loudness normalised to [0..1] over a 24 dB window.
+            db = [a * 24.0 - 30.0 for a in coarse["activity"]]
+            frame_ms = int(coarse.get("frame_ms") or 100)
+        offset = int(result.get("auto_offset_ms") or 0)
+        if offset:  # bake the auto offset in: refined times are absolute
+            lines = [
+                {
+                    **ln,
+                    "start_ms": max(0, ln["start_ms"] + offset),
+                    "end_ms": max(0, ln["end_ms"] + offset),
+                    "words": [
+                        {**w, "start_ms": w["start_ms"] + offset, "end_ms": w["end_ms"] + offset}
+                        for w in ln.get("words") or []
+                    ],
+                }
+                for ln in lines
+            ]
+        refined = await asyncio.to_thread(refine_lines_with_vocals, lines, db, frame_ms)
+    except Exception as exc:
+        print(f"[Lyrics] Vocal refinement failed for {video_id}: {exc}", flush=True)
+        return result
+    if not refined:
+        return result
+    new_lines, info = refined
+    info["frame_ms"] = frame_ms
+    return {**result, "lines": new_lines, "auto_offset_ms": 0, "vocal_refined": info}
+
+
 async def get_subtitles(
     video_id: str,
     lang: str | None = None,
@@ -575,6 +619,7 @@ async def get_subtitles(
         return cached_sub[1]
 
     result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
+    result = await _refine_with_vocals(video_id, result)
     _sub_cache[cache_key] = (now, result)
     return result
 

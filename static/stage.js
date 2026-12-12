@@ -984,6 +984,19 @@ async function applyState(st) {
 }
 
 function computeLineSweepProgress(line, nowMs) {
+  // Server-made curve [[ms, fraction], ...] that follows the singer (pauses on breaths).
+  const sw = line.sweep;
+  if (Array.isArray(sw) && sw.length >= 2) {
+    if (nowMs <= sw[0][0]) return 0;
+    for (let i = 1; i < sw.length; i++) {
+      const [t1, f1] = sw[i];
+      if (nowMs < t1) {
+        const [t0, f0] = sw[i - 1];
+        return f0 + ((f1 - f0) * (nowMs - t0)) / Math.max(1, t1 - t0);
+      }
+    }
+    return 1;
+  }
   if (line.words && line.words.length > 0) {
     const totalWords = line.words.length;
     let passed = 0;

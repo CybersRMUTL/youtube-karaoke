@@ -239,3 +239,90 @@ def test_pick_explicit_request_still_allowed():
         "automatic_captions": _auto_with_translations("en"),
     }
     assert _pick_subtitle_track(info, "ja", allow_auto=False)[:2] == ("ja", "manual")
+
+
+# --- Per-line refinement against the vocal track -------------------------------------
+
+from app.lyrics_service import refine_lines_with_vocals  # noqa: E402
+
+
+def _phrase_db(phrases, total_ms=60000, frame_ms=20, breaths=()):
+    """Singing at -3 dB in the given (start, end) ms phrases, bleed at -20 dB elsewhere;
+    optional short breaths (start, end) inside phrases."""
+    n = total_ms // frame_ms
+    db = [-20.0] * n
+    for a, b in phrases:
+        for i in range(a // frame_ms, b // frame_ms):
+            db[i] = -3.0
+    for a, b in breaths:
+        for i in range(a // frame_ms, b // frame_ms):
+            db[i] = -20.0
+    return db
+
+
+def test_refine_snaps_late_lines_to_vocal_onsets():
+    phrases = [(5000, 9000), (10000, 14000), (15500, 19000), (20000, 24000), (25000, 29000)]
+    db = _phrase_db(phrases)
+    # Lyric file is ~600 ms late on every line.
+    lines = [
+        {"start_ms": a + 600, "end_ms": phrases[i + 1][0] + 600 if i + 1 < len(phrases) else b + 600,
+         "text": f"line {i}", "words": []}
+        for i, (a, b) in enumerate(phrases)
+    ]
+    new, info = refine_lines_with_vocals(lines, db, 20)
+    for ln, (a, _b) in zip(new, phrases):
+        assert abs(ln["start_ms"] - a) <= 40
+    assert info["snapped"] == len(phrases)
+    # Lines never overlap and stay in order.
+    for cur, nxt in zip(new, new[1:]):
+        assert cur["end_ms"] <= nxt["start_ms"]
+
+
+def test_refine_sweep_pauses_on_breath_and_ends_with_the_singing():
+    phrases = [(5000, 9000), (12000, 16000), (17000, 21000)]
+    db = _phrase_db(phrases, breaths=[(6000, 7000)])  # 1 s breath inside line 0
+    lines = [
+        {"start_ms": 5000, "end_ms": 12000, "text": "a", "words": []},
+        {"start_ms": 12000, "end_ms": 17000, "text": "b", "words": []},
+        {"start_ms": 17000, "end_ms": 22000, "text": "c", "words": []},
+    ]
+    new, _info = refine_lines_with_vocals(lines, db, 20)
+    sweep = new[0]["sweep"]
+    fr = [f for _t, f in sweep]
+    assert fr == sorted(fr) and fr[0] == 0 and fr[-1] == 1.0
+    # Sung 1 s, breath 1 s, sung 2 s: the sweep holds at 1/3 during the breath ...
+    at = {t: f for t, f in sweep}
+    assert abs(at[6000] - 1 / 3) < 0.02 and abs(at[7000] - 1 / 3) < 0.02
+    # ... and is complete when the singing stops at 9 s, not at the next line (12 s).
+    assert sweep[-1][0] == 9000
+
+
+def test_refine_clears_screen_before_a_long_break():
+    phrases = [(5000, 9000), (30000, 34000), (35000, 39000)]
+    db = _phrase_db(phrases)
+    lines = [
+        {"start_ms": 5000, "end_ms": 30000, "text": "a", "words": []},
+        {"start_ms": 30000, "end_ms": 35000, "text": "b", "words": []},
+        {"start_ms": 35000, "end_ms": 40000, "text": "c", "words": []},
+    ]
+    new, _info = refine_lines_with_vocals(lines, db, 20)
+    assert new[0]["end_ms"] < 12000  # not held through the 21 s instrumental break
+
+
+def test_refine_keeps_word_timed_lines():
+    phrases = [(5000, 9000), (10000, 14000), (15000, 19000)]
+    db = _phrase_db(phrases)
+    words = [{"start_ms": 5600, "end_ms": 6000, "text": "x"}]
+    lines = [
+        {"start_ms": 5600, "end_ms": 10000, "text": "x", "words": words},
+        {"start_ms": 10600, "end_ms": 15000, "text": "y", "words": []},
+        {"start_ms": 15600, "end_ms": 20000, "text": "z", "words": []},
+    ]
+    new, _info = refine_lines_with_vocals(lines, db, 20)
+    assert new[0] == lines[0]
+    assert abs(new[1]["start_ms"] - 10000) <= 40
+
+
+def test_refine_needs_vocal_evidence():
+    lines = [{"start_ms": 1000 * i, "end_ms": 1000 * i + 900, "text": "t", "words": []} for i in range(5)]
+    assert refine_lines_with_vocals(lines, [-20.0] * 3000, 20) is None
