@@ -160,6 +160,17 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
+    async def reorder_queue_item(self, queue_id: str, new_index: int) -> dict[str, Any]:
+        async with self._lock:
+            idx = next((i for i, q in enumerate(self.queue) if q["queue_id"] == queue_id), -1)
+            if idx != -1:
+                item = self.queue.pop(idx)
+                clamped = max(0, min(len(self.queue), int(new_index)))
+                self.queue.insert(clamped, item)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
     async def clear_queue(self) -> dict[str, Any]:
         async with self._lock:
             self.queue.clear()

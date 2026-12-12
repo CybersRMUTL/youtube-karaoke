@@ -342,6 +342,32 @@ body {
   background: var(--accent-soft);
 }
 
+.g-item.dragging {
+  opacity: 0.92;
+  transform: scale(1.01);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+  z-index: 5;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  min-block-size: 36px;
+  color: var(--accent-text);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  font-size: 1.15rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
 .q-num {
   min-inline-size: 28px;
   block-size: 28px;

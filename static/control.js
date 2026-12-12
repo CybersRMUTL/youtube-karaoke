@@ -1,3 +1,5 @@
+import { enableQueueDragSort } from "/static/drag-sort.js";
+
 const connBadge = document.getElementById("conn-badge");
 const searchForm = document.getElementById("search-form");
 const searchInput = document.getElementById("search-input");
@@ -214,9 +216,21 @@ function renderState(st) {
     : "ปิดรับขอเพลงจากมือถืออยู่ — กดปุ่มด้านบนเพื่อเปิดให้เพื่อนสแกนขอเพลง";
 }
 
-function buildSongRow(song, { titlePrefix = "", showRequester = false, actions = [] }) {
+function buildSongRow(song, { titlePrefix = "", showRequester = false, draggableHandle = false, actions = [] }) {
   const li = document.createElement("li");
   li.className = "song-row";
+  if (song.queue_id) {
+    li.dataset.queueId = song.queue_id;
+  }
+
+  if (draggableHandle) {
+    const handle = document.createElement("span");
+    handle.className = "drag-handle";
+    handle.textContent = "⠿";
+    handle.title = "ลากเพื่อย้ายลำดับ";
+    handle.setAttribute("aria-label", "ลากเพื่อย้ายลำดับ");
+    li.appendChild(handle);
+  }
 
   const img = document.createElement("img");
   img.className = "song-thumb";
@@ -312,7 +326,12 @@ function renderQueue(queue) {
       }),
     ];
     queueList.appendChild(
-      buildSongRow(item, { titlePrefix: `${idx + 1}. `, showRequester: true, actions })
+      buildSongRow(item, {
+        titlePrefix: `${idx + 1}. `,
+        showRequester: true,
+        draggableHandle: true,
+        actions,
+      })
     );
   });
 }
@@ -455,6 +474,11 @@ btnToggleGuest.addEventListener("click", () => {
 btnLogout.addEventListener("click", async () => {
   await fetch("/api/auth/logout", { method: "POST" });
   location.reload();
+});
+
+enableQueueDragSort(queueList, {
+  onReorder: (queueId, newIndex) =>
+    postJson(`/api/queue/${encodeURIComponent(queueId)}/reorder`, { new_index: newIndex }),
 });
 
 async function loadNetworkInfo() {

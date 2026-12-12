@@ -422,6 +422,34 @@ button:disabled {
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.song-row.dragging {
+  opacity: 0.9;
+  transform: scale(1.01);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+  border-color: var(--accent-strong);
+  z-index: 5;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 32px;
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  font-size: 1.1rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
 }
 
 .song-thumb {

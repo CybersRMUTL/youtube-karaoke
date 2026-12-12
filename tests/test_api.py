@@ -200,3 +200,42 @@ def test_guest_requests_toggle():
     assert allowed.status_code == 200
     assert len(allowed.json()["queue"]) == 1
     assert allowed.json()["queue"][0]["requested_by"] == "เมย์"
+
+
+def test_queue_drag_reorder_host_and_guest():
+    _reset_state()
+    host_client = TestClient(app)
+    _login_host(host_client)
+    guest_client = TestClient(app)
+
+    # Add 2 songs from Guest "เมย์" and "ต้น"
+    r1 = guest_client.post(
+        "/api/queue/add",
+        json={"video_id": "dQw4w9WgXcQ", "title": "S1", "requested_by": "เมย์", "is_guest": True},
+    )
+    r2 = guest_client.post(
+        "/api/queue/add",
+        json={"video_id": "9bZkp7q19f0", "title": "S2", "requested_by": "ต้น", "is_guest": True},
+    )
+    q1_id = r1.json()["queue"][0]["queue_id"]
+    q2_id = r2.json()["queue"][1]["queue_id"]
+
+    # Guest "เมย์" can reorder her own song to index 1
+    g_move = guest_client.post(
+        f"/api/queue/{q1_id}/reorder",
+        json={"new_index": 1, "is_guest": True, "requested_by": "เมย์"},
+    )
+    assert g_move.status_code == 200
+    assert [q["queue_id"] for q in g_move.json()["queue"]] == [q2_id, q1_id]
+
+    # Guest "เมย์" cannot reorder "ต้น"'s song
+    g_forbid = guest_client.post(
+        f"/api/queue/{q2_id}/reorder",
+        json={"new_index": 1, "is_guest": True, "requested_by": "เมย์"},
+    )
+    assert g_forbid.status_code == 403
+
+    # Host can reorder any song
+    h_move = host_client.post(f"/api/queue/{q1_id}/reorder", json={"new_index": 0})
+    assert h_move.status_code == 200
+    assert [q["queue_id"] for q in h_move.json()["queue"]] == [q1_id, q2_id]

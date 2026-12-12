@@ -77,6 +77,12 @@ class MovePayload(BaseModel):
     direction: Literal["up", "down", "top"]
 
 
+class ReorderPayload(BaseModel):
+    new_index: int = Field(..., ge=0)
+    is_guest: bool = False
+    requested_by: str | None = Field(default=None, max_length=40)
+
+
 class PlaybackPayload(BaseModel):
     is_playing: bool | None = None
     seek_to: float | None = Field(default=None, ge=0.0)
@@ -287,6 +293,26 @@ async def api_queue_play(queue_id: str) -> dict[str, Any]:
 @app.post("/api/queue/{queue_id}/move", dependencies=[Depends(require_host)])
 async def api_queue_move(queue_id: str, payload: MovePayload) -> dict[str, Any]:
     return await state.move_queue_item(queue_id, payload.direction)
+
+
+@app.post("/api/queue/{queue_id}/reorder")
+async def api_queue_reorder(
+    queue_id: str, payload: ReorderPayload, request: Request
+) -> dict[str, Any]:
+    if is_host_authenticated(request):
+        return await state.reorder_queue_item(queue_id, payload.new_index)
+
+    if not payload.is_guest or not state.guest_requests_enabled:
+        raise HTTPException(status_code=401, detail="ต้องเข้าสู่ระบบผู้ควบคุม (Host) ก่อน")
+
+    req_name = (payload.requested_by or "").strip()
+    target = next((q for q in state.queue if q["queue_id"] == queue_id), None)
+    if not target:
+        return state.snapshot()
+    if not req_name or target.get("requested_by") != req_name:
+        raise HTTPException(status_code=403, detail="สามารถย้ายได้เฉพาะเพลงที่คุณขอเองเท่านั้น")
+
+    return await state.reorder_queue_item(queue_id, payload.new_index)
 
 
 @app.delete("/api/queue/{queue_id}", dependencies=[Depends(require_host)])

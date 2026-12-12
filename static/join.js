@@ -1,3 +1,5 @@
+import { enableQueueDragSort } from "/static/drag-sort.js";
+
 const connDot = document.getElementById("conn-dot");
 const btnChangeName = document.getElementById("btn-change-name");
 const displayGuestName = document.getElementById("display-guest-name");
@@ -243,6 +245,16 @@ function renderState(st) {
 
     const li = document.createElement("li");
     li.className = isMine ? "g-item my-song" : "g-item";
+    li.dataset.queueId = item.queue_id;
+
+    if (isMine) {
+      const handle = document.createElement("span");
+      handle.className = "drag-handle";
+      handle.textContent = "⠿";
+      handle.title = "ลากเพื่อย้ายลำดับคิว";
+      handle.setAttribute("aria-label", "ลากเพื่อย้ายลำดับคิว");
+      li.appendChild(handle);
+    }
 
     const numEl = document.createElement("span");
     numEl.className = "q-num";
@@ -350,3 +362,24 @@ window.addEventListener("online", () => {
 updateGateVisibility();
 fetchInitialState();
 connectWs();
+
+enableQueueDragSort(queueListEl, {
+  onReorder: async (queueId, newIndex) => {
+    const resp = await fetch(`/api/queue/${encodeURIComponent(queueId)}/reorder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        new_index: newIndex,
+        is_guest: true,
+        requested_by: guestName,
+      }),
+    });
+    if (resp.ok) {
+      renderState(await resp.json());
+      showToast(`ย้ายไปคิวที่ #${newIndex + 1} แล้ว`);
+    } else {
+      if (lastState) renderState(lastState);
+      showToast("ไม่สามารถย้ายลำดับคิวได้");
+    }
+  },
+});
