@@ -546,7 +546,7 @@ def test_listen_mode_toggle_disables_vocal_cut():
     assert fx_res.status_code == 200
     assert fx_res.json()["audio_fx"]["vocal_cut"] is True
 
-    # Enabling listen_mode forces vocal_cut OFF, pitch=0, audio_enhance=True, and flat EQ
+    # Enabling listen_mode forces vocal_cut OFF, pitch=0, audio_enhance=True; EQ is left alone
     lm_res = client.post("/api/listen-mode", json={"enabled": True})
     assert lm_res.status_code == 200
     snap = lm_res.json()
@@ -554,14 +554,20 @@ def test_listen_mode_toggle_disables_vocal_cut():
     assert snap["audio_fx"]["vocal_cut"] is False
     assert snap["audio_fx"]["pitch_semitones"] == 0
     assert snap["audio_fx"]["audio_enhance"] is True
-    assert snap["audio_fx"]["eq_preset"] == "flat"
+    assert snap["audio_fx"]["eq_preset"] == "karaoke"
+    assert snap["audio_fx"]["eq_bands"] == [4.0, 2.0, -5.0, 2.0, 4.0]
 
-    # Exiting listen_mode restores saved karaoke EQ/pitch
+    # An EQ change made during listen mode is the room's EQ and survives leaving it
+    client.post("/api/audio-fx", json={"eq_preset": "edm", "eq_bands": [6.0, 3.0, 0.0, 2.0, 3.0]})
+
+    # Exiting listen_mode restores saved pitch/enhance; EQ stays as set
     lm_off = client.post("/api/listen-mode", json={"enabled": False})
     assert lm_off.status_code == 200
     assert lm_off.json()["listen_mode"] is False
     assert lm_off.json()["audio_fx"]["pitch_semitones"] == -3
-    assert lm_off.json()["audio_fx"]["eq_preset"] == "karaoke"
+    assert lm_off.json()["audio_fx"]["audio_enhance"] is False
+    assert lm_off.json()["audio_fx"]["eq_preset"] == "edm"
+    assert lm_off.json()["audio_fx"]["eq_bands"] == [6.0, 3.0, 0.0, 2.0, 3.0]
 
     # Turning vocal_cut back ON automatically exits listen_mode
     client.post("/api/listen-mode", json={"enabled": True})

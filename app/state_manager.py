@@ -403,22 +403,16 @@ class KaraokeStateManager:
 
         self.listen_mode = enabled
         if enabled:
+            # EQ is the room's main setting: listen mode never touches it.
             self._saved_karaoke_fx = {
                 "pitch_semitones": self.audio_fx.get("pitch_semitones", 0),
-                "eq_preset": self.audio_fx.get("eq_preset", "bass"),
-                "eq_bands": list(self.audio_fx.get("eq_bands", [0.0, 0.0, 0.0, 0.0, 0.0])),
                 "audio_enhance": bool(self.audio_fx.get("audio_enhance", True)),
             }
             self.audio_fx["vocal_cut"] = False
             self.audio_fx["pitch_semitones"] = 0
             self.audio_fx["audio_enhance"] = True
-            if self.audio_fx.get("eq_preset") in ("karaoke", "bass"):
-                self.audio_fx["eq_preset"] = "flat"
-                self.audio_fx["eq_bands"] = [0.0, 0.0, 0.0, 0.0, 0.0]
         elif self._saved_karaoke_fx is not None:
             self.audio_fx["pitch_semitones"] = self._saved_karaoke_fx["pitch_semitones"]
-            self.audio_fx["eq_preset"] = self._saved_karaoke_fx["eq_preset"]
-            self.audio_fx["eq_bands"] = list(self._saved_karaoke_fx["eq_bands"])
             self.audio_fx["audio_enhance"] = self._saved_karaoke_fx["audio_enhance"]
             self._saved_karaoke_fx = None
 
