@@ -16,6 +16,11 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.ai_vocal_service import (
+    get_ai_status,
+    get_instrumental_path,
+    trigger_ai_separation,
+)
 from app.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
@@ -287,6 +292,35 @@ async def api_lyrics_search(
     }
 
 
+async def _broadcast_ai_ready(video_id: str) -> None:
+    await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
+
+
+@app.get("/api/ai-status/{video_id}")
+async def api_ai_status(video_id: str, trigger: bool = False) -> dict[str, bool]:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    st = get_ai_status(video_id)
+    if trigger and st["available"] and not st["ready"] and not st["processing"]:
+        trigger_ai_separation(video_id, on_ready=_broadcast_ai_ready)
+        st["processing"] = True
+    return st
+
+
+@app.get("/api/instrumental/{video_id}")
+async def api_instrumental(video_id: str) -> FileResponse:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    inst_path = get_instrumental_path(video_id)
+    if not inst_path.exists() or inst_path.stat().st_size == 0:
+        raise HTTPException(status_code=404, detail="AI instrumental not ready yet")
+    return FileResponse(inst_path, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/stream/{video_id}")
 async def api_stream(video_id: str) -> FileResponse:
     """Same-origin MP4 stream with Range support for HTML5 <video> & Web Audio API."""
@@ -324,6 +358,8 @@ async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any
     else:
         require_host(request)
     prefetch_media(payload.video_id)
+    if not payload.is_karaoke:
+        trigger_ai_separation(payload.video_id, on_ready=_broadcast_ai_ready)
     return await state.enqueue(
         payload.model_dump(exclude={"play_now", "is_guest"}),
         play_now=False if payload.is_guest else payload.play_now,
@@ -386,6 +422,8 @@ async def api_playback(payload: PlaybackPayload) -> dict[str, Any]:
 
 @app.post("/api/audio-fx", dependencies=[Depends(require_host)])
 async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
+    if payload.vocal_cut is True and state.current_song:
+        trigger_ai_separation(state.current_song["video_id"], on_ready=_broadcast_ai_ready)
     return await state.update_audio_fx(
         vocal_cut=payload.vocal_cut,
         vocal_cut_strength=payload.vocal_cut_strength,

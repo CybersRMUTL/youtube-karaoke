@@ -1,4 +1,5 @@
 const videoEl = document.getElementById("stage-video");
+const instAudioEl = document.getElementById("stage-inst-audio");
 const idleScreen = document.getElementById("idle-screen");
 const joinUrlText = document.getElementById("join-url-text");
 const controlUrlText = document.getElementById("control-url-text");
@@ -43,9 +44,11 @@ let pitchNode = null;
 let masterGain = null;
 let dryGain = null;
 let vocalCutGain = null;
+let aiInstGain = null;
 let eqNodes = [];
 let enhancerBypassGain = null;
 let enhancerWetGain = null;
+let aiInstReadyForVideoId = null;
 
 let currentSong = null;
 let currentQueue = [];
@@ -196,6 +199,9 @@ async function initAudioGraph() {
   audioCtx = new AudioContextCls();
 
   const source = audioCtx.createMediaElementSource(videoEl);
+  const instSource = audioCtx.createMediaElementSource(instAudioEl);
+  const fxBus = audioCtx.createGain();
+  fxBus.gain.value = 1;
 
   // AudioWorklet requires a secure context (localhost or HTTPS).
   // On plain HTTP LAN IPs, fall back gracefully so video, Vocal Cut, and EQ still work.
@@ -214,15 +220,15 @@ async function initAudioGraph() {
     pitchNode = null;
   }
 
-  // 3-Band Crossover Vocal Cut Network:
-  // - Low (<250 Hz): preserved in stereo (kick, bass, warmth)
-  // - Mid (250 Hz - 3.5 kHz): L - R phase cancellation targets lead vocals
-  // - High (>3.5 kHz): preserved in stereo (cymbals, hi-hats, air & sparkle)
+  // 3-Band Crossover Vocal Cut Network (instant fallback while AI separates)
   dryGain = audioCtx.createGain();
   dryGain.gain.value = 1;
 
   vocalCutGain = audioCtx.createGain();
   vocalCutGain.gain.value = 0;
+
+  aiInstGain = audioCtx.createGain();
+  aiInstGain.gain.value = 0;
 
   const splitter = audioCtx.createChannelSplitter(2);
   const merger = audioCtx.createChannelMerger(2);
@@ -287,18 +293,17 @@ async function initAudioGraph() {
     return filter;
   });
 
-  // Connect graph (with or without pitchNode)
-  const fxInput = pitchNode || source;
-  if (pitchNode) {
-    source.connect(pitchNode);
-  }
-
+  // Connect graph: (Dry / 3-Band Fallback / AI Instrumental) -> fxBus -> (pitchNode) -> EQ -> Enhancer -> Master
   // Dry path
-  fxInput.connect(dryGain);
-  dryGain.connect(eqNodes[0]);
+  source.connect(dryGain);
+  dryGain.connect(fxBus);
 
-  // Vocal cut 3-band path
-  fxInput.connect(splitter);
+  // AI Instrumental path
+  instSource.connect(aiInstGain);
+  aiInstGain.connect(fxBus);
+
+  // Vocal cut 3-band fallback path
+  source.connect(splitter);
 
   // Low (<250 Hz) stereo
   splitter.connect(lpL, 0);
@@ -326,7 +331,14 @@ async function initAudioGraph() {
 
   merger.connect(vocalBandMakeup);
   vocalBandMakeup.connect(vocalCutGain);
-  vocalCutGain.connect(eqNodes[0]);
+  vocalCutGain.connect(fxBus);
+
+  if (pitchNode) {
+    fxBus.connect(pitchNode);
+    pitchNode.connect(eqNodes[0]);
+  } else {
+    fxBus.connect(eqNodes[0]);
+  }
 
   for (let i = 0; i < eqNodes.length - 1; i++) {
     eqNodes[i].connect(eqNodes[i + 1]);
@@ -415,8 +427,16 @@ function applyAudioFx(fx, announce = true) {
   const now = audioCtx.currentTime;
 
   const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
-  dryGain.gain.setTargetAtTime(1 - strength, now, 0.03);
-  vocalCutGain.gain.setTargetAtTime(strength, now, 0.03);
+  const useAi = Boolean(
+    fx.vocal_cut && currentSong && aiInstReadyForVideoId === currentSong.video_id
+  );
+  dryGain.gain.setTargetAtTime(1 - strength, now, 0.04);
+  if (aiInstGain) {
+    aiInstGain.gain.setTargetAtTime(useAi ? strength : 0.0, now, 0.04);
+    vocalCutGain.gain.setTargetAtTime(useAi ? 0.0 : strength, now, 0.04);
+  } else {
+    vocalCutGain.gain.setTargetAtTime(strength, now, 0.04);
+  }
 
   if (pitchNode) {
     const semitoneParam = pitchNode.parameters.get("semitones");
@@ -437,6 +457,39 @@ function applyAudioFx(fx, announce = true) {
     const enhanced = Boolean(fx.audio_enhance);
     enhancerBypassGain.gain.setTargetAtTime(enhanced ? 0 : 1, now, 0.03);
     enhancerWetGain.gain.setTargetAtTime(enhanced ? 1 : 0, now, 0.03);
+  }
+}
+
+async function loadAiInstrumental(videoId, announce = false) {
+  if (!videoId) return;
+  try {
+    const stResp = await fetch(`/api/ai-status/${encodeURIComponent(videoId)}`);
+    if (!stResp.ok) return;
+    const st = await stResp.json();
+    if (!st.ready) return;
+
+    instAudioEl.src = `/api/instrumental/${encodeURIComponent(videoId)}`;
+    instAudioEl.load();
+    instAudioEl.addEventListener(
+      "canplay",
+      () => {
+        if (currentSong && currentSong.video_id === videoId) {
+          aiInstReadyForVideoId = videoId;
+          instAudioEl.currentTime = videoEl.currentTime || 0;
+          instAudioEl.playbackRate = videoEl.playbackRate || 1.0;
+          if (!videoEl.paused) {
+            instAudioEl.play().catch(() => {});
+          }
+          applyAudioFx(lastAudioFx, false);
+          if (announce && lastAudioFx.vocal_cut) {
+            showToast("✨ AI แยกเสียงร้องพร้อมแล้ว!");
+          }
+        }
+      },
+      { once: true }
+    );
+  } catch {
+    // ignore
   }
 }
 
@@ -517,13 +570,23 @@ async function applyState(st) {
       hudModeTag.textContent = currentSong.is_karaoke ? "KARAOKE" : "MV+SUB";
       hudModeTag.classList.toggle("sub-mode", !currentSong.is_karaoke);
 
+      aiInstReadyForVideoId = null;
+      instAudioEl.pause();
+      instAudioEl.removeAttribute("src");
+      instAudioEl.load();
+
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
       loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
+      loadAiInstrumental(currentSong.video_id, false);
       if (prevSong) {
         showSongTransition("จบเพลงแล้ว • เพลงถัดไป", currentSong);
       }
     } else {
+      aiInstReadyForVideoId = null;
+      instAudioEl.pause();
+      instAudioEl.removeAttribute("src");
+      instAudioEl.load();
       videoEl.pause();
       videoEl.removeAttribute("src");
       videoEl.load();
@@ -668,8 +731,32 @@ function updateLyricsFrame() {
   requestAnimationFrame(updateLyricsFrame);
 }
 
+// Keep AI instrumental audio tightly synced with <video>
+videoEl.addEventListener("play", () => {
+  if (currentSong && aiInstReadyForVideoId === currentSong.video_id && instAudioEl.paused) {
+    instAudioEl.currentTime = videoEl.currentTime || 0;
+    instAudioEl.play().catch(() => {});
+  }
+});
+
+videoEl.addEventListener("pause", () => {
+  if (!instAudioEl.paused) instAudioEl.pause();
+});
+
+videoEl.addEventListener("seeked", () => {
+  if (currentSong && aiInstReadyForVideoId === currentSong.video_id) {
+    instAudioEl.currentTime = videoEl.currentTime || 0;
+  }
+});
+
 // Report playback progress to backend periodically (Master Stage only)
 videoEl.addEventListener("timeupdate", () => {
+  if (currentSong && aiInstReadyForVideoId === currentSong.video_id) {
+    instAudioEl.playbackRate = videoEl.playbackRate || 1.0;
+    if (Math.abs(instAudioEl.currentTime - videoEl.currentTime) > 0.15) {
+      instAudioEl.currentTime = videoEl.currentTime;
+    }
+  }
   if (!isMasterStage) return;
   if (
     autoScoreEnabled &&
@@ -774,6 +861,10 @@ function connectWebSocket() {
       syncFollowerToProgress(data);
     } else if (data.type === "sfx") {
       handleSfxEvent(data);
+    } else if (data.type === "ai_vocal_ready") {
+      if (currentSong && data.video_id === currentSong.video_id) {
+        loadAiInstrumental(data.video_id, true);
+      }
     }
   };
   ws.onclose = () => {

@@ -329,3 +329,16 @@ def test_auto_score_before_song_end():
     off_res = host_client.post("/api/auto-score-settings", json={"enabled": False})
     assert off_res.status_code == 200
     assert off_res.json()["auto_score_enabled"] is False
+
+
+def test_ai_vocal_status_and_instrumental_endpoint():
+    _reset_state()
+    client = TestClient(app)
+    st = client.get("/api/ai-status/dQw4w9WgXcQ")
+    assert st.status_code == 200
+    assert st.json()["available"] is True
+
+    # Invalid ID rejected
+    assert client.get("/api/ai-status/bad!id").status_code == 400
+    # Missing instrumental returns 404
+    assert client.get("/api/instrumental/nonexistent1").status_code == 404
