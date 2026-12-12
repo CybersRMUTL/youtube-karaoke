@@ -234,48 +234,40 @@ async function initAudioGraph() {
   const splitter = audioCtx.createChannelSplitter(2);
   const merger = audioCtx.createChannelMerger(2);
 
-  // 1) Low Band (<250 Hz) preserved in stereo
-  const lpL = audioCtx.createBiquadFilter();
-  lpL.type = "lowpass";
-  lpL.frequency.value = 250;
-  const lpR = audioCtx.createBiquadFilter();
-  lpR.type = "lowpass";
-  lpR.frequency.value = 250;
+  // Clean Center-Channel Band-Limited Vocal Subtraction (Fallback while AI separates):
+  // Extract Mono Center = (L + R) * 0.5 -> Band-limit (220Hz - 3400Hz, gentle Q=0.5) -> Subtract from L and R
+  // This preserves full stereo bass (<220Hz) and highs (>3400Hz) with zero crossover phase distortion or clipping.
+  const centerSumL = audioCtx.createGain();
+  centerSumL.gain.value = 0.5;
+  const centerSumR = audioCtx.createGain();
+  centerSumR.gain.value = 0.5;
 
-  // 2) Mid Vocal Band (250 Hz - 3500 Hz) -> L - R cancellation
-  const midHpL = audioCtx.createBiquadFilter();
-  midHpL.type = "highpass";
-  midHpL.frequency.value = 250;
-  const midLpL = audioCtx.createBiquadFilter();
-  midLpL.type = "lowpass";
-  midLpL.frequency.value = 3500;
+  const centerHp = audioCtx.createBiquadFilter();
+  centerHp.type = "highpass";
+  centerHp.frequency.value = 220;
+  centerHp.Q.value = 0.5;
 
-  const midHpR = audioCtx.createBiquadFilter();
-  midHpR.type = "highpass";
-  midHpR.frequency.value = 250;
-  const midLpR = audioCtx.createBiquadFilter();
-  midLpR.type = "lowpass";
-  midLpR.frequency.value = 3500;
+  const centerLp = audioCtx.createBiquadFilter();
+  centerLp.type = "lowpass";
+  centerLp.frequency.value = 3400;
+  centerLp.Q.value = 0.5;
 
-  const invertR = audioCtx.createGain();
-  invertR.gain.value = -1;
-
-  const diffGain = audioCtx.createGain();
-  diffGain.gain.value = 1.55; // Makeup gain so mid-band doesn't drop when L-R cancels center
+  const centerInvert = audioCtx.createGain();
+  centerInvert.gain.value = -0.9;
 
   const vocalBandMakeup = audioCtx.createGain();
-  vocalBandMakeup.gain.value = 1.25;
-
-  // 3) High Band (>3500 Hz) preserved in stereo
-  const hpL = audioCtx.createBiquadFilter();
-  hpL.type = "highpass";
-  hpL.frequency.value = 3500;
-  const hpR = audioCtx.createBiquadFilter();
-  hpR.type = "highpass";
-  hpR.frequency.value = 3500;
+  vocalBandMakeup.gain.value = 1.05;
 
   masterGain = audioCtx.createGain();
   masterGain.gain.value = 1.0;
+
+  // Transparent safety peak limiter before destination to prevent digital clipping/crackling
+  const safetyLimiter = audioCtx.createDynamicsCompressor();
+  safetyLimiter.threshold.value = -1.0;
+  safetyLimiter.knee.value = 0.0;
+  safetyLimiter.ratio.value = 20.0;
+  safetyLimiter.attack.value = 0.001;
+  safetyLimiter.release.value = 0.06;
 
   // 5-Band Equalizer (60Hz, 230Hz, 910Hz, 4kHz, 12kHz)
   const eqSpecs = [
@@ -303,32 +295,19 @@ async function initAudioGraph() {
   instSource.connect(aiInstGain);
   aiInstGain.connect(fxBus);
 
-  // Vocal cut 3-band fallback path
+  // Vocal cut fallback path: L/R direct + inverted band-limited center
   source.connect(splitter);
+  splitter.connect(merger, 0, 0);
+  splitter.connect(merger, 1, 1);
 
-  // Low (<250 Hz) stereo
-  splitter.connect(lpL, 0);
-  splitter.connect(lpR, 1);
-  lpL.connect(merger, 0, 0);
-  lpR.connect(merger, 0, 1);
-
-  // Mid (250 - 3500 Hz) L - R vocal cancellation
-  splitter.connect(midHpL, 0);
-  midHpL.connect(midLpL);
-  splitter.connect(midHpR, 1);
-  midHpR.connect(midLpR);
-
-  midLpL.connect(diffGain);
-  midLpR.connect(invertR);
-  invertR.connect(diffGain);
-  diffGain.connect(merger, 0, 0);
-  diffGain.connect(merger, 0, 1);
-
-  // High (>3500 Hz) stereo
-  splitter.connect(hpL, 0);
-  splitter.connect(hpR, 1);
-  hpL.connect(merger, 0, 0);
-  hpR.connect(merger, 0, 1);
+  splitter.connect(centerSumL, 0);
+  splitter.connect(centerSumR, 1);
+  centerSumL.connect(centerHp);
+  centerSumR.connect(centerHp);
+  centerHp.connect(centerLp);
+  centerLp.connect(centerInvert);
+  centerInvert.connect(merger, 0, 0);
+  centerInvert.connect(merger, 0, 1);
 
   merger.connect(vocalBandMakeup);
   vocalBandMakeup.connect(vocalCutGain);
@@ -401,7 +380,8 @@ async function initAudioGraph() {
   enhancerMakeupGain.connect(enhancerWetGain);
   enhancerWetGain.connect(masterGain);
 
-  masterGain.connect(audioCtx.destination);
+  masterGain.connect(safetyLimiter);
+  safetyLimiter.connect(audioCtx.destination);
 
   audioReady = true;
   applyAudioFx(lastAudioFx, false);
@@ -420,7 +400,16 @@ function applyAudioFx(fx, announce = true) {
 
   if (announce) {
     if (prev.vocal_cut !== fx.vocal_cut) {
-      showToast(fx.vocal_cut ? "ตัดเสียงร้อง (Vocal Cut ON)" : "เปิดเสียงร้อง (Vocal ON)");
+      if (fx.vocal_cut) {
+        const aiReady = Boolean(currentSong && aiInstReadyForVideoId === currentSong.video_id);
+        showToast(
+          aiReady
+            ? "ตัดเสียงร้อง (AI ดนตรีล้วน)"
+            : "ตัดเสียงร้องชั่วคราว (กำลังรอ AI แยกเสียงดนตรี...)"
+        );
+      } else {
+        showToast("เปิดเสียงร้อง (Vocal ON)");
+      }
     } else if (prev.pitch_semitones !== fx.pitch_semitones) {
       showToast(`ปรับคีย์: ${keyLabel}`);
     } else if (prev.audio_enhance !== fx.audio_enhance) {
