@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import os
 import random
 import secrets
 import socket
@@ -19,8 +21,11 @@ from pydantic import BaseModel, Field
 
 from app.ai_vocal_service import (
     get_ai_status,
-    get_instrumental_path,
+    get_chunk_path,
+    load_manifest,
+    set_priority_provider,
     trigger_ai_separation,
+    warm_up,
 )
 from app.auth import (
     SESSION_COOKIE_NAME,
@@ -50,6 +55,10 @@ STATIC_DIR = BASE_DIR / "static"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # The AI worker always processes the song on stage first.
+    set_priority_provider(state.current_playhead)
+    if not os.environ.get("KARAOKE_SKIP_AI_WARMUP"):
+        asyncio.get_running_loop().create_task(warm_up())
     pin = get_host_pin()
     print(f"\n{'=' * 54}")
     print(f"  [HOST CONTROL PIN] : {pin}")
@@ -329,6 +338,14 @@ async def api_lyrics_search(
     }
 
 
+async def _broadcast_ai_chunk(video_id: str, chunk: dict[str, Any]) -> None:
+    await state.broadcast({"type": "ai_chunk_ready", "video_id": video_id, "chunk": chunk})
+
+
+def _queue_ai(video_id: str) -> None:
+    trigger_ai_separation(video_id, on_ready=_broadcast_ai_ready, on_chunk=_broadcast_ai_chunk)
+
+
 async def _broadcast_ai_ready(video_id: str) -> None:
     # A fresh vocal map can re-time LRC lyrics, so drop stale subtitle results.
     invalidate_subtitles(video_id)
@@ -336,28 +353,34 @@ async def _broadcast_ai_ready(video_id: str) -> None:
 
 
 @app.get("/api/ai-status/{video_id}")
-async def api_ai_status(video_id: str, trigger: bool = False) -> dict[str, bool]:
+async def api_ai_status(video_id: str, trigger: bool = False) -> dict[str, Any]:
     try:
         validate_video_id(video_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     st = get_ai_status(video_id)
     if trigger and st["available"] and not st["ready"] and not st["processing"]:
-        trigger_ai_separation(video_id, on_ready=_broadcast_ai_ready)
+        _queue_ai(video_id)
         st["processing"] = True
     return st
 
 
-@app.get("/api/instrumental/{video_id}")
-async def api_instrumental(video_id: str) -> FileResponse:
+@app.get("/api/instrumental/{video_id}/chunk/{index}")
+async def api_instrumental_chunk(video_id: str, index: int) -> FileResponse:
     try:
         validate_video_id(video_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    inst_path = get_instrumental_path(video_id)
-    if not inst_path.exists() or inst_path.stat().st_size == 0:
-        raise HTTPException(status_code=404, detail="AI instrumental not ready yet")
-    return FileResponse(inst_path, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+    manifest = load_manifest(video_id)
+    chunk = next(
+        (c for c in (manifest or {}).get("chunks", []) if c["index"] == index and c.get("done")),
+        None,
+    )
+    path = get_chunk_path(video_id, index)
+    if chunk is None or not path.exists():
+        raise HTTPException(status_code=404, detail="AI instrumental chunk not ready yet")
+    # Chunks never change once written (the manifest is reset if the model/audio changes).
+    return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/stream/{video_id}")
@@ -398,7 +421,7 @@ async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any
         require_host(request)
     prefetch_media(payload.video_id)
     if not payload.is_karaoke and not state.listen_mode:
-        trigger_ai_separation(payload.video_id, on_ready=_broadcast_ai_ready)
+        _queue_ai(payload.video_id)
     return await state.enqueue(
         payload.model_dump(exclude={"play_now", "is_guest"}),
         play_now=False if payload.is_guest else payload.play_now,
@@ -477,7 +500,7 @@ async def api_current_song_karaoke(
     )
     cur = snap.get("current_song")
     if cur and not cur.get("is_karaoke"):
-        trigger_ai_separation(cur["video_id"], on_ready=_broadcast_ai_ready)
+        _queue_ai(cur["video_id"])
     return snap
 
 
@@ -490,7 +513,7 @@ async def api_queue_song_karaoke(
     )
     item = next((q for q in snap.get("queue", []) if q["queue_id"] == queue_id), None)
     if item and not item.get("is_karaoke"):
-        trigger_ai_separation(item["video_id"], on_ready=_broadcast_ai_ready)
+        _queue_ai(item["video_id"])
     return snap
 
 
@@ -506,7 +529,7 @@ async def api_playback(payload: PlaybackPayload) -> dict[str, Any]:
 @app.post("/api/audio-fx", dependencies=[Depends(require_host)])
 async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
     if payload.vocal_cut is True and state.current_song:
-        trigger_ai_separation(state.current_song["video_id"], on_ready=_broadcast_ai_ready)
+        _queue_ai(state.current_song["video_id"])
     return await state.update_audio_fx(
         vocal_cut=payload.vocal_cut,
         vocal_cut_strength=payload.vocal_cut_strength,

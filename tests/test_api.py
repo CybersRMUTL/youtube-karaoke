@@ -11,7 +11,7 @@ from app.main import app, playlist_service, state
 @pytest.fixture(autouse=True)
 def _disable_background_media_jobs(monkeypatch):
     monkeypatch.setattr(app_main, "prefetch_media", lambda _vid: None)
-    monkeypatch.setattr(app_main, "trigger_ai_separation", lambda _vid, on_ready=None: None)
+    monkeypatch.setattr(app_main, "trigger_ai_separation", lambda *_a, **_k: None)
 
 
 def _reset_state():
@@ -350,8 +350,44 @@ def test_ai_vocal_status_and_instrumental_endpoint():
 
     # Invalid ID rejected
     assert client.get("/api/ai-status/bad!id").status_code == 400
-    # Missing instrumental returns 404
-    assert client.get("/api/instrumental/nonexistent1").status_code == 404
+    assert st.json()["chunks"] == []
+    # Missing instrumental chunk returns 404
+    assert client.get("/api/instrumental/nonexistent1/chunk/0").status_code == 404
+
+
+def test_ai_chunk_plan_and_chunk_endpoint(tmp_path, monkeypatch):
+    from app import ai_vocal_service as ai
+
+    plan = ai.plan_chunks(263.663)
+    assert plan[0] == (0.0, 10.0) and plan[1] == (10.0, 30.0) and plan[2] == (30.0, 60.0)
+    assert plan[-1][1] == 263.663
+    assert all(a[1] == b[0] for a, b in zip(plan, plan[1:]))
+    # A tiny tail is merged into the previous chunk instead of becoming its own chunk.
+    assert ai.plan_chunks(62.0)[-1] == (30.0, 62.0)
+
+    monkeypatch.setattr(ai, "CACHE_DIR", tmp_path)
+    vid = "abcdefghijk"
+    ai.get_ai_dir(vid).mkdir()
+    ai._save_manifest(
+        vid,
+        {
+            "model": ai.MODEL_FILENAME,
+            "duration": 30.0,
+            "complete": False,
+            "chunks": [
+                {"index": 0, "start": 0.0, "end": 10.0, "done": True},
+                {"index": 1, "start": 10.0, "end": 30.0, "done": False},
+            ],
+        },
+    )
+    ai.get_chunk_path(vid, 0).write_bytes(b"fLaC")
+    client = TestClient(app)
+    st = client.get(f"/api/ai-status/{vid}").json()
+    assert st["ready"] is False
+    assert st["chunks"] == [{"index": 0, "start": 0.0, "end": 10.0}]
+    res = client.get(f"/api/instrumental/{vid}/chunk/0")
+    assert res.status_code == 200 and res.headers["content-type"] == "audio/flac"
+    assert client.get(f"/api/instrumental/{vid}/chunk/1").status_code == 404
 
 
 def test_toggle_song_karaoke_override():
@@ -583,3 +619,21 @@ def test_guest_delete_own_queue_song():
     remaining = del_res.json()["queue"]
     assert len(remaining) == 1
     assert remaining[0]["queue_id"] == bob_qid
+
+
+def test_ai_next_chunk_follows_playhead():
+    from app.ai_vocal_service import _next_pending_chunk
+
+    chunks = [
+        {"index": 0, "start": 0.0, "end": 10.0, "done": True},
+        {"index": 1, "start": 10.0, "end": 30.0, "done": False},
+        {"index": 2, "start": 30.0, "end": 60.0, "done": False},
+        {"index": 3, "start": 60.0, "end": 90.0, "done": False},
+    ]
+    assert _next_pending_chunk(chunks, None)["index"] == 1
+    assert _next_pending_chunk(chunks, 65.0)["index"] == 3  # after a seek
+    # Deep inside chunk 2 (ends at 60s): too late to help, go to the next chunk instead.
+    assert _next_pending_chunk(chunks, 57.0)["index"] == 3
+    assert _next_pending_chunk(chunks, 95.0)["index"] == 1  # past the end: fill the gaps
+    chunks[3]["done"] = True
+    assert _next_pending_chunk(chunks, 65.0)["index"] == 1

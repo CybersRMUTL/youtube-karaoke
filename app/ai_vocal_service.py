@@ -1,25 +1,55 @@
-"""CPU-friendly AI Vocal Separation using audio-separator (ONNX MDX-Net)."""
+"""AI vocal separation (audio-separator, ONNX MDX-Net) processed progressively in chunks.
+
+Songs are split into short chunks (10s, 20s, then 30s) so the Stage can switch to the AI
+instrumental a few seconds after a song starts instead of waiting for the whole track.
+Each chunk is separated with a few seconds of context on both sides and trimmed
+sample-accurately, then saved as FLAC (no encoder delay, so it lines up with the video).
+
+A single background worker processes one chunk at a time and always prefers the song that
+is currently playing, so a long queue never delays the song on stage.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
 import json
+import os
+import platform
 import shutil
 import subprocess
-import tempfile
+import time
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from app.youtube_service import CACHE_DIR, ensure_media_cached, validate_video_id
+
+# audio-separator draws tqdm progress bars for every chunk; keep server logs readable.
+os.environ.setdefault("TQDM_DISABLE", "1")
 
 MODEL_FILENAME = "UVR-MDX-NET-Inst_HQ_3.onnx"
 MODEL_DIR = CACHE_DIR / "models"
 
-_ai_semaphore = asyncio.Semaphore(1)
-_ai_locks: dict[str, asyncio.Lock] = {}
-_processing_ids: set[str] = set()
+SAMPLE_RATE = 44100
+CHUNK_SCHEDULE_S = (10.0, 20.0)  # first chunks; every later chunk is CHUNK_DEFAULT_S
+CHUNK_DEFAULT_S = 30.0
+CONTEXT_S = 3.0  # extra audio fed to the model on each side of a chunk
+CROSSFADE_S = 0.08  # each chunk (except the last) carries this much extra tail for crossfading
+VOCAL_FRAME_MS = 100
+
+ChunkCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
+ReadyCallback = Callable[[str], Awaitable[None]]
+
 _separator_instance = None
+_jobs: dict[str, dict[str, Any]] = {}
+_worker_task: asyncio.Task | None = None
+_priority_provider: Callable[[], tuple[str | None, float]] | None = None
+_sec_per_audio_sec = 0.25  # measured separation speed (EMA), used to plan around the playhead
+
+
+# ---------------------------------------------------------------------------
+# Paths, manifest, status
+# ---------------------------------------------------------------------------
 
 
 def is_ai_available() -> bool:
@@ -27,17 +57,93 @@ def is_ai_available() -> bool:
     return (
         importlib.util.find_spec("audio_separator") is not None
         and importlib.util.find_spec("audioread") is not None
+        and importlib.util.find_spec("soundfile") is not None
     )
 
 
-def get_instrumental_path(video_id: str) -> Path:
+def get_ai_dir(video_id: str) -> Path:
     validate_video_id(video_id)
-    return CACHE_DIR / f"{video_id}.inst.mp3"
+    return CACHE_DIR / f"{video_id}.ai"
+
+
+def get_chunk_path(video_id: str, index: int) -> Path:
+    return get_ai_dir(video_id) / f"chunk_{int(index):03d}.flac"
 
 
 def get_vocal_map_path(video_id: str) -> Path:
     validate_video_id(video_id)
     return CACHE_DIR / f"{video_id}.vocal.json"
+
+
+def remove_ai_cache(video_id: str) -> None:
+    """Delete every AI artifact for video_id (used by media cache pruning)."""
+    shutil.rmtree(get_ai_dir(video_id), ignore_errors=True)
+    get_vocal_map_path(video_id).unlink(missing_ok=True)
+    (CACHE_DIR / f"{video_id}.inst.mp3").unlink(missing_ok=True)  # legacy whole-song output
+
+
+def _manifest_path(video_id: str) -> Path:
+    return get_ai_dir(video_id) / "manifest.json"
+
+
+def load_manifest(video_id: str) -> dict[str, Any] | None:
+    path = _manifest_path(video_id)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("model") != MODEL_FILENAME:
+        return None
+    return data
+
+
+def _save_manifest(video_id: str, manifest: dict[str, Any]) -> None:
+    path = _manifest_path(video_id)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(manifest))
+    os.replace(tmp, path)
+
+
+def plan_chunks(duration_s: float) -> list[tuple[float, float]]:
+    """Split [0, duration) into short-then-longer chunks."""
+    chunks: list[tuple[float, float]] = []
+    start = 0.0
+    idx = 0
+    while start < duration_s - 0.01:
+        length = CHUNK_SCHEDULE_S[idx] if idx < len(CHUNK_SCHEDULE_S) else CHUNK_DEFAULT_S
+        end = min(duration_s, start + length)
+        # Avoid a tiny trailing chunk: merge anything shorter than 5s into this one.
+        if duration_s - end < 5.0:
+            end = duration_s
+        chunks.append((round(start, 3), round(end, 3)))
+        start = end
+        idx += 1
+    return chunks
+
+
+def _public_chunks(manifest: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not manifest:
+        return []
+    return [
+        {"index": c["index"], "start": c["start"], "end": c["end"]}
+        for c in manifest.get("chunks", [])
+        if c.get("done")
+    ]
+
+
+def get_ai_status(video_id: str) -> dict[str, Any]:
+    validate_video_id(video_id)
+    manifest = load_manifest(video_id)
+    return {
+        "available": is_ai_available(),
+        "ready": bool(manifest and manifest.get("complete")),
+        "processing": video_id in _jobs,
+        "duration": manifest.get("duration") if manifest else None,
+        "crossfade": CROSSFADE_S,
+        "chunks": _public_chunks(manifest),
+    }
 
 
 def load_vocal_activity(video_id: str) -> dict | None:
@@ -54,51 +160,39 @@ def load_vocal_activity(video_id: str) -> dict | None:
     return data
 
 
-VOCAL_FRAME_MS = 100
+# ---------------------------------------------------------------------------
+# Model
+# ---------------------------------------------------------------------------
 
 
-def _compute_vocal_activity(vocal_wav: Path, frame_ms: int = VOCAL_FRAME_MS) -> dict:
-    """Compute a normalized per-frame vocal loudness envelope from the AI vocal stem."""
-    import numpy as np
+def _onnx_providers() -> list[Any] | None:
+    """CoreML in MLProgram format runs ~3x faster than CPU on Apple Silicon.
 
-    sr = 8000
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(vocal_wav), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
-        check=True,
-        stdout=subprocess.PIPE,
-    ).stdout
-    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    hop = sr * frame_ms // 1000
-    n = len(samples) // hop
-    if n == 0:
-        return {"frame_ms": frame_ms, "activity": []}
-    frames = samples[: n * hop].reshape(n, hop)
-    rms = np.sqrt(np.mean(frames**2, axis=1) + 1e-12)
-    db = 20 * np.log10(rms)
-    loud = float(np.percentile(db, 95))
-    # Map [loud-30dB .. loud-6dB] -> [0..1]; separation bleed sits well below this window.
-    act = np.clip((db - (loud - 30.0)) / 24.0, 0.0, 1.0)
-    return {"frame_ms": frame_ms, "activity": [round(float(v), 2) for v in act]}
-
-
-def get_ai_status(video_id: str) -> dict[str, bool]:
-    validate_video_id(video_id)
-    inst_path = get_instrumental_path(video_id)
-    ready = inst_path.exists() and inst_path.stat().st_size > 0
-    return {
-        "available": is_ai_available(),
-        "ready": ready,
-        "processing": video_id in _processing_ids,
-    }
+    (audio-separator's default CoreML setup uses the older NeuralNetwork format, which is
+    slower than plain CPU for this model.)
+    """
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return None
+    if platform.system() == "Darwin" and "CoreMLExecutionProvider" in ort.get_available_providers():
+        return [
+            ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}),
+            "CPUExecutionProvider",
+        ]
+    return None
 
 
 def _get_separator():
     global _separator_instance
     if _separator_instance is None:
+        import logging
+
         from audio_separator.separator import Separator
 
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        _separator_instance = Separator(
+        sep = Separator(
+            log_level=logging.WARNING,
             model_file_dir=str(MODEL_DIR),
             output_dir=str(CACHE_DIR),
             output_format="WAV",
@@ -111,119 +205,305 @@ def _get_separator():
                 "enable_denoise": False,
             },
         )
-        _separator_instance.load_model(model_filename=MODEL_FILENAME)
+        providers = _onnx_providers()
+        if providers:
+            sep.onnx_execution_provider = providers
+        sep.load_model(model_filename=MODEL_FILENAME)
+        _separator_instance = sep
     return _separator_instance
 
 
-def _find_stem(paths: list[Path], keyword: str) -> Path | None:
-    for p in paths:
-        if f"({keyword})" in p.name and p.exists():
-            return p
-    return None
+# ---------------------------------------------------------------------------
+# Chunk processing (runs in a worker thread)
+# ---------------------------------------------------------------------------
 
 
-def _stray_stems(video_id: str) -> list[Path]:
-    """Stems a previous run may have left in CACHE_DIR (older audio-separator output_dir bug)."""
-    return sorted(CACHE_DIR.glob(f"{video_id}_(*)_*.wav"))
+def _decode_audio(mp4_path: Path):
+    """Decode the whole track to float32 (frames, 2) at SAMPLE_RATE."""
+    import numpy as np
+
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-vn", "-ac", "2", "-ar", str(SAMPLE_RATE),
+         "-f", "f32le", "-"],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)
 
 
-def _separate_sync(video_id: str, mp4_path: Path, inst_mp3_path: Path) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=str(CACHE_DIR), prefix=f"sep_{video_id}_") as tmp_dir:
-        tmp_path = Path(tmp_dir)
+def _frame_db(mono, frame_ms: int = VOCAL_FRAME_MS) -> list[float]:
+    import numpy as np
 
-        stems = _stray_stems(video_id)
-        if not (_find_stem(stems, "Instrumental") and _find_stem(stems, "Vocals")):
-            wav_input = tmp_path / f"{video_id}.wav"
-            # Extract stereo 44.1kHz WAV from cached MP4
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", str(mp4_path), "-vn", "-ac", "2", "-ar", "44100", str(wav_input)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+    hop = SAMPLE_RATE * frame_ms // 1000
+    n = len(mono) // hop
+    if n == 0:
+        return []
+    frames = mono[: n * hop].reshape(n, hop)
+    rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1) + 1e-12)
+    return [round(float(v), 1) for v in 20 * np.log10(rms)]
 
-            sep = _get_separator()
-            # The loaded model keeps its own copy of output_dir; both must point at tmp_path,
-            # otherwise stems land in CACHE_DIR and are never found.
-            sep.output_dir = str(tmp_path)
-            if getattr(sep, "model_instance", None) is not None:
-                sep.model_instance.output_dir = str(tmp_path)
-            output_files = sep.separate(str(wav_input))
-            stems = []
-            for f in output_files:
-                p = Path(f)
-                stems.append(p if p.is_absolute() else tmp_path / p)
-            # Belt and braces: also pick up anything written next to the cache.
-            stems += _stray_stems(video_id)
 
-        inst_wav = _find_stem(stems, "Instrumental")
-        vocal_wav = _find_stem(stems, "Vocals")
-        if inst_wav is None:
-            raise RuntimeError(f"AI separation produced no instrumental file for {video_id}")
+def normalize_vocal_db(db_values: list[float]) -> list[float]:
+    """Map loudness (dB) to [0..1] relative to the song's loud vocal level."""
+    import numpy as np
 
-        if vocal_wav is not None:
-            try:
-                activity = _compute_vocal_activity(vocal_wav)
-                get_vocal_map_path(video_id).write_text(json.dumps(activity))
-            except Exception as exc:  # vocal map is optional; never fail the instrumental
-                print(f"[AI Vocal] Vocal map failed for {video_id}: {exc}", flush=True)
+    if not db_values:
+        return []
+    db = np.asarray(db_values, dtype=np.float64)
+    loud = float(np.percentile(db, 95))
+    # [loud-30dB .. loud-6dB] -> [0..1]; separation bleed sits well below this window.
+    act = np.clip((db - (loud - 30.0)) / 24.0, 0.0, 1.0)
+    return [round(float(v), 2) for v in act]
 
-        tmp_mp3 = tmp_path / f"{video_id}.inst.mp3"
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(inst_wav), "-b:a", "192k", str(tmp_mp3)],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+
+def _separate_chunk_sync(audio, chunk: dict[str, Any], is_last: bool, out_path: Path) -> list[float]:
+    """Separate one chunk; write its instrumental FLAC; return the vocal loudness per frame."""
+    import numpy as np
+    import soundfile as sf
+
+    total = len(audio)
+    s = int(round(chunk["start"] * SAMPLE_RATE))
+    e = int(round(chunk["end"] * SAMPLE_RATE))
+    tail = e if is_last else min(total, e + int(round(CROSSFADE_S * SAMPLE_RATE)))
+    ctx = int(round(CONTEXT_S * SAMPLE_RATE))
+    in_s, in_e = max(0, s - ctx), min(total, tail + ctx)
+
+    stems = _get_separator().separate_numpy(np.ascontiguousarray(audio[in_s:in_e]), SAMPLE_RATE)
+    inst = vocals = None
+    for name, arr in stems.items():
+        if "instrumental" in name.lower():
+            inst = arr
+        elif "vocal" in name.lower():
+            vocals = arr
+    if inst is None:
+        raise RuntimeError("AI separation returned no instrumental stem")
+
+    a, b = s - in_s, tail - in_s
+    inst_part = np.asarray(inst[a:b], dtype=np.float32)
+    if len(inst_part) < b - a:  # model output shorter than input: pad to keep timing exact
+        inst_part = np.pad(inst_part, ((0, b - a - len(inst_part)), (0, 0)))
+    tmp = out_path.with_suffix(".tmp.flac")
+    sf.write(str(tmp), np.clip(inst_part, -1.0, 1.0), SAMPLE_RATE, format="FLAC", subtype="PCM_16")
+    os.replace(tmp, out_path)
+
+    if vocals is None:
+        return []
+    vocal_mono = np.asarray(vocals[a : a + (e - s)], dtype=np.float32).mean(axis=1)
+    return _frame_db(vocal_mono)
+
+
+def _prepare_job_sync(video_id: str, mp4_path: Path, job: dict[str, Any]) -> None:
+    audio = _decode_audio(mp4_path)
+    job["audio"] = audio
+    duration = round(len(audio) / SAMPLE_RATE, 3)
+    manifest = load_manifest(video_id)
+    if not manifest or abs(float(manifest.get("duration") or 0) - duration) > 0.05:
+        get_ai_dir(video_id).mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "model": MODEL_FILENAME,
+            "duration": duration,
+            "sample_rate": SAMPLE_RATE,
+            "crossfade": CROSSFADE_S,
+            "complete": False,
+            "chunks": [
+                {"index": i, "start": st, "end": en, "done": False}
+                for i, (st, en) in enumerate(plan_chunks(duration))
+            ],
+        }
+        _save_manifest(video_id, manifest)
+    # A chunk is only usable if its file survived.
+    for c in manifest["chunks"]:
+        if c.get("done") and not get_chunk_path(video_id, c["index"]).exists():
+            c["done"] = False
+    job["manifest"] = manifest
+
+
+def _finalize_sync(video_id: str, manifest: dict[str, Any]) -> None:
+    db_all: list[float] = []
+    for c in manifest["chunks"]:
+        db_all.extend(c.get("vocal_db") or [])
+    if db_all:
+        get_vocal_map_path(video_id).write_text(
+            json.dumps({"frame_ms": VOCAL_FRAME_MS, "activity": normalize_vocal_db(db_all)})
         )
-        shutil.move(str(tmp_mp3), str(inst_mp3_path))
+    for c in manifest["chunks"]:
+        c.pop("vocal_db", None)
+    manifest["complete"] = True
+    _save_manifest(video_id, manifest)
 
-        for p in _stray_stems(video_id):
-            p.unlink(missing_ok=True)
+
+# ---------------------------------------------------------------------------
+# Worker
+# ---------------------------------------------------------------------------
 
 
-async def ensure_ai_instrumental(video_id: str) -> Path:
-    """Ensure the AI-separated instrumental MP3 exists for video_id."""
-    validate_video_id(video_id)
+async def warm_up() -> None:
+    """Load the model in the background at startup so the first chunk is fast."""
     if not is_ai_available():
-        raise RuntimeError("audio-separator is not installed")
+        return
+    try:
+        await asyncio.to_thread(_get_separator)
+    except Exception as exc:
+        print(f"[AI Vocal] Model warm-up failed: {exc}", flush=True)
 
-    inst_path = get_instrumental_path(video_id)
-    if inst_path.exists() and inst_path.stat().st_size > 0:
-        inst_path.touch()
-        return inst_path
 
-    lock = _ai_locks.setdefault(video_id, asyncio.Lock())
-    async with lock:
-        if inst_path.exists() and inst_path.stat().st_size > 0:
-            return inst_path
-        _processing_ids.add(video_id)
-        try:
-            mp4_path = await ensure_media_cached(video_id)
-            async with _ai_semaphore:
-                await asyncio.to_thread(_separate_sync, video_id, mp4_path, inst_path)
-        finally:
-            _processing_ids.discard(video_id)
-    return inst_path
+def set_priority_provider(provider: Callable[[], tuple[str | None, float]] | None) -> None:
+    """Register a callable returning (video_id on stage, playhead seconds).
+
+    That song is processed first, starting from the chunk under the playhead.
+    """
+    global _priority_provider
+    _priority_provider = provider
+
+
+def _playhead() -> tuple[str | None, float]:
+    if _priority_provider is None:
+        return None, 0.0
+    try:
+        vid, pos = _priority_provider()
+        return vid, float(pos or 0.0)
+    except Exception:
+        return None, 0.0
+
+
+def _next_pending_chunk(
+    chunks: list[dict[str, Any]],
+    playhead: float | None,
+    sec_per_audio_sec: float = 0.25,
+) -> dict[str, Any] | None:
+    """Pick the chunk to separate next.
+
+    With a playhead (song on stage): the first unfinished chunk that can still be ready
+    before playback reaches its end; a chunk the playhead is already deep inside is skipped
+    (it would finish too late) and filled in afterwards. Without one: the first unfinished.
+    """
+    pending = [c for c in chunks if not c.get("done")]
+    if not pending:
+        return None
+    if playhead is not None:
+        for c in pending:
+            if c["end"] <= playhead:
+                continue
+            needed = sec_per_audio_sec * (c["end"] - c["start"] + 2 * CONTEXT_S) + 1.0
+            if c["start"] >= playhead or c["end"] - playhead > needed:
+                return c
+    return pending[0]
+
+
+def _pick_job() -> str | None:
+    if not _jobs:
+        return None
+    vid, _pos = _playhead()
+    if vid in _jobs:
+        return vid
+    # Prefer a job that is already prepared or whose media is already downloaded.
+    for vid, job in _jobs.items():
+        if "manifest" in job or (CACHE_DIR / f"{vid}.mp4").exists():
+            return vid
+    return next(iter(_jobs))
+
+
+async def _run_callback(cb: Callable[..., Awaitable[None]] | None, *args: Any) -> None:
+    if cb is None:
+        return
+    try:
+        await cb(*args)
+    except Exception as exc:
+        print(f"[AI Vocal] Callback failed: {exc}", flush=True)
+
+
+async def _step(video_id: str) -> None:
+    global _sec_per_audio_sec
+    job = _jobs[video_id]
+    if "manifest" not in job:
+        mp4_path = await ensure_media_cached(video_id)
+        await asyncio.to_thread(_prepare_job_sync, video_id, mp4_path, job)
+
+    manifest = job["manifest"]
+    chunks = manifest["chunks"]
+    on_stage, pos = _playhead()
+    pending = _next_pending_chunk(
+        chunks, pos if on_stage == video_id else None, _sec_per_audio_sec
+    )
+    if pending is None:
+        await asyncio.to_thread(_finalize_sync, video_id, manifest)
+        _jobs.pop(video_id, None)
+        await _run_callback(job.get("on_ready"), video_id)
+        return
+
+    is_last = pending["index"] == chunks[-1]["index"]
+    started = time.monotonic()
+    vocal_db = await asyncio.to_thread(
+        _separate_chunk_sync,
+        job["audio"],
+        pending,
+        is_last,
+        get_chunk_path(video_id, pending["index"]),
+    )
+    audio_len = pending["end"] - pending["start"] + 2 * CONTEXT_S
+    _sec_per_audio_sec = 0.7 * _sec_per_audio_sec + 0.3 * ((time.monotonic() - started) / audio_len)
+    pending["vocal_db"] = vocal_db
+    pending["done"] = True
+    await asyncio.to_thread(_save_manifest, video_id, manifest)
+    await _run_callback(
+        job.get("on_chunk"),
+        video_id,
+        {"index": pending["index"], "start": pending["start"], "end": pending["end"]},
+    )
+
+
+async def _worker() -> None:
+    global _worker_task
+    try:
+        while True:
+            vid = _pick_job()
+            if vid is None:
+                return
+            try:
+                await _step(vid)
+            except Exception as exc:
+                print(f"[AI Vocal] Separation failed for {vid}: {exc}", flush=True)
+                _jobs.pop(vid, None)
+    finally:
+        _worker_task = None
 
 
 def trigger_ai_separation(
     video_id: str,
-    on_ready: Callable[[str], Awaitable[None]] | None = None,
+    on_ready: ReadyCallback | None = None,
+    on_chunk: ChunkCallback | None = None,
 ) -> None:
-    """Fire-and-forget background AI vocal separation on CPU."""
+    """Queue background AI separation for video_id (no-op if done or already queued)."""
+    global _worker_task
     if not is_ai_available():
         return
-
-    async def _run() -> None:
-        try:
-            await ensure_ai_instrumental(video_id)
-            if on_ready is not None:
-                await on_ready(video_id)
-        except Exception as exc:
-            print(f"[AI Vocal] Separation failed for {video_id}: {exc}", flush=True)
-
+    validate_video_id(video_id)
+    manifest = load_manifest(video_id)
+    if manifest and manifest.get("complete"):
+        return
+    job = _jobs.setdefault(video_id, {})
+    if on_ready is not None:
+        job["on_ready"] = on_ready
+    if on_chunk is not None:
+        job["on_chunk"] = on_chunk
     try:
-        asyncio.get_running_loop().create_task(_run())
+        loop = asyncio.get_running_loop()
     except RuntimeError:
-        pass
+        _jobs.pop(video_id, None)
+        return
+    if _worker_task is None or _worker_task.done():
+        _worker_task = loop.create_task(_worker())
+
+
+async def separate_now(video_id: str) -> dict[str, Any]:
+    """Run separation for one song to completion (CLI / tests). Returns the final status."""
+    done = asyncio.Event()
+
+    async def _ready(_vid: str) -> None:
+        done.set()
+
+    trigger_ai_separation(video_id, on_ready=_ready)
+    if video_id in _jobs:
+        while video_id in _jobs and not done.is_set():
+            await asyncio.sleep(0.2)
+    return get_ai_status(video_id)

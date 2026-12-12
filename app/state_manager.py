@@ -51,6 +51,15 @@ class KaraokeStateManager:
         self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
 
+    def current_playhead(self) -> tuple[str | None, float]:
+        """Return (video_id on stage, live playback position in seconds)."""
+        if self.current_song is None:
+            return None, 0.0
+        pos = float(self.playback.get("position") or 0.0)
+        if self.playback.get("is_playing"):
+            pos += max(0.0, time.monotonic() - self._position_updated_at)
+        return self.current_song["video_id"], pos
+
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the full room state."""
         pb = dict(self.playback)

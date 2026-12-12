@@ -1,5 +1,4 @@
 const videoEl = document.getElementById("stage-video");
-const instAudioEl = document.getElementById("stage-inst-audio");
 const idleScreen = document.getElementById("idle-screen");
 const joinUrlText = document.getElementById("join-url-text");
 const controlUrlText = document.getElementById("control-url-text");
@@ -48,7 +47,6 @@ let aiInstGain = null;
 let eqNodes = [];
 let enhancerBypassGain = null;
 let enhancerWetGain = null;
-let aiInstReadyForVideoId = null;
 
 let currentSong = null;
 let currentQueue = [];
@@ -200,7 +198,6 @@ async function initAudioGraph() {
   audioCtx = new AudioContextCls();
 
   const source = audioCtx.createMediaElementSource(videoEl);
-  const instSource = audioCtx.createMediaElementSource(instAudioEl);
   const fxBus = audioCtx.createGain();
   fxBus.gain.value = 1;
 
@@ -293,8 +290,7 @@ async function initAudioGraph() {
   source.connect(dryGain);
   dryGain.connect(fxBus);
 
-  // AI Instrumental path
-  instSource.connect(aiInstGain);
+  // AI Instrumental path (chunk AudioBufferSources are connected to aiInstGain on demand)
   aiInstGain.connect(fxBus);
 
   // Vocal cut fallback path: (L - R) / (R - L) + mono bass (<160Hz)
@@ -408,7 +404,7 @@ function applyAudioFx(fx, announce = true) {
   if (announce) {
     if (prev.vocal_cut !== fx.vocal_cut) {
       if (fx.vocal_cut) {
-        const aiReady = Boolean(currentSong && aiInstReadyForVideoId === currentSong.video_id);
+        const aiReady = Boolean(currentSong && aiVideoId === currentSong.video_id && aiChunks.length > 0);
         showToast(
           aiReady
             ? "ตัดเสียงร้อง (AI ดนตรีล้วน)"
@@ -427,17 +423,8 @@ function applyAudioFx(fx, announce = true) {
   if (!audioReady || !audioCtx) return;
   const now = audioCtx.currentTime;
 
-  const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
-  const useAi = Boolean(
-    fx.vocal_cut && currentSong && aiInstReadyForVideoId === currentSong.video_id
-  );
-  dryGain.gain.setTargetAtTime(1 - strength, now, 0.04);
-  if (aiInstGain) {
-    aiInstGain.gain.setTargetAtTime(useAi ? strength : 0.0, now, 0.04);
-    vocalCutGain.gain.setTargetAtTime(useAi ? 0.0 : strength, now, 0.04);
-  } else {
-    vocalCutGain.gain.setTargetAtTime(strength, now, 0.04);
-  }
+  applyVocalGains();
+  aiTick();
 
   if (pitchNode) {
     const semitoneParam = pitchNode.parameters.get("semitones");
@@ -461,34 +448,245 @@ function applyAudioFx(fx, announce = true) {
   }
 }
 
-async function loadAiInstrumental(videoId, announce = false) {
+// ---------------------------------------------------------------------------
+// AI instrumental chunk player
+// The server separates songs in short chunks (10s, 20s, then 30s). Each chunk is
+// decoded into an AudioBuffer and scheduled back-to-back in sync with <video>, with a
+// short crossfade at every seam. Where no chunk is ready yet, the DSP vocal cut covers.
+// ---------------------------------------------------------------------------
+const AI_TICK_MS = 100;
+const AI_RESYNC_S = 0.12;
+const AI_FADE_S = 0.03;
+const AI_SCHEDULE_AHEAD_S = 2.0;
+const AI_RETRY_MS = 3000;
+
+let aiVideoId = null;
+let aiChunks = []; // sorted [{index, start, end}]
+let aiCrossfadeS = 0.08;
+const aiBuffers = new Map(); // index -> AudioBuffer
+const aiLoading = new Set(); // indices being fetched/decoded
+const aiFailedAt = new Map(); // index -> timestamp of last failure
+let aiVoices = []; // playing or scheduled sources
+let aiCovering = false;
+let aiAnnounced = false;
+
+function applyVocalGains() {
+  if (!audioReady || !audioCtx || !dryGain) return;
+  const now = audioCtx.currentTime;
+  const fx = lastAudioFx;
+  const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
+  const useAi = Boolean(fx.vocal_cut && aiCovering);
+  dryGain.gain.setTargetAtTime(1 - strength, now, 0.04);
+  aiInstGain.gain.setTargetAtTime(useAi ? strength : 0.0, now, 0.04);
+  vocalCutGain.gain.setTargetAtTime(useAi ? 0.0 : strength, now, 0.04);
+}
+
+function aiSetCovering(covering) {
+  if (covering === aiCovering) return;
+  aiCovering = covering;
+  applyVocalGains();
+  if (covering && !aiAnnounced && lastAudioFx.vocal_cut && videoEl.currentTime > 1.5) {
+    showToast("✨ AI แยกเสียงร้องพร้อมแล้ว!");
+  }
+  if (covering) aiAnnounced = true;
+}
+
+function aiStopVoice(v) {
+  if (!audioCtx || v.stopped) return;
+  v.stopped = true;
+  const now = audioCtx.currentTime;
+  try {
+    v.gain.gain.cancelScheduledValues(now);
+    v.gain.gain.setTargetAtTime(0, now, AI_FADE_S / 3);
+    v.src.stop(now + AI_FADE_S * 2);
+  } catch {
+    // already stopped
+  }
+}
+
+function aiStopAll() {
+  aiVoices.forEach(aiStopVoice);
+  aiVoices = [];
+}
+
+function aiReset(videoId) {
+  aiStopAll();
+  aiVideoId = videoId;
+  aiChunks = [];
+  aiBuffers.clear();
+  aiLoading.clear();
+  aiFailedAt.clear();
+  aiAnnounced = false;
+  aiSetCovering(false);
+}
+
+function aiAddChunk(chunk) {
+  if (!chunk || aiChunks.some((c) => c.index === chunk.index)) return;
+  aiChunks.push({ index: chunk.index, start: Number(chunk.start), end: Number(chunk.end) });
+  aiChunks.sort((a, b) => a.start - b.start);
+}
+
+function aiChunkAt(t) {
+  return aiChunks.find((c) => t >= c.start && t < c.end) || null;
+}
+
+function aiNextChunk(chunk) {
+  return aiChunks.find((c) => Math.abs(c.start - chunk.end) < 0.002) || null;
+}
+
+function aiEnsureBuffer(chunk) {
+  if (!chunk || !audioCtx) return null;
+  const buf = aiBuffers.get(chunk.index);
+  if (buf) return buf;
+  if (aiLoading.has(chunk.index)) return null;
+  const failedAt = aiFailedAt.get(chunk.index);
+  if (failedAt && Date.now() - failedAt < AI_RETRY_MS) return null;
+
+  const vid = aiVideoId;
+  aiLoading.add(chunk.index);
+  fetch(`/api/instrumental/${encodeURIComponent(vid)}/chunk/${chunk.index}`)
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.arrayBuffer();
+    })
+    .then((ab) => audioCtx.decodeAudioData(ab))
+    .then((decoded) => {
+      if (vid !== aiVideoId) return;
+      aiBuffers.set(chunk.index, decoded);
+      aiTick();
+    })
+    .catch(() => {
+      if (vid === aiVideoId) aiFailedAt.set(chunk.index, Date.now());
+    })
+    .finally(() => {
+      if (vid === aiVideoId) aiLoading.delete(chunk.index);
+    });
+  return null;
+}
+
+function aiEvictBuffers(current) {
+  // Keep memory bounded: only chunks around the playhead stay decoded.
+  const keep = new Set([current.index - 1, current.index, current.index + 1, current.index + 2]);
+  for (const idx of [...aiBuffers.keys()]) {
+    if (!keep.has(idx)) aiBuffers.delete(idx);
+  }
+}
+
+function aiStartVoice(chunk, buffer, when, offset, fadeIn) {
+  const rate = videoEl.playbackRate || 1.0;
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  src.playbackRate.value = rate;
+  const gain = audioCtx.createGain();
+  src.connect(gain);
+  gain.connect(aiInstGain);
+  if (fadeIn > 0) {
+    gain.gain.setValueAtTime(0, when);
+    gain.gain.linearRampToValueAtTime(1, when + fadeIn);
+  } else {
+    gain.gain.value = 1;
+  }
+  src.start(when, Math.max(0, offset));
+  const voice = { index: chunk.index, chunk, src, gain, ctxStart: when, offset, rate, next: null };
+  src.onended = () => {
+    aiVoices = aiVoices.filter((v) => v !== voice);
+    try {
+      gain.disconnect();
+    } catch {
+      // ignore
+    }
+  };
+  aiVoices.push(voice);
+  return voice;
+}
+
+function aiVoicePosition(v, ctxTime) {
+  return v.offset + (ctxTime - v.ctxStart) * v.rate;
+}
+
+function aiTick() {
+  if (!audioReady || !audioCtx || !currentSong || aiVideoId !== currentSong.video_id) {
+    aiSetCovering(false);
+    return;
+  }
+  if (videoEl.paused || videoEl.seeking || !lastAudioFx.vocal_cut) {
+    if (aiVoices.length) aiStopAll();
+    aiSetCovering(false);
+    return;
+  }
+
+  const t = videoEl.currentTime || 0;
+  const now = audioCtx.currentTime;
+  const rate = videoEl.playbackRate || 1.0;
+  const chunk = aiChunkAt(t);
+  if (!chunk) {
+    if (aiVoices.length) aiStopAll();
+    aiSetCovering(false);
+    return;
+  }
+
+  const buffer = aiEnsureBuffer(chunk);
+  const next = aiNextChunk(chunk);
+  if (next) {
+    aiEnsureBuffer(next);
+    aiEnsureBuffer(aiNextChunk(next));
+  }
+  aiEvictBuffers(chunk);
+
+  let voice = aiVoices.find((v) => v.index === chunk.index && !v.stopped && v.ctxStart <= now + 0.005);
+  const expected = t - chunk.start;
+  if (voice) {
+    const drift = aiVoicePosition(voice, now) - expected;
+    if (Math.abs(drift) > AI_RESYNC_S) {
+      aiStopAll();
+      voice = null;
+    } else if (Math.abs(voice.rate - rate) > 1e-4) {
+      // Follower stages nudge playbackRate to stay in sync: follow it and re-anchor.
+      voice.offset = aiVoicePosition(voice, now);
+      voice.ctxStart = now;
+      voice.rate = rate;
+      voice.src.playbackRate.setValueAtTime(rate, now);
+      if (voice.next) {
+        aiStopVoice(voice.next);
+        aiVoices = aiVoices.filter((v) => v !== voice.next);
+        voice.next = null;
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setValueAtTime(1, now);
+      }
+    }
+  }
+  if (!voice && buffer) {
+    aiStopAll();
+    voice = aiStartVoice(chunk, buffer, now, expected, AI_FADE_S);
+  }
+  aiSetCovering(Boolean(voice));
+
+  // Pre-schedule the next chunk exactly at the seam, with a short crossfade.
+  if (voice && next && !voice.next) {
+    const nextBuf = aiBuffers.get(next.index);
+    const seamAt = voice.ctxStart + (chunk.end - chunk.start - voice.offset) / voice.rate;
+    if (nextBuf && seamAt > now + 0.02 && seamAt - now < AI_SCHEDULE_AHEAD_S) {
+      const xf = aiCrossfadeS / voice.rate;
+      voice.next = aiStartVoice(next, nextBuf, seamAt, 0, xf);
+      voice.gain.gain.setValueAtTime(1, seamAt);
+      voice.gain.gain.linearRampToValueAtTime(0, seamAt + xf);
+      voice.src.stop(seamAt + xf + 0.01);
+    }
+  }
+}
+
+setInterval(aiTick, AI_TICK_MS);
+
+async function loadAiInstrumental(videoId) {
   if (!videoId) return;
   try {
-    const stResp = await fetch(`/api/ai-status/${encodeURIComponent(videoId)}`);
-    if (!stResp.ok) return;
-    const st = await stResp.json();
-    if (!st.ready) return;
-
-    instAudioEl.src = `/api/instrumental/${encodeURIComponent(videoId)}`;
-    instAudioEl.load();
-    instAudioEl.addEventListener(
-      "canplay",
-      () => {
-        if (currentSong && currentSong.video_id === videoId) {
-          aiInstReadyForVideoId = videoId;
-          instAudioEl.currentTime = videoEl.currentTime || 0;
-          instAudioEl.playbackRate = videoEl.playbackRate || 1.0;
-          if (!videoEl.paused) {
-            instAudioEl.play().catch(() => {});
-          }
-          applyAudioFx(lastAudioFx, false);
-          if (announce && lastAudioFx.vocal_cut) {
-            showToast("✨ AI แยกเสียงร้องพร้อมแล้ว!");
-          }
-        }
-      },
-      { once: true }
-    );
+    const resp = await fetch(`/api/ai-status/${encodeURIComponent(videoId)}`);
+    if (!resp.ok) return;
+    const st = await resp.json();
+    if (videoId !== aiVideoId) return;
+    if (typeof st.crossfade === "number") aiCrossfadeS = st.crossfade;
+    (st.chunks || []).forEach(aiAddChunk);
+    aiTick();
   } catch {
     // ignore
   }
@@ -581,23 +779,17 @@ async function applyState(st) {
       hudModeTag.textContent = listenMode ? "LISTEN" : (currentSong.is_karaoke ? "KARAOKE" : "MV+SUB");
       hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
 
-      aiInstReadyForVideoId = null;
-      instAudioEl.pause();
-      instAudioEl.removeAttribute("src");
-      instAudioEl.load();
+      aiReset(currentSong.video_id);
 
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
       loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
-      loadAiInstrumental(currentSong.video_id, false);
+      loadAiInstrumental(currentSong.video_id);
       if (prevSong) {
         showSongTransition("จบเพลงแล้ว • เพลงถัดไป", currentSong);
       }
     } else {
-      aiInstReadyForVideoId = null;
-      instAudioEl.pause();
-      instAudioEl.removeAttribute("src");
-      instAudioEl.load();
+      aiReset(null);
       videoEl.pause();
       videoEl.removeAttribute("src");
       videoEl.load();
@@ -758,32 +950,13 @@ function updateLyricsFrame() {
   requestAnimationFrame(updateLyricsFrame);
 }
 
-// Keep AI instrumental audio tightly synced with <video>
-videoEl.addEventListener("play", () => {
-  if (currentSong && aiInstReadyForVideoId === currentSong.video_id && instAudioEl.paused) {
-    instAudioEl.currentTime = videoEl.currentTime || 0;
-    instAudioEl.play().catch(() => {});
-  }
-});
-
-videoEl.addEventListener("pause", () => {
-  if (!instAudioEl.paused) instAudioEl.pause();
-});
-
-videoEl.addEventListener("seeked", () => {
-  if (currentSong && aiInstReadyForVideoId === currentSong.video_id) {
-    instAudioEl.currentTime = videoEl.currentTime || 0;
-  }
+// Keep AI instrumental chunks tightly synced with <video>
+["play", "playing", "pause", "seeking", "seeked", "ratechange"].forEach((evt) => {
+  videoEl.addEventListener(evt, aiTick);
 });
 
 // Report playback progress to backend periodically (Master Stage only)
 videoEl.addEventListener("timeupdate", () => {
-  if (currentSong && aiInstReadyForVideoId === currentSong.video_id) {
-    instAudioEl.playbackRate = videoEl.playbackRate || 1.0;
-    if (Math.abs(instAudioEl.currentTime - videoEl.currentTime) > 0.15) {
-      instAudioEl.currentTime = videoEl.currentTime;
-    }
-  }
   if (!isMasterStage) return;
   if (
     !listenMode &&
@@ -889,9 +1062,14 @@ function connectWebSocket() {
       syncFollowerToProgress(data);
     } else if (data.type === "sfx") {
       handleSfxEvent(data);
+    } else if (data.type === "ai_chunk_ready") {
+      if (data.video_id === aiVideoId) {
+        aiAddChunk(data.chunk);
+        aiTick();
+      }
     } else if (data.type === "ai_vocal_ready") {
       if (currentSong && data.video_id === currentSong.video_id) {
-        loadAiInstrumental(data.video_id, true);
+        loadAiInstrumental(data.video_id);
         // The AI vocal map may re-time LRC lyrics to this exact recording.
         loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
       }
@@ -965,3 +1143,27 @@ async function loadNetworkInfo() {
 loadNetworkInfo();
 connectWebSocket();
 requestAnimationFrame(updateLyricsFrame);
+
+// Diagnostics for testing AI chunk playback: open /stage?debug=1 and read
+// document.body.dataset.aiDebug (updated 4x per second).
+if (new URLSearchParams(location.search).has("debug")) {
+  setInterval(() => {
+    const now = audioCtx ? audioCtx.currentTime : 0;
+    document.body.dataset.aiDebug = JSON.stringify({
+      t: Number((videoEl.currentTime || 0).toFixed(2)),
+      paused: videoEl.paused,
+      chunks: aiChunks.map((c) => c.index),
+      covering: aiCovering,
+      voices: aiVoices
+        .filter((v) => !v.stopped)
+        .map((v) => ({
+          i: v.index,
+          startsIn: Number((v.ctxStart - now).toFixed(2)),
+          drift: Number((aiVoicePosition(v, now) - (videoEl.currentTime - v.chunk.start)).toFixed(3)),
+        })),
+      gains: aiInstGain
+        ? { ai: +aiInstGain.gain.value.toFixed(2), dsp: +vocalCutGain.gain.value.toFixed(2), dry: +dryGain.gain.value.toFixed(2) }
+        : null,
+    });
+  }, 250);
+}

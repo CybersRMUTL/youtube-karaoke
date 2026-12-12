@@ -267,6 +267,9 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
         oldest = mp4_files.pop(0)
         if oldest != dest_path:
             oldest.unlink(missing_ok=True)
+            from app.ai_vocal_service import remove_ai_cache
+
+            remove_ai_cache(oldest.stem)
 
 
 async def ensure_media_cached(video_id: str) -> Path:
