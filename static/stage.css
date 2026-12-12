@@ -169,7 +169,8 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   backdrop-filter: blur(8px);
-  max-inline-size: min(36vw, 440px);
+  flex: 0 1 auto;
+  max-inline-size: min(30vw, 380px);
   min-inline-size: 0;
 }
 

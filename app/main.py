@@ -140,7 +140,7 @@ async def favicon() -> Response:
 
 @app.get("/stage")
 async def stage_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "stage.html")
+    return FileResponse(STATIC_DIR / "stage.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/control")
