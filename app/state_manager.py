@@ -29,9 +29,9 @@ class KaraokeStateManager:
             "vocal_cut": False,
             "vocal_cut_strength": 1.0,
             "pitch_semitones": 0,
-            "eq_preset": "flat",
-            "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
-            "audio_enhance": False,
+            "eq_preset": "bass",
+            "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
+            "audio_enhance": True,
         }
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"

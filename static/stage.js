@@ -50,7 +50,9 @@ let lastAudioFx = {
   vocal_cut: false,
   vocal_cut_strength: 1.0,
   pitch_semitones: 0,
-  audio_enhance: false,
+  eq_preset: "bass",
+  eq_bands: [7, 4, 0, 1, 2],
+  audio_enhance: true,
 };
 let toastTimer = null;
 let transitionTimer = null;
