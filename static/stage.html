@@ -39,11 +39,19 @@
 
     <!-- Slim Single-Line Top HUD -->
     <header class="stage-hud" id="stage-hud">
-      <div class="now-playing-bar" id="now-playing-pill" hidden>
-        <span class="pill-dot" aria-hidden="true"></span>
-        <span class="hud-song-title" id="hud-song-title">กำลังเล่น...</span>
-        <span class="hud-requester" id="hud-requester"></span>
-        <span class="hud-tag" id="hud-mode-tag">KARAOKE</span>
+      <div class="hud-left">
+        <div class="now-playing-bar" id="now-playing-pill" hidden>
+          <span class="pill-dot" aria-hidden="true"></span>
+          <span class="hud-song-title" id="hud-song-title">กำลังเล่น...</span>
+          <span class="hud-requester" id="hud-requester"></span>
+          <span class="hud-tag" id="hud-mode-tag">KARAOKE</span>
+        </div>
+
+        <div class="next-playing-bar" id="hud-next-pill" hidden>
+          <span class="hud-next-label">ถัดไป:</span>
+          <span class="hud-next-title" id="hud-next-title"></span>
+          <span class="hud-requester" id="hud-next-requester"></span>
+        </div>
       </div>
 
       <div class="hud-controls">

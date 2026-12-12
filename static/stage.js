@@ -13,6 +13,9 @@ const nowPlayingPill = document.getElementById("now-playing-pill");
 const hudSongTitle = document.getElementById("hud-song-title");
 const hudRequester = document.getElementById("hud-requester");
 const hudModeTag = document.getElementById("hud-mode-tag");
+const hudNextPill = document.getElementById("hud-next-pill");
+const hudNextTitle = document.getElementById("hud-next-title");
+const hudNextRequester = document.getElementById("hud-next-requester");
 const hudVocalPill = document.getElementById("hud-vocal-pill");
 const hudKeyPill = document.getElementById("hud-key-pill");
 const stageToast = document.getElementById("stage-toast");
@@ -257,6 +260,16 @@ async function loadSubtitlesForSong(song, lang, lrcId = null) {
 async function applyState(st) {
   const incomingSong = st.current_song;
   currentQueue = st.queue || [];
+
+  // Always update persistent "Up Next" pill beside current song
+  if (incomingSong && currentQueue.length > 0) {
+    const nxt = currentQueue[0];
+    hudNextTitle.textContent = nxt.title;
+    hudNextRequester.textContent = `• โดย ${nxt.requested_by || "Host"}`;
+    hudNextPill.hidden = false;
+  } else {
+    hudNextPill.hidden = true;
+  }
   guestRequestsEnabled = st.guest_requests_enabled !== false;
   if (idleQrFrame) {
     idleQrFrame.hidden = !guestRequestsEnabled;
