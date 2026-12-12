@@ -28,6 +28,7 @@ from app.youtube_service import CACHE_DIR, ensure_media_cached, validate_video_i
 os.environ.setdefault("TQDM_DISABLE", "1")
 
 MODEL_FILENAME = "UVR-MDX-NET-Inst_HQ_3.onnx"
+MANIFEST_VERSION = 2  # v2: every chunk also stores the vocal stem (guide vocal mode)
 MODEL_DIR = CACHE_DIR / "models"
 
 SAMPLE_RATE = 44100
@@ -66,8 +67,14 @@ def get_ai_dir(video_id: str) -> Path:
     return CACHE_DIR / f"{video_id}.ai"
 
 
-def get_chunk_path(video_id: str, index: int) -> Path:
-    return get_ai_dir(video_id) / f"chunk_{int(index):03d}.flac"
+STEMS = ("inst", "vocals")
+
+
+def get_chunk_path(video_id: str, index: int, stem: str = "inst") -> Path:
+    if stem not in STEMS:
+        raise ValueError(f"unknown stem {stem!r}")
+    suffix = "" if stem == "inst" else f".{stem}"
+    return get_ai_dir(video_id) / f"chunk_{int(index):03d}{suffix}.flac"
 
 
 def get_vocal_map_path(video_id: str) -> Path:
@@ -94,7 +101,11 @@ def load_manifest(video_id: str) -> dict[str, Any] | None:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("model") != MODEL_FILENAME:
+    if (
+        not isinstance(data, dict)
+        or data.get("model") != MODEL_FILENAME
+        or data.get("version") != MANIFEST_VERSION
+    ):
         return None
     return data
 
@@ -142,6 +153,7 @@ def get_ai_status(video_id: str) -> dict[str, Any]:
         "processing": video_id in _jobs,
         "duration": manifest.get("duration") if manifest else None,
         "crossfade": CROSSFADE_S,
+        "stems": list(STEMS),
         "chunks": _public_chunks(manifest),
     }
 
@@ -256,10 +268,23 @@ def normalize_vocal_db(db_values: list[float]) -> list[float]:
     return [round(float(v), 2) for v in act]
 
 
-def _separate_chunk_sync(audio, chunk: dict[str, Any], is_last: bool, out_path: Path) -> list[float]:
-    """Separate one chunk; write its instrumental FLAC; return the vocal loudness per frame."""
+def _write_flac(path: Path, data) -> None:
     import numpy as np
     import soundfile as sf
+
+    tmp = path.with_suffix(".tmp.flac")
+    sf.write(str(tmp), np.clip(data, -1.0, 1.0), SAMPLE_RATE, format="FLAC", subtype="PCM_16")
+    os.replace(tmp, path)
+
+
+def _separate_chunk_sync(
+    audio, chunk: dict[str, Any], is_last: bool, inst_path: Path, vocal_path: Path
+) -> list[float]:
+    """Separate one chunk; write instrumental (stereo) and vocal (mono) FLACs.
+
+    Returns the vocal loudness per frame (for lyric alignment).
+    """
+    import numpy as np
 
     total = len(audio)
     s = int(round(chunk["start"] * SAMPLE_RATE))
@@ -275,21 +300,21 @@ def _separate_chunk_sync(audio, chunk: dict[str, Any], is_last: bool, out_path: 
             inst = arr
         elif "vocal" in name.lower():
             vocals = arr
-    if inst is None:
-        raise RuntimeError("AI separation returned no instrumental stem")
+    if inst is None or vocals is None:
+        raise RuntimeError("AI separation did not return both instrumental and vocal stems")
 
     a, b = s - in_s, tail - in_s
-    inst_part = np.asarray(inst[a:b], dtype=np.float32)
-    if len(inst_part) < b - a:  # model output shorter than input: pad to keep timing exact
-        inst_part = np.pad(inst_part, ((0, b - a - len(inst_part)), (0, 0)))
-    tmp = out_path.with_suffix(".tmp.flac")
-    sf.write(str(tmp), np.clip(inst_part, -1.0, 1.0), SAMPLE_RATE, format="FLAC", subtype="PCM_16")
-    os.replace(tmp, out_path)
 
-    if vocals is None:
-        return []
-    vocal_mono = np.asarray(vocals[a : a + (e - s)], dtype=np.float32).mean(axis=1)
-    return _frame_db(vocal_mono)
+    def _cut(arr):
+        part = np.asarray(arr[a:b], dtype=np.float32)
+        if len(part) < b - a:  # model output shorter than input: pad to keep timing exact
+            part = np.pad(part, ((0, b - a - len(part)), (0, 0)))
+        return part
+
+    _write_flac(inst_path, _cut(inst))
+    vocal_mono = _cut(vocals).mean(axis=1)
+    _write_flac(vocal_path, vocal_mono)
+    return _frame_db(vocal_mono[: e - s])
 
 
 def _prepare_job_sync(video_id: str, mp4_path: Path, job: dict[str, Any]) -> None:
@@ -299,8 +324,11 @@ def _prepare_job_sync(video_id: str, mp4_path: Path, job: dict[str, Any]) -> Non
     manifest = load_manifest(video_id)
     if not manifest or abs(float(manifest.get("duration") or 0) - duration) > 0.05:
         get_ai_dir(video_id).mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(get_ai_dir(video_id), ignore_errors=True)  # stale chunks from an old layout
+        get_ai_dir(video_id).mkdir(parents=True, exist_ok=True)
         manifest = {
             "model": MODEL_FILENAME,
+            "version": MANIFEST_VERSION,
             "duration": duration,
             "sample_rate": SAMPLE_RATE,
             "crossfade": CROSSFADE_S,
@@ -311,9 +339,9 @@ def _prepare_job_sync(video_id: str, mp4_path: Path, job: dict[str, Any]) -> Non
             ],
         }
         _save_manifest(video_id, manifest)
-    # A chunk is only usable if its file survived.
+    # A chunk is only usable if its files survived.
     for c in manifest["chunks"]:
-        if c.get("done") and not get_chunk_path(video_id, c["index"]).exists():
+        if c.get("done") and not all(get_chunk_path(video_id, c["index"], st).exists() for st in STEMS):
             c["done"] = False
     job["manifest"] = manifest
 
@@ -438,7 +466,8 @@ async def _step(video_id: str) -> None:
         job["audio"],
         pending,
         is_last,
-        get_chunk_path(video_id, pending["index"]),
+        get_chunk_path(video_id, pending["index"], "inst"),
+        get_chunk_path(video_id, pending["index"], "vocals"),
     )
     audio_len = pending["end"] - pending["start"] + 2 * CONTEXT_S
     _sec_per_audio_sec = 0.7 * _sec_per_audio_sec + 0.3 * ((time.monotonic() - started) / audio_len)

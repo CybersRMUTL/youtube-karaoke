@@ -31,6 +31,8 @@ def _reset_state():
         {
             "vocal_cut": False,
             "vocal_cut_strength": 1.0,
+            "guide_vocal": False,
+            "guide_vocal_level": 0.25,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
@@ -372,6 +374,7 @@ def test_ai_chunk_plan_and_chunk_endpoint(tmp_path, monkeypatch):
         vid,
         {
             "model": ai.MODEL_FILENAME,
+            "version": ai.MANIFEST_VERSION,
             "duration": 30.0,
             "complete": False,
             "chunks": [
@@ -381,12 +384,16 @@ def test_ai_chunk_plan_and_chunk_endpoint(tmp_path, monkeypatch):
         },
     )
     ai.get_chunk_path(vid, 0).write_bytes(b"fLaC")
+    ai.get_chunk_path(vid, 0, "vocals").write_bytes(b"fLaC-vocal")
     client = TestClient(app)
     st = client.get(f"/api/ai-status/{vid}").json()
     assert st["ready"] is False
     assert st["chunks"] == [{"index": 0, "start": 0.0, "end": 10.0}]
     res = client.get(f"/api/instrumental/{vid}/chunk/0")
     assert res.status_code == 200 and res.headers["content-type"] == "audio/flac"
+    voc = client.get(f"/api/instrumental/{vid}/chunk/0?stem=vocals")
+    assert voc.status_code == 200 and voc.content == b"fLaC-vocal"
+    assert client.get(f"/api/instrumental/{vid}/chunk/0?stem=bogus").status_code == 422
     assert client.get(f"/api/instrumental/{vid}/chunk/1").status_code == 404
 
 
@@ -654,3 +661,28 @@ def test_static_files_always_revalidate_and_ws_sends_build():
     with client.websocket_connect("/ws") as ws:
         snap = ws.receive_json()
         assert snap["type"] == "state" and snap["build"] == app_main.BUILD_ID
+
+
+def test_guide_vocal_mode_rides_on_vocal_cut():
+    _reset_state()
+    client = TestClient(app)
+    assert client.post("/api/audio-fx", json={"guide_vocal": True}).status_code == 401
+    _login_host(client)
+
+    fx = client.post("/api/audio-fx", json={"guide_vocal": True, "guide_vocal_level": 0.3}).json()["audio_fx"]
+    assert fx["guide_vocal"] is True and fx["vocal_cut"] is True and fx["guide_vocal_level"] == 0.3
+
+    # Switching to a full cut keeps vocal_cut on and drops the guide
+    fx = client.post("/api/audio-fx", json={"vocal_cut": True, "guide_vocal": False}).json()["audio_fx"]
+    assert fx["vocal_cut"] is True and fx["guide_vocal"] is False
+
+    # Turning vocal cut off also turns the guide off
+    client.post("/api/audio-fx", json={"guide_vocal": True})
+    fx = client.post("/api/audio-fx", json={"vocal_cut": False}).json()["audio_fx"]
+    assert fx["vocal_cut"] is False and fx["guide_vocal"] is False
+
+    # Listen mode turns both off
+    client.post("/api/audio-fx", json={"guide_vocal": True})
+    snap = client.post("/api/listen-mode", json={"enabled": True}).json()
+    assert snap["audio_fx"]["guide_vocal"] is False and snap["audio_fx"]["vocal_cut"] is False
+    client.post("/api/listen-mode", json={"enabled": False})

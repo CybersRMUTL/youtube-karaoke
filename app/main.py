@@ -190,6 +190,8 @@ class PlaybackPayload(BaseModel):
 class AudioFxPayload(BaseModel):
     vocal_cut: bool | None = None
     vocal_cut_strength: float | None = Field(default=None, ge=0.0, le=1.0)
+    guide_vocal: bool | None = None
+    guide_vocal_level: float | None = Field(default=None, ge=0.0, le=1.0)
     pitch_semitones: int | None = Field(default=None, ge=-10, le=10)
     eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "custom"] | None = None
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
@@ -392,7 +394,11 @@ async def api_ai_status(video_id: str, trigger: bool = False) -> dict[str, Any]:
 
 
 @app.get("/api/instrumental/{video_id}/chunk/{index}")
-async def api_instrumental_chunk(video_id: str, index: int) -> FileResponse:
+async def api_instrumental_chunk(
+    video_id: str,
+    index: int,
+    stem: Literal["inst", "vocals"] = Query(default="inst"),
+) -> FileResponse:
     try:
         validate_video_id(video_id)
     except ValueError as exc:
@@ -402,7 +408,7 @@ async def api_instrumental_chunk(video_id: str, index: int) -> FileResponse:
         (c for c in (manifest or {}).get("chunks", []) if c["index"] == index and c.get("done")),
         None,
     )
-    path = get_chunk_path(video_id, index)
+    path = get_chunk_path(video_id, index, stem)
     if chunk is None or not path.exists():
         raise HTTPException(status_code=404, detail="AI instrumental chunk not ready yet")
     # Chunks never change once written (the manifest is reset if the model/audio changes).
@@ -554,11 +560,13 @@ async def api_playback(payload: PlaybackPayload) -> dict[str, Any]:
 
 @app.post("/api/audio-fx", dependencies=[Depends(require_host)])
 async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
-    if payload.vocal_cut is True and state.current_song:
+    if (payload.vocal_cut is True or payload.guide_vocal is True) and state.current_song:
         _queue_ai(state.current_song["video_id"])
     return await state.update_audio_fx(
         vocal_cut=payload.vocal_cut,
         vocal_cut_strength=payload.vocal_cut_strength,
+        guide_vocal=payload.guide_vocal,
+        guide_vocal_level=payload.guide_vocal_level,
         pitch_semitones=payload.pitch_semitones,
         eq_preset=payload.eq_preset,
         eq_bands=payload.eq_bands,

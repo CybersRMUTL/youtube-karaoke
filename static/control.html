@@ -187,6 +187,9 @@
           <button type="button" class="btn-toggle" id="btn-vocal-cut" aria-pressed="false">
             ตัดเสียงร้อง: ปิด
           </button>
+          <button type="button" class="btn-toggle" id="btn-guide-vocal" aria-pressed="false">
+            🎙 ลดเสียงร้อง: ปิด
+          </button>
           <button type="button" class="btn-toggle active" id="btn-toggle-subs" aria-pressed="true">
             ซับ: เปิด
           </button>
@@ -264,6 +267,14 @@
               <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
             </div>
             <input type="range" id="vocal-strength" min="0.2" max="1" step="0.05" value="1">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="guide-vocal-level">ความดังเสียงไกด์ (ลดเสียงร้อง)</label>
+              <span class="setting-sub">ใช้เมื่อเปิด "ลดเสียงร้อง" — เสียงนักร้องเบาๆ แบบคอรัส</span>
+            </div>
+            <input type="range" id="guide-vocal-level" min="0.05" max="0.6" step="0.05" value="0.25">
           </div>
 
           <div class="setting-row">

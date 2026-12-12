@@ -33,6 +33,9 @@ class KaraokeStateManager:
         self.audio_fx: dict[str, Any] = {
             "vocal_cut": False,
             "vocal_cut_strength": 1.0,
+            # Guide vocal: keep the singer as a soft chorus over the AI instrumental.
+            "guide_vocal": False,
+            "guide_vocal_level": 0.25,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [5.0, -2.0, 0.0, 1.0, 2.0],
@@ -325,6 +328,8 @@ class KaraokeStateManager:
         *,
         vocal_cut: bool | None = None,
         vocal_cut_strength: float | None = None,
+        guide_vocal: bool | None = None,
+        guide_vocal_level: float | None = None,
         pitch_semitones: int | None = None,
         eq_preset: str | None = None,
         eq_bands: list[float] | None = None,
@@ -334,8 +339,17 @@ class KaraokeStateManager:
         async with self._lock:
             if vocal_cut is not None:
                 self.audio_fx["vocal_cut"] = bool(vocal_cut)
-                if self.audio_fx["vocal_cut"]:
-                    self.listen_mode = False
+                if not self.audio_fx["vocal_cut"]:
+                    self.audio_fx["guide_vocal"] = False
+            if guide_vocal is not None:
+                self.audio_fx["guide_vocal"] = bool(guide_vocal)
+                if self.audio_fx["guide_vocal"]:
+                    # The guide vocal rides on the vocal-cut (AI instrumental) path.
+                    self.audio_fx["vocal_cut"] = True
+            if self.audio_fx["vocal_cut"] and (vocal_cut or guide_vocal):
+                self.listen_mode = False
+            if guide_vocal_level is not None:
+                self.audio_fx["guide_vocal_level"] = max(0.0, min(1.0, float(guide_vocal_level)))
             if vocal_cut_strength is not None:
                 self.audio_fx["vocal_cut_strength"] = max(0.0, min(1.0, float(vocal_cut_strength)))
             if pitch_semitones is not None:
@@ -398,6 +412,7 @@ class KaraokeStateManager:
         if enabled == self.listen_mode:
             if enabled:
                 self.audio_fx["vocal_cut"] = False
+                self.audio_fx["guide_vocal"] = False
                 self.audio_fx["audio_enhance"] = True
             return
 
@@ -409,6 +424,7 @@ class KaraokeStateManager:
                 "audio_enhance": bool(self.audio_fx.get("audio_enhance", True)),
             }
             self.audio_fx["vocal_cut"] = False
+            self.audio_fx["guide_vocal"] = False
             self.audio_fx["pitch_semitones"] = 0
             self.audio_fx["audio_enhance"] = True
         elif self._saved_karaoke_fx is not None:

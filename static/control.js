@@ -24,6 +24,8 @@ const btnNext = document.getElementById("btn-next");
 const volumeSlider = document.getElementById("volume-slider");
 
 const btnVocalCut = document.getElementById("btn-vocal-cut");
+const btnGuideVocal = document.getElementById("btn-guide-vocal");
+const guideVocalLevel = document.getElementById("guide-vocal-level");
 const btnAudioEnhance = document.getElementById("btn-audio-enhance");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const btnListenMode = document.getElementById("btn-listen-mode");
@@ -223,10 +225,20 @@ function renderState(st) {
   }
 
   const fx = st.audio_fx || {};
-  const vocalCut = Boolean(fx.vocal_cut);
-  btnVocalCut.setAttribute("aria-pressed", String(vocalCut));
-  btnVocalCut.classList.toggle("active", vocalCut);
-  btnVocalCut.textContent = vocalCut ? "ตัดเสียงร้อง: เปิด" : "ตัดเสียงร้อง: ปิด";
+  // Vocal modes are exclusive: full cut, or guide (cut + soft chorus vocal).
+  const guideOn = Boolean(fx.vocal_cut && fx.guide_vocal);
+  const fullCut = Boolean(fx.vocal_cut) && !guideOn;
+  btnVocalCut.setAttribute("aria-pressed", String(fullCut));
+  btnVocalCut.classList.toggle("active", fullCut);
+  btnVocalCut.textContent = fullCut ? "ตัดเสียงร้อง: เปิด" : "ตัดเสียงร้อง: ปิด";
+  if (btnGuideVocal) {
+    btnGuideVocal.setAttribute("aria-pressed", String(guideOn));
+    btnGuideVocal.classList.toggle("active", guideOn);
+    btnGuideVocal.textContent = guideOn ? "🎙 ลดเสียงร้อง: เปิด" : "🎙 ลดเสียงร้อง: ปิด";
+  }
+  if (guideVocalLevel && typeof fx.guide_vocal_level === "number") {
+    guideVocalLevel.value = String(fx.guide_vocal_level);
+  }
   if (typeof fx.vocal_cut_strength === "number") {
     vocalStrength.value = String(fx.vocal_cut_strength);
   }
@@ -565,8 +577,9 @@ volumeSlider.addEventListener("input", () => {
 });
 
 btnVocalCut.addEventListener("click", () => {
-  const current = Boolean(roomState?.audio_fx?.vocal_cut);
-  postJson("/api/audio-fx", { vocal_cut: !current });
+  const fx = roomState?.audio_fx || {};
+  const fullCut = Boolean(fx.vocal_cut) && !fx.guide_vocal;
+  postJson("/api/audio-fx", fullCut ? { vocal_cut: false } : { vocal_cut: true, guide_vocal: false });
 });
 
 btnAudioEnhance.addEventListener("click", () => {
@@ -594,6 +607,16 @@ btnSaveNpPlaylist?.addEventListener("click", () => {
   if (roomState?.current_song) {
     openPlaylistPicker(roomState.current_song);
   }
+});
+
+btnGuideVocal?.addEventListener("click", () => {
+  const fx = roomState?.audio_fx || {};
+  const guideOn = Boolean(fx.vocal_cut && fx.guide_vocal);
+  postJson("/api/audio-fx", guideOn ? { vocal_cut: false } : { guide_vocal: true });
+});
+
+guideVocalLevel?.addEventListener("change", () => {
+  postJson("/api/audio-fx", { guide_vocal_level: Number(guideVocalLevel.value) });
 });
 
 vocalStrength.addEventListener("change", () => {

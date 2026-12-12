@@ -45,6 +45,8 @@ let masterGain = null;
 let dryGain = null;
 let vocalCutGain = null;
 let aiInstGain = null;
+let guideVocalIn = null; // AI vocal stem enters the guide-vocal effect chain here
+let guideVocalOut = null; // guide vocal level
 let eqNodes = [];
 let enhancerBypassGain = null;
 let enhancerWetGain = null;
@@ -293,6 +295,7 @@ async function initAudioGraph() {
 
   // AI Instrumental path (chunk AudioBufferSources are connected to aiInstGain on demand)
   aiInstGain.connect(fxBus);
+  buildGuideVocalChain(fxBus);
 
   // Vocal cut fallback path: (L - R) / (R - L) + mono bass (<160Hz)
   source.connect(splitter);
@@ -395,7 +398,9 @@ function applyAudioFx(fx, announce = true) {
   const prev = lastAudioFx;
   lastAudioFx = { ...fx };
 
-  hudVocalPill.textContent = fx.vocal_cut ? "เสียงร้อง: ตัดเสียงร้อง" : "เสียงร้อง: เปิด";
+  hudVocalPill.textContent = fx.vocal_cut
+    ? (fx.guide_vocal ? "เสียงร้อง: ไกด์เบาๆ" : "เสียงร้อง: ตัดเสียงร้อง")
+    : "เสียงร้อง: เปิด";
   hudVocalPill.classList.toggle("active", Boolean(fx.vocal_cut));
 
   const keyLabel = fx.pitch_semitones > 0 ? `+${fx.pitch_semitones}` : `${fx.pitch_semitones}`;
@@ -403,8 +408,12 @@ function applyAudioFx(fx, announce = true) {
   hudKeyPill.classList.toggle("active", fx.pitch_semitones !== 0);
 
   if (announce) {
-    if (prev.vocal_cut !== fx.vocal_cut) {
-      if (fx.vocal_cut) {
+    if (fx.vocal_cut && prev.guide_vocal !== fx.guide_vocal && prev.vocal_cut === fx.vocal_cut) {
+      showToast(fx.guide_vocal ? "🎙 ลดเสียงร้อง: เสียงนักร้องเป็นไกด์เบาๆ" : "ตัดเสียงร้อง (AI ดนตรีล้วน)");
+    } else if (prev.vocal_cut !== fx.vocal_cut) {
+      if (fx.vocal_cut && fx.guide_vocal) {
+        showToast("🎙 ลดเสียงร้อง: เสียงนักร้องเป็นไกด์เบาๆ");
+      } else if (fx.vocal_cut) {
         const aiReady = Boolean(currentSong && aiVideoId === currentSong.video_id && aiChunks.length > 0);
         showToast(
           aiReady
@@ -464,12 +473,81 @@ const AI_RETRY_MS = 3000;
 let aiVideoId = null;
 let aiChunks = []; // sorted [{index, start, end}]
 let aiCrossfadeS = 0.08;
-const aiBuffers = new Map(); // index -> AudioBuffer
+const aiBuffers = new Map(); // index -> { inst: AudioBuffer, vocals: AudioBuffer }
 const aiLoading = new Set(); // indices being fetched/decoded
 const aiFailedAt = new Map(); // index -> timestamp of last failure
 let aiVoices = []; // playing or scheduled sources
 let aiCovering = false;
 let aiAnnounced = false;
+
+// Guide vocal: the AI vocal stem, softened into a quiet chorus so singers can follow
+// the melody. EQ'd to a narrower band, doubled with two slowly modulated short delays
+// (chorus), and given a short room reverb. Goes into fxBus, so key changes apply to it.
+function makeReverbImpulse(ctx, seconds, decay) {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = impulse.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+    }
+  }
+  return impulse;
+}
+
+function buildGuideVocalChain(destination) {
+  guideVocalIn = audioCtx.createGain();
+  guideVocalOut = audioCtx.createGain();
+  guideVocalOut.gain.value = 0;
+
+  const highpass = audioCtx.createBiquadFilter();
+  highpass.type = "highpass";
+  highpass.frequency.value = 160;
+  const lowpass = audioCtx.createBiquadFilter();
+  lowpass.type = "lowpass";
+  lowpass.frequency.value = 6500;
+  guideVocalIn.connect(highpass);
+  highpass.connect(lowpass);
+
+  const direct = audioCtx.createGain();
+  direct.gain.value = 0.6;
+  lowpass.connect(direct);
+  direct.connect(guideVocalOut);
+
+  // Two chorus voices, panned left/right, each with its own slow LFO on the delay time.
+  [
+    { delay: 0.018, depth: 0.0025, rate: 0.7, pan: -0.6 },
+    { delay: 0.026, depth: 0.003, rate: 1.1, pan: 0.6 },
+  ].forEach(({ delay, depth, rate, pan }) => {
+    const d = audioCtx.createDelay(0.1);
+    d.delayTime.value = delay;
+    const lfo = audioCtx.createOscillator();
+    lfo.frequency.value = rate;
+    const lfoDepth = audioCtx.createGain();
+    lfoDepth.gain.value = depth;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(d.delayTime);
+    lfo.start();
+    const g = audioCtx.createGain();
+    g.gain.value = 0.45;
+    const panner = audioCtx.createStereoPanner();
+    panner.pan.value = pan;
+    lowpass.connect(d);
+    d.connect(g);
+    g.connect(panner);
+    panner.connect(guideVocalOut);
+  });
+
+  const reverb = audioCtx.createConvolver();
+  reverb.buffer = makeReverbImpulse(audioCtx, 1.8, 2.5);
+  const reverbGain = audioCtx.createGain();
+  reverbGain.gain.value = 0.35;
+  lowpass.connect(reverb);
+  reverb.connect(reverbGain);
+  reverbGain.connect(guideVocalOut);
+
+  guideVocalOut.connect(destination);
+}
 
 function applyVocalGains() {
   if (!audioReady || !audioCtx || !dryGain) return;
@@ -477,9 +555,16 @@ function applyVocalGains() {
   const fx = lastAudioFx;
   const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
   const useAi = Boolean(fx.vocal_cut && aiCovering);
-  dryGain.gain.setTargetAtTime(1 - strength, now, 0.04);
+  const guide = Boolean(fx.vocal_cut && fx.guide_vocal);
+  const guideLevel = guide ? (fx.guide_vocal_level ?? 0.25) : 0.0;
+  // Before AI covers this part, a little of the original mix stands in for the guide.
+  const dry = useAi ? 1 - strength : Math.max(1 - strength, guideLevel * 0.6);
+  dryGain.gain.setTargetAtTime(dry, now, 0.04);
   aiInstGain.gain.setTargetAtTime(useAi ? strength : 0.0, now, 0.04);
   vocalCutGain.gain.setTargetAtTime(useAi ? 0.0 : strength, now, 0.04);
+  if (guideVocalOut) {
+    guideVocalOut.gain.setTargetAtTime(useAi ? guideLevel * strength : 0.0, now, 0.04);
+  }
 }
 
 function aiSetCovering(covering) {
@@ -497,9 +582,9 @@ function aiStopVoice(v) {
   v.stopped = true;
   const now = audioCtx.currentTime;
   try {
-    v.gain.gain.cancelScheduledValues(now);
-    v.gain.gain.setTargetAtTime(0, now, AI_FADE_S / 3);
-    v.src.stop(now + AI_FADE_S * 2);
+    aiVoiceRamp(v, "cancelScheduledValues", now);
+    aiVoiceRamp(v, "setTargetAtTime", 0, now, AI_FADE_S / 3);
+    aiVoiceStopAt(v, now + AI_FADE_S * 2);
   } catch {
     // already stopped
   }
@@ -545,15 +630,18 @@ function aiEnsureBuffer(chunk) {
 
   const vid = aiVideoId;
   aiLoading.add(chunk.index);
-  fetch(`/api/instrumental/${encodeURIComponent(vid)}/chunk/${chunk.index}`)
-    .then((r) => {
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.arrayBuffer();
-    })
-    .then((ab) => audioCtx.decodeAudioData(ab))
-    .then((decoded) => {
+  const base = `/api/instrumental/${encodeURIComponent(vid)}/chunk/${chunk.index}`;
+  const load = (url) =>
+    fetch(url)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((ab) => audioCtx.decodeAudioData(ab));
+  Promise.all([load(base), load(`${base}?stem=vocals`)])
+    .then(([inst, vocals]) => {
       if (vid !== aiVideoId) return;
-      aiBuffers.set(chunk.index, decoded);
+      aiBuffers.set(chunk.index, { inst, vocals });
       aiTick();
     })
     .catch(() => {
@@ -573,32 +661,54 @@ function aiEvictBuffers(current) {
   }
 }
 
-function aiStartVoice(chunk, buffer, when, offset, fadeIn) {
+function aiStartVoice(chunk, buffers, when, offset, fadeIn) {
+  // Instrumental and vocal stems start on the same clock tick, so they stay aligned.
+  // Each stem has its own fade gain (for seams and resyncs); both are ramped together.
   const rate = videoEl.playbackRate || 1.0;
-  const src = audioCtx.createBufferSource();
-  src.buffer = buffer;
-  src.playbackRate.value = rate;
-  const gain = audioCtx.createGain();
-  src.connect(gain);
-  gain.connect(aiInstGain);
-  if (fadeIn > 0) {
-    gain.gain.setValueAtTime(0, when);
-    gain.gain.linearRampToValueAtTime(1, when + fadeIn);
-  } else {
-    gain.gain.value = 1;
-  }
-  src.start(when, Math.max(0, offset));
-  const voice = { index: chunk.index, chunk, src, gain, ctxStart: when, offset, rate, next: null };
-  src.onended = () => {
-    aiVoices = aiVoices.filter((v) => v !== voice);
-    try {
-      gain.disconnect();
-    } catch {
-      // ignore
+  const outputs = [
+    { buffer: buffers.inst, dest: aiInstGain },
+    { buffer: buffers.vocals, dest: guideVocalIn },
+  ].filter((o) => o.buffer && o.dest);
+
+  const srcs = [];
+  const gains = [];
+  outputs.forEach(({ buffer, dest }) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    const fade = audioCtx.createGain();
+    if (fadeIn > 0) {
+      fade.gain.setValueAtTime(0, when);
+      fade.gain.linearRampToValueAtTime(1, when + fadeIn);
     }
+    src.connect(fade);
+    fade.connect(dest);
+    srcs.push({ src });
+    gains.push(fade);
+  });
+  srcs.forEach(({ src }) => src.start(when, Math.max(0, offset)));
+
+  const voice = { index: chunk.index, chunk, srcs, gains, ctxStart: when, offset, rate, next: null };
+  srcs[0].src.onended = () => {
+    aiVoices = aiVoices.filter((v) => v !== voice);
+    gains.forEach((g) => {
+      try {
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    });
   };
   aiVoices.push(voice);
   return voice;
+}
+
+function aiVoiceRamp(v, method, ...args) {
+  v.gains.forEach((g) => g.gain[method](...args));
+}
+
+function aiVoiceStopAt(v, when) {
+  v.srcs.forEach(({ src }) => src.stop(when));
 }
 
 function aiVoicePosition(v, ctxTime) {
@@ -646,13 +756,13 @@ function aiTick() {
       voice.offset = aiVoicePosition(voice, now);
       voice.ctxStart = now;
       voice.rate = rate;
-      voice.src.playbackRate.setValueAtTime(rate, now);
+      voice.srcs.forEach(({ src }) => src.playbackRate.setValueAtTime(rate, now));
       if (voice.next) {
         aiStopVoice(voice.next);
         aiVoices = aiVoices.filter((v) => v !== voice.next);
         voice.next = null;
-        voice.gain.gain.cancelScheduledValues(now);
-        voice.gain.gain.setValueAtTime(1, now);
+        aiVoiceRamp(voice, "cancelScheduledValues", now);
+        aiVoiceRamp(voice, "setValueAtTime", 1, now);
       }
     }
   }
@@ -669,9 +779,9 @@ function aiTick() {
     if (nextBuf && seamAt > now + 0.02 && seamAt - now < AI_SCHEDULE_AHEAD_S) {
       const xf = aiCrossfadeS / voice.rate;
       voice.next = aiStartVoice(next, nextBuf, seamAt, 0, xf);
-      voice.gain.gain.setValueAtTime(1, seamAt);
-      voice.gain.gain.linearRampToValueAtTime(0, seamAt + xf);
-      voice.src.stop(seamAt + xf + 0.01);
+      aiVoiceRamp(voice, "setValueAtTime", 1, seamAt);
+      aiVoiceRamp(voice, "linearRampToValueAtTime", 0, seamAt + xf);
+      aiVoiceStopAt(voice, seamAt + xf + 0.01);
     }
   }
 }
@@ -1160,11 +1270,17 @@ if (new URLSearchParams(location.search).has("debug")) {
         .filter((v) => !v.stopped)
         .map((v) => ({
           i: v.index,
+          stems: v.srcs.length,
           startsIn: Number((v.ctxStart - now).toFixed(2)),
           drift: Number((aiVoicePosition(v, now) - (videoEl.currentTime - v.chunk.start)).toFixed(3)),
         })),
       gains: aiInstGain
-        ? { ai: +aiInstGain.gain.value.toFixed(2), dsp: +vocalCutGain.gain.value.toFixed(2), dry: +dryGain.gain.value.toFixed(2) }
+        ? {
+            ai: +aiInstGain.gain.value.toFixed(2),
+            dsp: +vocalCutGain.gain.value.toFixed(2),
+            dry: +dryGain.gain.value.toFixed(2),
+            guide: guideVocalOut ? +guideVocalOut.gain.value.toFixed(2) : null,
+          }
         : null,
     });
   }, 250);
