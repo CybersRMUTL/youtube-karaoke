@@ -731,6 +731,41 @@ input[type="range"] {
   grid-area: fine;
 }
 
+.guide-level {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3.2rem;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--accent-border);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.guide-level[hidden] {
+  display: none;
+}
+
+.guide-level label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.guide-level input[type="range"] {
+  inline-size: 100%;
+  min-block-size: 1.75rem;
+}
+
+.guide-level output {
+  font-size: 0.85rem;
+  font-weight: 800;
+  text-align: end;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Wide panel: all four mode buttons on one row */
 @container (min-width: 620px) {
   .mode-grid {

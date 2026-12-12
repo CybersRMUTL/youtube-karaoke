@@ -26,6 +26,10 @@ const volumeSlider = document.getElementById("volume-slider");
 const btnVocalCut = document.getElementById("btn-vocal-cut");
 const btnGuideVocal = document.getElementById("btn-guide-vocal");
 const guideVocalLevel = document.getElementById("guide-vocal-level");
+const guideLevelRow = document.getElementById("guide-level-row");
+const guideLevelOut = document.getElementById("guide-vocal-level-out");
+let guideLevelDragging = false;
+let guideLevelSendTimer = null;
 const btnAudioEnhance = document.getElementById("btn-audio-enhance");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const btnListenMode = document.getElementById("btn-listen-mode");
@@ -236,8 +240,11 @@ function renderState(st) {
     btnGuideVocal.classList.toggle("active", guideOn);
     btnGuideVocal.textContent = guideOn ? "🎙 ลดเสียงร้อง: เปิด" : "🎙 ลดเสียงร้อง: ปิด";
   }
-  if (guideVocalLevel && typeof fx.guide_vocal_level === "number") {
+  if (guideLevelRow) guideLevelRow.hidden = !guideOn;
+  // Don't fight the user's finger: ignore server echoes while the slider is being dragged.
+  if (guideVocalLevel && typeof fx.guide_vocal_level === "number" && !guideLevelDragging) {
     guideVocalLevel.value = String(fx.guide_vocal_level);
+    showGuideLevel();
   }
   if (typeof fx.vocal_cut_strength === "number") {
     vocalStrength.value = String(fx.vocal_cut_strength);
@@ -615,9 +622,36 @@ btnGuideVocal?.addEventListener("click", () => {
   postJson("/api/audio-fx", guideOn ? { vocal_cut: false } : { guide_vocal: true });
 });
 
-guideVocalLevel?.addEventListener("change", () => {
+function showGuideLevel() {
+  // 100% = as loud as the singer on the original recording.
+  if (guideLevelOut) guideLevelOut.textContent = `${Math.round(Number(guideVocalLevel.value) * 100)}%`;
+}
+
+function sendGuideLevel() {
+  guideLevelSendTimer = null;
   postJson("/api/audio-fx", { guide_vocal_level: Number(guideVocalLevel.value) });
-});
+}
+
+if (guideVocalLevel) {
+  guideVocalLevel.addEventListener("pointerdown", () => {
+    guideLevelDragging = true;
+  });
+  ["pointerup", "pointercancel"].forEach((evt) =>
+    guideVocalLevel.addEventListener(evt, () => {
+      guideLevelDragging = false;
+    })
+  );
+  // Live: the Stage follows while dragging (throttled), so the level can be set by ear.
+  guideVocalLevel.addEventListener("input", () => {
+    showGuideLevel();
+    if (!guideLevelSendTimer) guideLevelSendTimer = setTimeout(sendGuideLevel, 150);
+  });
+  guideVocalLevel.addEventListener("change", () => {
+    guideLevelDragging = false;
+    clearTimeout(guideLevelSendTimer);
+    sendGuideLevel();
+  });
+}
 
 vocalStrength.addEventListener("change", () => {
   postJson("/api/audio-fx", { vocal_cut_strength: Number(vocalStrength.value) });
