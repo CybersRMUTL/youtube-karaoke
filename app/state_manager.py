@@ -10,6 +10,8 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from app.youtube_service import get_foreign_lyrics_mode
+
 
 class KaraokeStateManager:
     """Manages playback, queue, audio FX, and subtitle sync state across clients."""
@@ -53,6 +55,9 @@ class KaraokeStateManager:
         self.listen_mode: bool = False
         # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
         self.subtitle_status: dict[str, str] = {}
+        # video_id -> "lrc" | "none" from the quick search-result check: shown until the
+        # full check (subtitle_status) has an answer, so an added song doesn't go blank.
+        self.subtitle_hint: dict[str, str] = {}
         self.build_id: str | None = None
         self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
@@ -85,6 +90,7 @@ class KaraokeStateManager:
             "lyrics": dict(self.lyrics),
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
+            "foreign_lyrics": get_foreign_lyrics_mode(),
             "listen_mode": self.listen_mode,
             "subtitle_status": self._subtitle_status_for_room(),
         }
@@ -96,7 +102,12 @@ class KaraokeStateManager:
         return list(dict.fromkeys(ids))
 
     def _subtitle_status_for_room(self) -> dict[str, str]:
-        return {v: self.subtitle_status[v] for v in self.room_video_ids() if v in self.subtitle_status}
+        out = {}
+        for v in self.room_video_ids():
+            kind = self.subtitle_status.get(v) or self.subtitle_hint.get(v)
+            if kind:
+                out[v] = kind
+        return out
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()

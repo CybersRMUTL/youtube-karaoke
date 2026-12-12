@@ -120,14 +120,14 @@ def test_lrclib_prefers_matching_artist_over_duration(monkeypatch):
                 "trackName": "รออยู่ตรงนี้",
                 "artistName": "Another Singer",
                 "duration": 255,
-                "syncedLyrics": "[00:05.00]Wrong artist lyrics",
+                "syncedLyrics": "[00:05.00]เนื้อเพลงของศิลปินอื่น",
             },
             {
                 "id": 202,
                 "trackName": "รออยู่ตรงนี้",
                 "artistName": "Hum",
                 "duration": 250,
-                "syncedLyrics": "[00:05.00]Right artist lyrics",
+                "syncedLyrics": "[00:05.00]เนื้อเพลงของศิลปินที่ถูก",
             },
         ]
 
@@ -376,7 +376,7 @@ def test_lrclib_ignores_artist_named_in_another_songs_feat_credit(monkeypatch):
                 "trackName": "ทุกด้านทุกมุม (feat. ปู พงษ์สิทธิ์ คำภีร์)",
                 "artistName": "Potato",
                 "duration": 312,
-                "syncedLyrics": "[00:05.00]other song",
+                "syncedLyrics": "[00:05.00]เนื้อเพลงอื่น",
             },
         ]
 
@@ -395,7 +395,7 @@ def test_lrclib_keeps_romanised_title_when_artist_and_length_match(monkeypatch):
                 "trackName": "Num Noi",
                 "artistName": "พงษ์สิทธิ์ คำภีร์",
                 "duration": 309,
-                "syncedLyrics": "[00:05.00]right song",
+                "syncedLyrics": "[00:05.00]เนื้อเพลงที่ถูกต้อง",
             },
         ]
 
@@ -414,7 +414,7 @@ def test_lrclib_never_swaps_in_another_song_of_the_same_length(monkeypatch):
                 "trackName": "เหงา...ไม่เข้าใจ",
                 "artistName": "คาราบาว",
                 "duration": 289,
-                "syncedLyrics": "[00:05.00]other song",
+                "syncedLyrics": "[00:05.00]เนื้อเพลงอื่น",
             },
         ]
 
@@ -529,3 +529,43 @@ def test_description_lyrics_write_out_repeated_choruses():
     paras = [p for _t, p in lines]
     assert paras[7] == paras[8] != paras[9] == paras[10]
     assert paras[12] != paras[14]
+
+
+def test_lyrics_script_rules():
+    from app.lyrics_service import lyrics_are_thai, text_in_script
+
+    assert lyrics_are_thai("[00:01.00]ฉันไม่ได้อยากให้เธอเข้าใจผิด\n[00:05.00]oh baby")
+    assert not lyrics_are_thai("[00:01.00]Chun mai dai yak hai ter kao jai pid")
+    assert text_in_script("Hello from the other side", "latin")
+    assert not text_in_script("사랑해 너를 정말 사랑해", "latin")
+    assert text_in_script("사랑해", None)
+
+
+def test_thai_song_never_takes_romanised_or_foreign_lyrics(monkeypatch):
+    async def fake_query_lrclib(q, client):
+        return [
+            {"id": 1, "trackName": "อย่าเข้าใจฉันผิด", "artistName": "Triumphs Kingdom",
+             "duration": 227, "syncedLyrics": "[00:05.00]Chun mai dai yak hai ter\n[00:09.00]Lae gor mai"},
+            {"id": 2, "trackName": "อย่าเข้าใจฉันผิด", "artistName": "Triumphs Kingdom",
+             "duration": 228, "syncedLyrics": "[00:05.00]ฉันไม่ได้อยากให้เธอ\n[00:09.00]และก็ไม่อยาก"},
+        ]
+
+    monkeypatch.setattr(lyrics_service, "_query_lrclib", fake_query_lrclib)
+    results = asyncio.run(
+        search_lrclib("Triumphs Kingdom - อย่าเข้าใจฉันผิด", target_duration=227, target_artist="TK")
+    )
+    assert [r["id"] for r in results] == [2]
+
+
+def test_song_language_decides_lyrics_script():
+    from app import youtube_service as ys
+
+    assert ys.lyrics_script_for({"title": "หมวยนี่คะ - China Dolls"}) == "thai"
+    assert ys.lyrics_script_for({"title": "Love Love Love", "language": "th"}) == "thai"
+    assert ys.lyrics_script_for({"title": "Tom Odell - China Dolls", "language": "en"}) == "latin"
+    ys.set_foreign_lyrics_mode("original")
+    try:
+        assert ys.lyrics_script_for({"title": "BTS - Spring Day", "language": "ko"}) is None
+        assert ys.lyrics_script_for({"title": "ใจ - ศิลปิน"}) == "thai"
+    finally:
+        ys.set_foreign_lyrics_mode("en")

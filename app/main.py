@@ -44,12 +44,14 @@ from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     ensure_media_cached,
+    get_foreign_lyrics_mode,
     get_subtitles,
     invalidate_subtitles,
     is_media_cached,
     prefetch_media,
     search_songs,
     set_cache_protector,
+    set_foreign_lyrics_mode,
     set_alignment_requester,
     validate_video_id,
 )
@@ -125,6 +127,10 @@ class GuestSettingsPayload(BaseModel):
 
 class AutoScorePayload(BaseModel):
     enabled: bool
+
+
+class ForeignLyricsPayload(BaseModel):
+    mode: Literal["en", "original"]
 
 
 class ListenModePayload(BaseModel):
@@ -381,7 +387,11 @@ async def api_lyrics_check(payload: LyricsCheckPayload) -> dict[str, Any]:
     known = {s.video_id: state.subtitle_status[s.video_id] for s in songs if s.video_id in state.subtitle_status}
     rest = [s for s in songs if s.video_id not in known]
     found = await asyncio.gather(*(_has_synced_lyrics(s) for s in rest))
-    return {"status": {**known, **{s.video_id: ("lrc" if f else "none") for s, f in zip(rest, found)}}}
+    quick = {s.video_id: ("lrc" if f else "none") for s, f in zip(rest, found)}
+    if len(state.subtitle_hint) > 2000:
+        state.subtitle_hint.clear()
+    state.subtitle_hint.update(quick)
+    return {"status": {**known, **quick}}
 
 
 @app.get("/api/subtitles/{video_id}")
@@ -750,6 +760,20 @@ async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
 @app.post("/api/auto-score-settings", dependencies=[Depends(require_host)])
 async def api_auto_score_settings(payload: AutoScorePayload) -> dict[str, Any]:
     return await state.set_auto_score_enabled(payload.enabled)
+
+
+@app.post("/api/foreign-lyrics", dependencies=[Depends(require_host)])
+async def api_foreign_lyrics(payload: ForeignLyricsPayload) -> dict[str, Any]:
+    """Foreign songs: lyrics in English or in the song's own language. Open pages reload
+    the lyrics of every song in the room."""
+    if payload.mode != get_foreign_lyrics_mode():
+        set_foreign_lyrics_mode(payload.mode)
+        state.subtitle_status.clear()
+        for vid in state.room_video_ids():
+            await state.broadcast({"type": "ai_vocal_ready", "video_id": vid})
+    snap = state.snapshot()
+    await state.broadcast(snap)
+    return snap
 
 
 @app.post("/api/listen-mode", dependencies=[Depends(require_host)])

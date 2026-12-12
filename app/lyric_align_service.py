@@ -40,6 +40,7 @@ WRONG_SONG_FOUND_FRACTION = 0.12  # fewer found lines than this, with clear audi
 HEARD_MIN_CHARS = 300  # characters the model must hear before judging the lyrics
 HEARD_MIN_SHARE = 0.3  # ...and at least this share of the lyrics' length  # fewer found lines: probably not these lyrics -> fall back
 LINE_HOLD_MS = 1500
+MIN_FILL_LINE_MS = 1200  # a lyric line takes at least this long to sing
 SPOT_FRAME_COST = 0.05
 MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung line  # keep a finished line up this long when a break follows
 
@@ -426,21 +427,26 @@ def align_with_status(
         for i in lines_of_chain[c]
     ]
     nodes.sort(key=lambda x: (x[1], x[0]))
+    # Vectorised over predecessors: songs with many repeated lines give thousands of
+    # nodes, and a pure-Python double loop over them took minutes.
     best_val = np.zeros(len(nodes))
     prev = np.full(len(nodes), -1)
-    ends = [n[1] for n in nodes]
+    ends = np.array([n[1] for n in nodes])
+    line_of = np.array([n[2] for n in nodes])
     for a, (s, e, i, w, _c) in enumerate(nodes):
         best_val[a] = w
+        # nodes are sorted by end, so every b < hi ends early enough to precede a
         hi = int(np.searchsorted(ends, s + SPOT_OVERLAP_FRAMES, side="right"))
-        for b in range(hi):
-            if nodes[b][1] > s + SPOT_OVERLAP_FRAMES:
-                continue
-            j = nodes[b][2]
-            bonus = ORDER_NEXT_BONUS if j + 1 == i else (ORDER_FWD_BONUS if i > j else 0.0)
-            v = best_val[b] + w + bonus
-            if v > best_val[a]:
-                best_val[a] = v
-                prev[a] = b
+        hi = min(hi, a)
+        if hi <= 0:
+            continue
+        j = line_of[:hi]
+        bonus = np.where(j + 1 == i, ORDER_NEXT_BONUS, np.where(j < i, ORDER_FWD_BONUS, 0.0))
+        v = best_val[:hi] + w + bonus
+        b = int(np.argmax(v))
+        if v[b] > best_val[a]:
+            best_val[a] = v[b]
+            prev[a] = b
     a = int(np.argmax(best_val))
     chosen = []
     while a >= 0:
@@ -507,6 +513,8 @@ def align_with_status(
 
     if out:
         for li in range(0, out[0]["lrc_index"]):  # before the first found line
+            if lines[li]["start_ms"] + shift_of(out[0]) < 0:
+                continue  # would start before the song does
             cand = placed(li, shift_of(out[0]))
             if cand["start_ms"] < out[0]["start_ms"]:
                 filled.append(cand)
@@ -514,7 +522,10 @@ def align_with_status(
         if filled and k > 0:
             prv = out[k - 1]
             pi, ci_ = prv["lrc_index"], cur["lrc_index"]
-            if pi < ci_ - 1:
+            # Only when the gap leaves each missing line time to be sung: a short gap
+            # with many lines between means the singer skipped ahead (another chorus),
+            # and squeezing them in would flash a jumble of lines.
+            if pi < ci_ - 1 and (cur["start_ms"] - prv["start_ms"]) / (ci_ - pi) >= MIN_FILL_LINE_MS:
                 s0, s1 = shift_of(prv), shift_of(cur)
                 for li in range(pi + 1, ci_):
                     w = (li - pi) / (ci_ - pi)

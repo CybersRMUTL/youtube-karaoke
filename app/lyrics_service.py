@@ -228,10 +228,32 @@ async def _query_lrclib(q: str, client: httpx.AsyncClient) -> list[dict[str, Any
     return data if isinstance(data, list) else []
 
 
+def lyrics_are_thai(lyrics: str) -> bool:
+    """Most of the letters are Thai script (English hooks in a Thai song are fine)."""
+    text = re.sub(r"\[[^\]]*\]", "", lyrics or "")  # LRC time tags
+    thai = sum(1 for ch in text if "฀" <= ch <= "๿")
+    latin = sum(1 for ch in text if ch.isascii() and ch.isalpha())
+    return thai > 0 and thai >= 0.5 * latin
+
+
+def text_in_script(text: str, script: str | None) -> bool:
+    """Lyrics are written in `script`: "thai", "latin" (English and other Latin-alphabet
+    lyrics) or None (anything)."""
+    if script is None:
+        return True
+    if script == "thai":
+        return lyrics_are_thai(text)
+    text = re.sub(r"\[[^\]]*\]", "", text or "")
+    latin = sum(1 for ch in text if ch.isalpha() and ord(ch) < 0x250)
+    other = sum(1 for ch in text if ch.isalpha() and ord(ch) >= 0x250)
+    return latin > 0 and latin >= 2 * other
+
+
 async def search_lrclib(
     query: str,
     target_duration: int | None = None,
     target_artist: str = "",
+    script: str | None = "auto",
 ) -> list[dict[str, Any]]:
     """Search LRCLIB for synced LRC lyrics and rank by title + artist match + duration proximity."""
     clean_q = clean_song_title(query)
@@ -320,6 +342,13 @@ async def search_lrclib(
             and _thai(_track_title_only(c["track_name"])) != query_thai
         )
     ]
+
+    # Lyrics must be in the script the room reads for this song: a Thai song in Thai (never
+    # a same-titled foreign song or a romanised "Chun mai dai..."), a foreign song in
+    # English unless the host chose the original language. "auto": Thai titles need Thai.
+    if script == "auto":
+        script = "thai" if query_thai else None
+    candidates = [c for c in candidates if text_in_script(c["synced_lyrics"], script)]
 
     candidates.sort(
         key=lambda c: (

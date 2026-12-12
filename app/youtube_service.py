@@ -20,6 +20,7 @@ from app.lyrics_service import (
     parse_lrc,
     refine_lines_with_vocals,
     search_lrclib,
+    text_in_script,
 )
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
@@ -367,6 +368,45 @@ def _match_lang(sub_map: dict[str, Any], base: str) -> str | None:
     if not keys:
         return None
     return min(keys, key=lambda k: (k != base, k.endswith("-orig") is False, len(k), k))
+
+
+FOREIGN_LYRICS_MODES = ("en", "original")
+_foreign_lyrics_mode = "en"
+
+
+def set_foreign_lyrics_mode(mode: str) -> None:
+    """How foreign (non-Thai) songs show lyrics: "en" English, or "original" language."""
+    global _foreign_lyrics_mode
+    if mode not in FOREIGN_LYRICS_MODES:
+        raise ValueError(f"unknown foreign lyrics mode: {mode}")
+    if mode != _foreign_lyrics_mode:
+        _foreign_lyrics_mode = mode
+        _sub_cache.clear()
+
+
+def get_foreign_lyrics_mode() -> str:
+    return _foreign_lyrics_mode
+
+
+def song_is_thai(info: dict[str, Any]) -> bool:
+    """Sung in Thai: a Thai title, YouTube hears Thai, or the channel wrote Thai lyrics."""
+    if _THAI_RE.search(info.get("title") or ""):
+        return True
+    if get_original_language(info) == "th":
+        return True
+    return len(description_lyric_lines(info.get("description") or "")) >= 6
+
+
+def lyrics_script_for(info: dict[str, Any]) -> str | None:
+    """The script the room reads this song's lyrics in: "thai" for a Thai song; for a
+    foreign song "latin" (English) or, if the host chose the original language, None."""
+    if song_is_thai(info):
+        return "thai"
+    return "latin" if _foreign_lyrics_mode == "en" else None
+
+
+def _lines_in_script(lines: list[dict[str, Any]], script: str | None) -> bool:
+    return bool(lines) and text_in_script(" ".join(ln.get("text") or "" for ln in lines), script)
 
 
 def _pick_subtitle_track(
@@ -733,7 +773,7 @@ def _ai_stems_ready(video_id: str) -> bool:
         return False
 
 
-_LRC_VERIFY_CANDIDATES = 3  # LRCLIB hits checked against the singer before giving up
+_LRC_VERIFY_CANDIDATES = 5  # LRCLIB hits checked against the singer for the best one
 
 
 async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -802,6 +842,28 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
     return out
 
 
+MIN_READABLE_LINE_MS = 600
+
+
+def _drop_unreadable_lines(result: dict[str, Any]) -> dict[str, Any]:
+    """Re-timed lyrics (by listening or by loudness) must stay readable: a line squeezed
+    into a blink, or placed where nothing is sung, only flashes past and looks like
+    another song's words. Lines the singer was clearly heard singing ("ctc") are kept."""
+    if not (result.get("pronunciation_aligned") or result.get("vocal_refined") or result.get("vocal_aligned")):
+        return result
+    lines = result.get("lines") or []
+    kept = [
+        ln
+        for ln in lines
+        if ln.get("timing") == "ctc"
+        or ln["end_ms"] - ln["start_ms"] >= MIN_READABLE_LINE_MS
+        or len((ln.get("text") or "").strip()) <= 4
+    ]
+    if len(kept) == len(lines):
+        return result
+    return {**result, "lines": kept, "dropped_unreadable": len(lines) - len(kept)}
+
+
 async def get_subtitles(
     video_id: str,
     lang: str | None = None,
@@ -813,7 +875,7 @@ async def get_subtitles(
     3. LRCLIB Synced LRC (ranked by duration match + auto-offset via YT vocal start)
     4. YouTube Automatic Captions (ASR fallback)
     """
-    cache_key = (video_id, lang, lrc_id)
+    cache_key = (video_id, lang, lrc_id, _foreign_lyrics_mode)
     now = time.monotonic()
     cached_sub = _sub_cache.get(cache_key)
     if cached_sub and (now - cached_sub[0]) < _INFO_CACHE_TTL_SEC:
@@ -821,6 +883,7 @@ async def get_subtitles(
 
     result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
     result = await _refine_with_vocals(video_id, result)
+    result = _drop_unreadable_lines(result)
     _sub_cache[cache_key] = (now, result)
     return result
 
@@ -870,12 +933,22 @@ async def _fetch_subtitles_uncached(
                 "lines": lines,
             }
 
+    # Every source below must give lyrics in the script the room reads for this song: a
+    # Thai song in Thai, a foreign song in English (or its own language, if the host chose
+    # that). Better no lyrics than lyrics in the wrong language. A track the host picked
+    # by hand (lang) is shown as it is.
+    script = None if lang else lyrics_script_for(info)
+
     # 2. YouTube Manual Subtitles (human-authored)
     manual_pick = _pick_subtitle_track(info, lang, allow_auto=False)
+    if script == "latin" and not (manual_pick and _lang_base(manual_pick[0]) == "en"):
+        en_key = _match_lang(info.get("subtitles") or {}, "en")
+        if en_key:  # a foreign song shown in English: its English track, even a translation
+            manual_pick = (en_key, "manual", (info.get("subtitles") or {})[en_key])
     if manual_pick:
         picked_lang, _src, fmts = manual_pick
         lines = await _download_yt_subtitle_lines(fmts)
-        if lines:
+        if _lines_in_script(lines, script):
             return {
                 "video_id": video_id,
                 "has_subtitles": True,
@@ -888,6 +961,30 @@ async def _fetch_subtitles_uncached(
                 "lines": lines,
             }
 
+    async def _lrclib_result(best: dict[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any]:
+        aligned = await _align_with_vocal_map(video_id, lines)
+        if aligned:
+            lines, align_info = aligned
+            auto_offset = 0
+        else:
+            align_info = None
+            yt_lines = await _get_yt_anchor_lines()
+            auto_offset = compute_auto_offset_ms(lines, yt_lines, yt_duration, best.get("duration"))
+        return {
+            "video_id": video_id,
+            "has_subtitles": True,
+            "language": "lrc",
+            "source": "lrclib",
+            "duration_match": best["duration_match"],
+            "duration_diff": best.get("duration_diff"),
+            "auto_offset_ms": auto_offset,
+            "vocal_aligned": align_info,
+            "lrc_track": f"{best['track_name']} — {best['artist_name']}",
+            "available_languages": available,
+            "lines": lines,
+        }
+
+    lrc_pick = None
     # 3. LRCLIB Synced LRC
     title = info.get("title") or ""
     channel_hint = info.get("channel") or info.get("uploader") or ""
@@ -897,6 +994,7 @@ async def _fetch_subtitles_uncached(
                 title,
                 target_duration=yt_duration or None,
                 target_artist=channel_hint,
+                script=script,
             )
         except Exception:
             lrc_candidates = []
@@ -905,52 +1003,43 @@ async def _fetch_subtitles_uncached(
         emissions = (
             await asyncio.to_thread(la.load_emissions, video_id) if la.is_available() else None
         )
+        # Listen to the singer and take the hit that is best confirmed, not simply the
+        # first: "ok" (heard and timed) beats "weak" (not contradicted, little heard),
+        # which beats "not_thai" (can't be judged). "no_match" (Thai words the singer
+        # isn't singing: another song) is never shown.
+        rank = {"ok": 0, "weak": 1, "not_thai": 2}
         rejected: list[str] = []
+        lrc_pick: tuple[int, dict[str, Any], list[dict[str, Any]]] | None = None
         for best in lrc_candidates[: (_LRC_VERIFY_CANDIDATES if emissions is not None else 1)]:
             lines = parse_lrc(best["synced_lyrics"], yt_duration_ms)
             if not lines:
                 continue
+            status = "unverified"
             if emissions is not None:
-                # Listen to the singer: a search hit whose words aren't being sung is
-                # another song (same artist, similar title...). Never show it.
                 _res, status = await asyncio.to_thread(
                     la.align_for_video, video_id, lines, emissions
                 )
                 if status == "no_match":
                     rejected.append(f"{best['track_name']} — {best['artist_name']}")
                     continue
-            if lines:
-                aligned = await _align_with_vocal_map(video_id, lines)
-                if aligned:
-                    lines, align_info = aligned
-                    auto_offset = 0
-                else:
-                    align_info = None
-                    yt_lines = await _get_yt_anchor_lines()
-                    auto_offset = compute_auto_offset_ms(
-                        lines, yt_lines, yt_duration, best.get("duration")
-                    )
-                return {
-                    "video_id": video_id,
-                    "has_subtitles": True,
-                    "language": "lrc",
-                    "source": "lrclib",
-                    "duration_match": best["duration_match"],
-                    "duration_diff": best.get("duration_diff"),
-                    "auto_offset_ms": auto_offset,
-                    "vocal_aligned": align_info,
-                    "lrc_track": f"{best['track_name']} — {best['artist_name']}",
-                    "available_languages": available,
-                    "lines": lines,
-                }
+            r = rank.get(status, 3)
+            if lrc_pick is None or r < lrc_pick[0]:
+                lrc_pick = (r, best, lines)
+            if r == 0:
+                break
         if rejected:
             print(
                 f"[Lyrics] {video_id}: LRCLIB lyrics not sung in this video, skipped: {rejected}",
                 flush=True,
             )
+        if lrc_pick and lrc_pick[0] == 0:
+            return await _lrclib_result(lrc_pick[1], lrc_pick[2])
 
     # 4. Lyrics the official channel wrote in the video description, timed by listening.
-    desc = await _lyrics_from_official_description(video_id, info)
+    # The label's own text, heard being sung: better than a search hit nobody confirmed.
+    desc = (
+        await _lyrics_from_official_description(video_id, info) if script != "latin" else None
+    )
     if desc:
         lines, ctc_info = desc
         return {
@@ -965,12 +1054,19 @@ async def _fetch_subtitles_uncached(
             "pronunciation_aligned": ctc_info,
             "lines": lines,
         }
+    if lrc_pick:
+        return await _lrclib_result(lrc_pick[1], lrc_pick[2])
 
     # 5. Fallback: YouTube Automatic Captions (ASR)
     auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)
+    if script == "latin" and not (auto_pick and _lang_base(auto_pick[0]) == "en"):
+        en_key = _match_lang(info.get("automatic_captions") or {}, "en")
+        auto_pick = (en_key, "auto", info["automatic_captions"][en_key]) if en_key else None
     if auto_pick:
         picked_lang, _src, fmts = auto_pick
         lines = await _download_yt_subtitle_lines(fmts)
+        if not _lines_in_script(lines, script):
+            lines = []
         return {
             "video_id": video_id,
             "has_subtitles": len(lines) > 0,

@@ -739,3 +739,35 @@ def test_lyrics_check_for_search_results(monkeypatch):
     client.post("/api/lyrics/check", json=body)
     assert sorted(calls) == ["found song", "missing song"]  # cached the second time
     state.subtitle_status.clear()
+
+
+def test_foreign_lyrics_setting_is_host_only_and_in_state():
+    _reset_state()
+    guest = TestClient(app)
+    assert guest.post("/api/foreign-lyrics", json={"mode": "original"}).status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    snap = host.post("/api/foreign-lyrics", json={"mode": "original"}).json()
+    assert snap["foreign_lyrics"] == "original"
+    assert host.post("/api/foreign-lyrics", json={"mode": "klingon"}).status_code == 422
+    assert host.post("/api/foreign-lyrics", json={"mode": "en"}).json()["foreign_lyrics"] == "en"
+
+
+def test_queue_shows_search_check_until_full_check(monkeypatch):
+    _reset_state()
+    app_main._lyrics_found.clear()
+    state.subtitle_hint.clear()
+
+    async def fake_search(title, target_duration=None, target_artist=""):
+        return [{"id": 1}]
+
+    monkeypatch.setattr(app_main, "search_lrclib", fake_search)
+    client = TestClient(app)
+    client.post("/api/lyrics/check", json={"songs": [{"video_id": "hhhhhhhhhhh", "title": "x"}]})
+    state.queue.append(state._make_queue_item({"video_id": "hhhhhhhhhhh", "title": "x"}))
+    assert state.snapshot()["subtitle_status"] == {"hhhhhhhhhhh": "lrc"}
+    state.subtitle_status["hhhhhhhhhhh"] = "none"  # the full check overrides the quick one
+    assert state.snapshot()["subtitle_status"] == {"hhhhhhhhhhh": "none"}
+    state.subtitle_status.clear()
+    state.subtitle_hint.clear()
+    _reset_state()
