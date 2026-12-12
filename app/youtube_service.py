@@ -567,6 +567,9 @@ def set_alignment_requester(fn: Callable[[str], None] | None) -> None:
     _alignment_requester = fn
 
 
+_LRC_VERIFY_CANDIDATES = 3  # LRCLIB hits checked against the singer before giving up
+
+
 async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str, Any]:
     """Snap line starts and sweep curves to the singer, using the separated vocal track.
 
@@ -611,7 +614,9 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                 if data and _alignment_requester:
                     _alignment_requester(video_id)  # ready in a few seconds; pushes a reload
             else:
-                aligned = await asyncio.to_thread(la.align_lines_ctc, lines, emissions)
+                aligned, _status = await asyncio.to_thread(
+                    la.align_for_video, video_id, lines, emissions
+                )
                 if aligned:
                     lines, ctc_info = aligned
         refined = await asyncio.to_thread(refine_lines_with_vocals, lines, db, frame_ms)
@@ -729,9 +734,25 @@ async def _fetch_subtitles_uncached(
             )
         except Exception:
             lrc_candidates = []
-        if lrc_candidates:
-            best = lrc_candidates[0]
+        from app import lyric_align_service as la
+
+        emissions = (
+            await asyncio.to_thread(la.load_emissions, video_id) if la.is_available() else None
+        )
+        rejected: list[str] = []
+        for best in lrc_candidates[: (_LRC_VERIFY_CANDIDATES if emissions is not None else 1)]:
             lines = parse_lrc(best["synced_lyrics"], yt_duration_ms)
+            if not lines:
+                continue
+            if emissions is not None:
+                # Listen to the singer: a search hit whose words aren't being sung is
+                # another song (same artist, similar title...). Never show it.
+                _res, status = await asyncio.to_thread(
+                    la.align_for_video, video_id, lines, emissions
+                )
+                if status == "no_match":
+                    rejected.append(f"{best['track_name']} — {best['artist_name']}")
+                    continue
             if lines:
                 aligned = await _align_with_vocal_map(video_id, lines)
                 if aligned:
@@ -756,6 +777,11 @@ async def _fetch_subtitles_uncached(
                     "available_languages": available,
                     "lines": lines,
                 }
+        if rejected:
+            print(
+                f"[Lyrics] {video_id}: LRCLIB lyrics not sung in this video, skipped: {rejected}",
+                flush=True,
+            )
 
     # 4. Fallback: YouTube Automatic Captions (ASR)
     auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)

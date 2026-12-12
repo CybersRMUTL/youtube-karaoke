@@ -71,6 +71,12 @@ description: >-
   3. DP picks non-overlapping matches, favouring file order (+4 for the next line, +1 for any later line) while allowing skips, repeats and reordering.
   4. Text in brackets (backing vocals) is ignored for matching.
   5. Chosen lines get a per-character `sweep` (Thai combining marks take no width) and `timing: "ctc"`. Unmatched file lines between found ones are placed by interpolating the neighbours' shift, then left to the loudness refiner. If fewer than 40% of lines are found, it returns `None` (non-Thai or wrong lyrics) and the older passes are used.
+- **Wrong-song guard** (two layers; never show another song's lyrics):
+  1. `search_lrclib` drops every hit whose title doesn't match (≥ 0.5), unless the artist matches (≥ 0.75) and the length is "exact". `_track_title_only` strips brackets and "feat. …" first. Before this, a song missing from LRCLIB got any song by that artist: "หลงวัฒน์" showed "44 ลูกหิน", and "หนุ่มน้อย" showed Potato's "ทุกด้านทุกมุม (feat. ปู พงษ์สิทธิ์)".
+  2. In the auto LRCLIB path, once emissions exist, up to 3 hits are checked with `align_for_video` (cached per video and lines). Status `no_match` skips the hit. `align_with_status` returns `ok` / `weak` / `no_match` / `not_thai`.
+     - `no_match` means the model clearly heard plenty (≥ 300 chars and ≥ 30% of the lyric length), yet under 12% of lines were found.
+     - Measured: wrong song ~4%; right lyrics under heavy effects (ค่อยค่อยพูด) 25%, which gives `weak` and keeps the lyrics with the old timing.
+     - An explicit `lrc_id` chosen by the host is never rejected.
 - Response: `pronunciation_aligned`; Control's badge shows "· จับคู่เนื้อกับเสียงร้องแล้ว". `KARAOKE_LYRIC_ALIGN=0` disables it. Docker keeps the model in `HF_HOME=/app/.cache/huggingface`.
 - Tests use synthetic emissions and a small monkeypatched vocab (`tests/test_lyric_align.py`), so no model download is needed. `tests/test_api.py` no-ops `_request_lyric_alignment`.
 

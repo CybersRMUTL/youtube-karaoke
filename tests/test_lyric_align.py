@@ -82,3 +82,15 @@ def test_backing_vocals_in_brackets_are_not_required():
 def test_unrelated_audio_returns_none():
     e = _emissions(2500, [("สุสุสุสุ", 300), ("หูหูหูหู", 900)])
     assert la.align_lines_ctc(LINES, e) is None
+
+
+def test_status_tells_wrong_song_from_hard_to_hear():
+    # Plenty of clearly sung words, none of them these lyrics: another song.
+    other = [("สุหูซูยูวูฟู", 40 * k + 20) for k in range(60)]
+    e = _emissions(2500, other)
+    assert la.align_with_status(LINES, e) == (None, "no_match")
+    # Hardly anything heard (heavy effects): can't judge, keep the lyrics.
+    e = _emissions(2500, [("สุสุสุสุ", 300), ("หูหูหูหู", 900)])
+    assert la.align_with_status(LINES, e) == (None, "weak")
+    english = [{"start_ms": i * 1000, "end_ms": i * 1000 + 900, "text": "hello there", "words": []} for i in range(6)]
+    assert la.align_with_status(english, e) == (None, "not_thai")

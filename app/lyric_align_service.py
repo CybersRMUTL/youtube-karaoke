@@ -35,7 +35,10 @@ SPOT_OVERLAP_FRAMES = 5  # chosen lines may overlap by 100 ms
 ORDER_NEXT_BONUS = 4.0  # the next line of the file follows: very likely
 ORDER_FWD_BONUS = 1.0  # a later line of the file follows (something was skipped)
 SPOT_MIN_HEARD = 0.4  # share of the line's characters the model must hear in the span
-MIN_FOUND_FRACTION = 0.4  # fewer found lines: probably not these lyrics -> fall back
+MIN_FOUND_FRACTION = 0.4
+WRONG_SONG_FOUND_FRACTION = 0.12  # fewer found lines than this, with clear audio: wrong song
+HEARD_MIN_CHARS = 300  # characters the model must hear before judging the lyrics
+HEARD_MIN_SHARE = 0.3  # ...and at least this share of the lyrics' length  # fewer found lines: probably not these lyrics -> fall back
 LINE_HOLD_MS = 1500
 SPOT_FRAME_COST = 0.05
 MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung line  # keep a finished line up this long when a break follows
@@ -243,6 +246,53 @@ def _spot_lines(norm, chains: list[list[int]]):
 def align_lines_ctc(
     lines: list[dict[str, Any]], emissions
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    result, _status = align_with_status(lines, emissions)
+    return result
+
+
+_align_cache: dict[tuple, tuple[Any, str]] = {}
+
+
+def align_for_video(video_id: str, lines: list[dict[str, Any]], emissions=None):
+    """align_with_status, cached per (video, lyric lines): subtitle building may ask twice
+    (lyric verification, then timing)."""
+    key = (video_id, tuple((ln.get("text") or "", ln.get("start_ms")) for ln in lines))
+    if key not in _align_cache:
+        if emissions is None:
+            emissions = load_emissions(video_id)
+        if emissions is None:
+            return None, "no_audio"
+        if len(_align_cache) > 64:
+            _align_cache.clear()
+        _align_cache[key] = align_with_status(lines, emissions)
+    return _align_cache[key]
+
+
+def _no_fit_status(E, blank: int, vocab: dict[str, int], chains, found: int, thai_lines: int) -> str:
+    """Too few lines found to time them. Is it the wrong song, or just hard to hear?
+
+    Measured: lyrics of another song match ~4% of lines; right lyrics under heavy vocal
+    effects still match ~25%, normal songs 44-96%. Only call it the wrong song when the
+    model clearly hears plenty of Thai and almost none of it is these lyrics.
+    """
+    import numpy as np
+
+    heard = E.argmax(axis=1)
+    delim = vocab.get("|", -1)
+    n_heard = int(np.sum((heard[1:] != heard[:-1]) & (heard[1:] != blank) & (heard[1:] != delim)))
+    lyric_chars = sum(len(c) for c in chains)
+    clear = n_heard >= max(HEARD_MIN_CHARS, int(lyric_chars * HEARD_MIN_SHARE))
+    if clear and found < max(1, thai_lines * WRONG_SONG_FOUND_FRACTION):
+        return "no_match"
+    return "weak"
+
+
+def align_with_status(
+    lines: list[dict[str, Any]], emissions
+) -> tuple[tuple[list[dict[str, Any]], dict[str, Any]] | None, str]:
+    """Like align_lines_ctc, plus why: "ok"; "not_thai" (can't judge these lyrics); "weak"
+    (the right lyrics, probably, but too little is clearly heard to time them); or
+    "no_match" (Thai lyrics the singer is not singing: the wrong song)."""
     """Work out which lyric line is being sung when, from the audio.
 
     MVs often don't follow the lyric file: skits and intros, skipped verses, extra or
@@ -259,7 +309,7 @@ def align_lines_ctc(
     vocab = get_vocab()
     blank = vocab.get("[PAD]")
     if blank is None or not lines or emissions is None or len(emissions) < 50:
-        return None
+        return None, "not_thai"
 
     # Distinct line texts -> token chains.
     texts: list[str] = []
@@ -281,7 +331,7 @@ def align_lines_ctc(
         chain_of_line.append(len(chains) - 1)
     thai_lines = sum(1 for c in chain_of_line if c is not None)
     if thai_lines < max(4, len(lines) // 3):
-        return None
+        return None, "not_thai"
 
     E = np.asarray(emissions, dtype=np.float32)
     # Each frame inside a line costs a little, so a match can't stretch across a long
@@ -355,7 +405,7 @@ def align_lines_ctc(
             if hit >= SPOT_MIN_HEARD:
                 occ.append((c, s, int(t), q))
     if not occ:
-        return None
+        return None, _no_fit_status(E, blank, vocab, chains, 0, thai_lines)
 
     # Line indices each chain stands for (a repeated chorus text appears several times).
     lines_of_chain: dict[int, list[int]] = {}
@@ -394,7 +444,7 @@ def align_lines_ctc(
 
     found_lines = {n[2] for n in chosen}
     if len(found_lines) < max(3, int(thai_lines * MIN_FOUND_FRACTION)):
-        return None
+        return None, _no_fit_status(E, blank, vocab, chains, len(found_lines), thai_lines)
 
     # Character timing inside each chosen match.
     out: list[dict[str, Any]] = []
@@ -491,4 +541,4 @@ def align_lines_ctc(
         "skipped": len(lines) - len(found_lines),
         "shown": len(filled),
     }
-    return filled, info
+    return (filled, info), "ok"

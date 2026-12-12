@@ -185,8 +185,20 @@ def _artist_match_score(
     return best
 
 
+_FEAT_RE = re.compile(
+    r"[\(\[（【][^\)\]）】]*[\)\]）】]|\b(?:feat|ft|featuring)\b\.?.*$", re.IGNORECASE
+)
+
+
+def _track_title_only(track_name: str) -> str:
+    """Track name without bracketed parts and "feat. ..." credits: those name other artists
+    and must not make an artist in the query look like a title match."""
+    core = _FEAT_RE.sub(" ", track_name).strip()
+    return core or track_name
+
+
 def _title_match_score(query_parts: list[str], track_name: str, artist_name: str = "") -> float:
-    norm_track = _norm_compare(track_name)
+    norm_track = _norm_compare(_track_title_only(track_name))
     norm_artist = _norm_compare(artist_name)
     if not norm_track:
         return 0.0
@@ -291,9 +303,14 @@ async def search_lrclib(
             }
         )
 
-    # Filter out completely unrelated songs if we have any decent title match (>= 0.5)
-    if any(c["title_score"] >= 0.5 for c in candidates):
-        candidates = [c for c in candidates if c["title_score"] >= 0.5]
+    # Never return an unrelated song: the title must match, or (when the title can't be
+    # compared, e.g. a romanised track name) the artist and the length must both match.
+    candidates = [
+        c
+        for c in candidates
+        if c["title_score"] >= 0.5
+        or (c["artist_score"] >= 0.75 and c["duration_match"] == "exact")
+    ]
 
     candidates.sort(
         key=lambda c: (

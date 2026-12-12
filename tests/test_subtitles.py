@@ -365,3 +365,42 @@ def test_refine_lights_each_syllable_at_its_attack():
         assert abs(got - want) <= 60
     # The held last syllable is fully lit long before the note ends (9 s).
     assert sweep[-1][1] == 1.0 and sweep[-1][0] <= 6540 + 400
+
+
+def test_lrclib_ignores_artist_named_in_another_songs_feat_credit(monkeypatch):
+    # "Artist - Title" video; LRCLIB only has a different song featuring that artist.
+    async def fake_query_lrclib(q, client):
+        return [
+            {
+                "id": 303,
+                "trackName": "ทุกด้านทุกมุม (feat. ปู พงษ์สิทธิ์ คำภีร์)",
+                "artistName": "Potato",
+                "duration": 312,
+                "syncedLyrics": "[00:05.00]other song",
+            },
+        ]
+
+    monkeypatch.setattr(lyrics_service, "_query_lrclib", fake_query_lrclib)
+    results = asyncio.run(
+        search_lrclib("พงษ์สิทธิ์ คำภีร์ - หนุ่มน้อย【Official Audio】", target_duration=309)
+    )
+    assert results == []
+
+
+def test_lrclib_keeps_romanised_title_when_artist_and_length_match(monkeypatch):
+    async def fake_query_lrclib(q, client):
+        return [
+            {
+                "id": 404,
+                "trackName": "Num Noi",
+                "artistName": "พงษ์สิทธิ์ คำภีร์",
+                "duration": 309,
+                "syncedLyrics": "[00:05.00]right song",
+            },
+        ]
+
+    monkeypatch.setattr(lyrics_service, "_query_lrclib", fake_query_lrclib)
+    results = asyncio.run(
+        search_lrclib("พงษ์สิทธิ์ คำภีร์ - หนุ่มน้อย", target_duration=309, target_artist="พงษ์สิทธิ์ คำภีร์")
+    )
+    assert [r["id"] for r in results] == [404]
