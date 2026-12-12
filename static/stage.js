@@ -23,8 +23,6 @@ const transitionOverlay = document.getElementById("transition-overlay");
 const transitionLabel = document.getElementById("transition-label");
 const transitionTitle = document.getElementById("transition-title");
 const transitionRequester = document.getElementById("transition-requester");
-const upNextBanner = document.getElementById("up-next-banner");
-const upNextTitle = document.getElementById("up-next-title");
 
 const lyricsOverlay = document.getElementById("lyrics-overlay");
 const lyricCurrentEl = document.getElementById("lyric-current");
@@ -414,7 +412,6 @@ async function applyState(st) {
       nowPlayingPill.hidden = true;
       cornerQr.hidden = true;
       lyricsOverlay.hidden = true;
-      upNextBanner.hidden = true;
       currentLyricsData = null;
       if (prevSong) {
         showSongTransition("จบเพลงแล้ว", prevSong);
@@ -536,21 +533,6 @@ function updateLyricsFrame() {
     }
   } else {
     lyricsOverlay.hidden = true;
-  }
-
-  // Up Next banner in last 15 seconds
-  if (
-    currentSong &&
-    currentQueue.length > 0 &&
-    Number.isFinite(videoEl.duration) &&
-    videoEl.duration > 20 &&
-    videoEl.duration - videoEl.currentTime <= 15
-  ) {
-    const nextItem = currentQueue[0];
-    upNextTitle.textContent = `${nextItem.title} (โดย ${nextItem.requested_by || "Host"})`;
-    upNextBanner.hidden = false;
-  } else {
-    upNextBanner.hidden = true;
   }
 
   requestAnimationFrame(updateLyricsFrame);

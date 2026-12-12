@@ -179,13 +179,14 @@ body {
 }
 
 .next-playing-bar {
-  border-color: rgba(253, 230, 138, 0.38);
+  background: rgba(244, 114, 182, 0.22);
+  border-color: rgba(249, 168, 212, 0.65);
 }
 
 .hud-next-label {
   font-size: 0.74rem;
   font-weight: 800;
-  color: var(--pink);
+  color: #fde68a;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -382,41 +383,6 @@ body {
   font-size: clamp(1.4rem, 3vw, 2.4rem);
   font-weight: 700;
   color: var(--gold);
-}
-
-/* Up Next Banner */
-.up-next-banner {
-  position: absolute;
-  top: 3.5rem;
-  right: 1rem;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.45rem 0.85rem;
-  border-radius: 10px;
-  background: var(--surface);
-  border: 1px solid var(--gold);
-  z-index: 16;
-  max-inline-size: 380px;
-}
-
-.up-next-banner[hidden] {
-  display: none;
-}
-
-.up-next-label {
-  font-size: 0.72rem;
-  font-weight: 800;
-  color: var(--gold);
-  flex-shrink: 0;
-}
-
-.up-next-title {
-  font-size: 0.85rem;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Sweeping Karaoke Lyrics Overlay */
