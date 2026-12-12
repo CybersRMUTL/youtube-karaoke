@@ -82,6 +82,12 @@
               placeholder="พิมพ์ชื่อเพลง หรือ ศิลปิน..."
               required
             >
+            <label class="visually-hidden" for="g-search-mode">โหมดค้นหา</label>
+            <select id="g-search-mode" name="mode">
+              <option value="auto">อัตโนมัติ (คาราโอเกะก่อน)</option>
+              <option value="karaoke">เฉพาะคาราโอเกะ</option>
+              <option value="original">ต้นฉบับ (MV + ซับวิ่ง)</option>
+            </select>
             <button type="submit" class="btn-primary">ค้นหา</button>
           </form>
         </search>

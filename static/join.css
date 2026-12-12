@@ -282,11 +282,12 @@ body {
 
 .g-search-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
 .g-search-form input {
-  flex: 1;
+  flex: 1 1 180px;
   min-block-size: 44px;
   padding: 0.5rem 0.85rem;
   border-radius: 12px;
@@ -294,6 +295,18 @@ body {
   background: #ffffff;
   color: var(--text);
   font: inherit;
+}
+
+.g-search-form select {
+  flex: 0 1 auto;
+  min-block-size: 44px;
+  padding: 0.45rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
 }
 
 .btn-primary {

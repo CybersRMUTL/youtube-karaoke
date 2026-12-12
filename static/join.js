@@ -19,6 +19,7 @@ const panelSearch = document.getElementById("gpanel-search");
 const panelQueue = document.getElementById("gpanel-queue");
 const searchForm = document.getElementById("g-search-form");
 const searchInput = document.getElementById("g-search-input");
+const searchMode = document.getElementById("g-search-mode");
 const statusEl = document.getElementById("g-status");
 const resultsEl = document.getElementById("g-results");
 const queueCountEl = document.getElementById("g-queue-count");
@@ -360,7 +361,8 @@ searchForm.addEventListener("submit", async (e) => {
   statusEl.textContent = "กำลังค้นหาบน YouTube...";
   resultsEl.innerHTML = "";
   try {
-    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=auto`);
+    const mode = encodeURIComponent(searchMode?.value || "auto");
+    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}`);
     if (!resp.ok) throw new Error();
     const data = await resp.json();
     const items = data.results || [];
