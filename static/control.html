@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Karaoke Remote Controller</title>
+  <link rel="stylesheet" href="/static/control.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Karaoke Controller</h1>
+      <span class="conn-badge" id="conn-badge">กำลังเชื่อมต่อ...</span>
+    </div>
+    <nav class="topbar-links" aria-label="Navigation">
+      <div class="theme-picker" role="group" aria-label="เลือกสีพาสเทล">
+        <button type="button" class="theme-dot active" data-theme-pick="pink" title="ชมพูพาสเทล" aria-label="ธีมชมพูพาสเทล"></button>
+        <button type="button" class="theme-dot" data-theme-pick="sky" title="ฟ้าพาสเทล" aria-label="ธีมฟ้าพาสเทล"></button>
+        <button type="button" class="theme-dot" data-theme-pick="mint" title="มิ้นท์พาสเทล" aria-label="ธีมมิ้นท์พาสเทล"></button>
+        <button type="button" class="theme-dot" data-theme-pick="peach" title="พีชพาสเทล" aria-label="ธีมพีชพาสเทล"></button>
+      </div>
+      <a href="/join" target="_blank" rel="noopener" class="nav-link">หน้าขอเพลง (Guest) ↗</a>
+      <a href="/stage" target="_blank" rel="noopener" class="stage-link">เปิดหน้าจอ Stage ↗</a>
+      <button type="button" class="btn-ghost danger" id="btn-logout">ออกจากระบบ</button>
+    </nav>
+  </header>
+
+  <!-- Mobile View Switcher -->
+  <nav class="mobile-tabs" aria-label="สลับมุมมอง">
+    <button type="button" class="mob-tab active" data-mob-view="search">ค้นหาเพลง</button>
+    <button type="button" class="mob-tab" data-mob-view="queue">
+      คิว (<span id="mob-queue-count">0</span>)
+    </button>
+    <button type="button" class="mob-tab" data-mob-view="fx">เสียง &amp; QR</button>
+  </nav>
+
+  <main class="layout">
+    <!-- Column 1: Search & Results -->
+    <section class="panel search-panel" id="panel-search" aria-labelledby="search-heading">
+      <div class="panel-head">
+        <h2 id="search-heading">ค้นหาเพลง YouTube</h2>
+      </div>
+      <search>
+        <form id="search-form" class="search-form">
+          <label class="visually-hidden" for="search-input">ชื่อเพลงหรือศิลปิน</label>
+          <input
+            type="search"
+            id="search-input"
+            name="q"
+            placeholder="พิมพ์ชื่อเพลง หรือ ศิลปิน..."
+            required
+          >
+          <label class="visually-hidden" for="search-mode">โหมดค้นหา</label>
+          <select id="search-mode" name="mode">
+            <option value="auto">อัตโนมัติ (คาราโอเกะก่อน)</option>
+            <option value="karaoke">เฉพาะคาราโอเกะ</option>
+            <option value="original">ต้นฉบับ (MV + ซับวิ่ง)</option>
+          </select>
+          <button type="submit" class="btn-primary" id="btn-search">ค้นหา</button>
+        </form>
+      </search>
+
+      <div class="search-status" id="search-status" role="status" aria-live="polite">
+        พิมพ์ชื่อเพลงที่ต้องการร้อง แล้วกดค้นหา
+      </div>
+      <ul class="results-list scroll-list" id="results-list"></ul>
+    </section>
+
+    <!-- Column 2: Dedicated Spacious Queue Panel -->
+    <section class="panel queue-panel" id="panel-queue" aria-labelledby="queue-heading">
+      <div class="panel-head">
+        <h2 id="queue-heading">คิวเพลง (<span id="queue-count">0</span>)</h2>
+        <button type="button" class="btn-ghost danger" id="btn-clear-queue">ล้างคิว</button>
+      </div>
+      <p class="empty-msg" id="queue-empty">คิวว่างอยู่</p>
+      <ol class="queue-list scroll-list" id="queue-list"></ol>
+    </section>
+
+    <!-- Column 3: Now Playing + Audio/EQ/QR -->
+    <div class="deck-column">
+      <section class="panel np-panel" aria-labelledby="now-playing-heading">
+        <div class="panel-head">
+          <h2 id="now-playing-heading">กำลังเล่นบนเวที</h2>
+          <div class="np-badges">
+            <span class="badge req" id="np-requester" hidden></span>
+            <span class="badge" id="np-badge" hidden>KARAOKE</span>
+          </div>
+        </div>
+
+        <p class="empty-msg" id="np-empty">ยังไม่มีเพลงกำลังเล่น — เลือกเพลงจากฝั่งค้นหาได้เลย</p>
+
+        <div class="np-active" id="np-active" hidden>
+          <img id="np-thumb" src="" alt="" width="84" height="48">
+          <div class="np-meta">
+            <div class="np-title" id="np-title"></div>
+            <div class="np-channel" id="np-channel"></div>
+          </div>
+        </div>
+
+        <div class="seek-row">
+          <span id="time-current">0:00</span>
+          <label class="visually-hidden" for="seek-slider">ตำแหน่งเวลา</label>
+          <input type="range" id="seek-slider" min="0" max="100" value="0" step="1">
+          <span id="time-duration">0:00</span>
+        </div>
+
+        <div class="quick-bar">
+          <button type="button" class="btn-primary" id="btn-play-pause">▶ เล่น / หยุด</button>
+          <button type="button" class="btn-secondary" id="btn-next">⏭ ถัดไป</button>
+          <button type="button" class="btn-toggle" id="btn-vocal-cut" aria-pressed="false">
+            ตัดเสียงร้อง: ปิด
+          </button>
+        </div>
+
+        <div class="key-bar" role="group" aria-label="ปรับคีย์เพลง">
+          <span class="key-bar-label">คีย์:</span>
+          <button type="button" class="preset-btn" data-key-preset="-4">คีย์ผู้ชาย (−4)</button>
+          <button type="button" class="preset-btn active" data-key-preset="0">ปกติ (0)</button>
+          <button type="button" class="preset-btn" data-key-preset="4">คีย์ผู้หญิง (+4)</button>
+          <div class="key-fine">
+            <button type="button" class="icon-btn" id="btn-key-down" aria-label="ลดคีย์ 1">−</button>
+            <span class="key-val" id="key-readout">0</span>
+            <button type="button" class="icon-btn" id="btn-key-up" aria-label="เพิ่มคีย์ 1">+</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel deck-tabs-panel" id="panel-fx">
+        <div class="deck-tabs" role="tablist" aria-label="ตั้งค่าเสียงและ QR">
+          <button
+            type="button"
+            role="tab"
+            class="deck-tab active"
+            id="tab-fx"
+            aria-selected="true"
+            aria-controls="tabpanel-fx"
+          >
+            เสียง, EQ &amp; ซับ
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="deck-tab"
+            id="tab-qr"
+            aria-selected="false"
+            aria-controls="tabpanel-qr"
+          >
+            QR ขอเพลง
+          </button>
+        </div>
+
+        <div id="tabpanel-fx" role="tabpanel" aria-labelledby="tab-fx" class="tabpanel">
+          <div class="settings-stack">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="volume-slider">ระดับเสียงหน้าเวที</label>
+              </div>
+              <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1">
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>
+                <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
+              </div>
+              <input type="range" id="vocal-strength" min="0.2" max="1" step="0.05" value="1">
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="lyrics-mode">โหมดเนื้อเพลงวิ่ง (Subtitle)</label>
+              </div>
+              <select id="lyrics-mode">
+                <option value="auto">อัตโนมัติ (เปิดเมื่อไม่ใช่คลิปคาราโอเกะ)</option>
+                <option value="always">เปิดตลอด (ถ้ามีซับ)</option>
+                <option value="off">ปิด</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>จูนเวลาซับไตเติล</span>
+                <strong id="offset-readout" class="offset-val">0.0s</strong>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn-secondary" id="btn-offset-minus">-0.5s</button>
+                <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
+              </div>
+            </div>
+
+            <div class="eq-panel">
+              <div class="eq-header">
+                <span>Equalizer (EQ)</span>
+                <div class="eq-presets" role="group" aria-label="EQ Templates">
+                  <button type="button" class="preset-btn active" data-eq-preset="flat">ปกติ</button>
+                  <button type="button" class="preset-btn" data-eq-preset="karaoke">คาราโอเกะ</button>
+                  <button type="button" class="preset-btn" data-eq-preset="bass">เบสแน่น</button>
+                  <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
+                  <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
+                </div>
+              </div>
+              <div class="eq-bands">
+                <div class="eq-band">
+                  <label for="eq-band-0">60Hz</label>
+                  <input type="range" id="eq-band-0" data-eq-band="0" min="-12" max="12" step="1" value="0">
+                  <span class="eq-db" id="eq-db-0">0dB</span>
+                </div>
+                <div class="eq-band">
+                  <label for="eq-band-1">230Hz</label>
+                  <input type="range" id="eq-band-1" data-eq-band="1" min="-12" max="12" step="1" value="0">
+                  <span class="eq-db" id="eq-db-1">0dB</span>
+                </div>
+                <div class="eq-band">
+                  <label for="eq-band-2">910Hz</label>
+                  <input type="range" id="eq-band-2" data-eq-band="2" min="-12" max="12" step="1" value="0">
+                  <span class="eq-db" id="eq-db-2">0dB</span>
+                </div>
+                <div class="eq-band">
+                  <label for="eq-band-3">4kHz</label>
+                  <input type="range" id="eq-band-3" data-eq-band="3" min="-12" max="12" step="1" value="0">
+                  <span class="eq-db" id="eq-db-3">0dB</span>
+                </div>
+                <div class="eq-band">
+                  <label for="eq-band-4">12kHz</label>
+                  <input type="range" id="eq-band-4" data-eq-band="4" min="-12" max="12" step="1" value="0">
+                  <span class="eq-db" id="eq-db-4">0dB</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tabpanel-qr" role="tabpanel" aria-labelledby="tab-qr" class="tabpanel" hidden>
+          <div class="qr-panel-body">
+            <button type="button" class="btn-toggle active" id="btn-toggle-guest" aria-pressed="true">
+              ระบบขอเพลงจาก Guest: เปิดอยู่
+            </button>
+            <div class="qr-box" id="ctrl-qr-box">
+              <img src="/api/qr.svg?target=join" alt="QR Code สำหรับมือถือสแกนขอเพลง" width="160" height="160">
+            </div>
+            <p class="qr-desc" id="ctrl-qr-desc">ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย</p>
+            <code class="qr-url" id="qr-join-url">Loading...</code>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/static/control.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+services:
+  karaoke:
+    build: .
+    container_name: youtube-karaoke
+    ports:
+      - "8000:8000"
+    environment:
+      - KARAOKE_ADMIN_PIN=${KARAOKE_ADMIN_PIN:-}
+    volumes:
+      - karaoke_cache:/app/.cache
+    restart: unless-stopped
+
+volumes:
+  karaoke_cache:

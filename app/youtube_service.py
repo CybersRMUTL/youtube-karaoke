@@ -1,0 +1,492 @@
+"""YouTube search, stream resolution, and karaoke subtitle extraction via yt-dlp."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import re
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yt_dlp
+
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
+KARAOKE_KEYWORDS = (
+    "karaoke",
+    "คาราโอเกะ",
+    "backing track",
+    "instrumental",
+    "off vocal",
+    "minus one",
+    "no vocal",
+    "sing along",
+    "ดนตรี",
+    "ไม่มีเสียงร้อง",
+    "ตัดเสียงร้อง",
+)
+
+PREFERRED_LANGS = ("th", "en", "ja", "ko", "zh", "zh-Hans", "zh-Hant")
+
+_INFO_CACHE_TTL_SEC = 900  # 15 minutes
+_info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
+_MAX_CACHE_FILES = 20
+_download_locks: dict[str, asyncio.Lock] = {}
+
+
+def validate_video_id(video_id: str) -> str:
+    """Validate a YouTube video ID to prevent injection or SSRF."""
+    if not VIDEO_ID_RE.match(video_id):
+        raise ValueError(f"Invalid YouTube video ID: {video_id!r}")
+    return video_id
+
+
+def is_karaoke_video(title: str, channel: str = "") -> bool:
+    """Return True if the video title or channel indicates a karaoke/instrumental track."""
+    combined = f"{title} {channel}".lower()
+    return any(kw in combined for kw in KARAOKE_KEYWORDS)
+
+
+def _format_duration(seconds: int | float | None) -> str:
+    if not seconds or seconds <= 0:
+        return "--:--"
+    total = int(seconds)
+    mins, secs = divmod(total, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours}:{mins:02d}:{secs:02d}"
+    return f"{mins}:{secs:02d}"
+
+
+def _normalize_search_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+    vid = entry.get("id")
+    if not vid or not VIDEO_ID_RE.match(str(vid)):
+        return None
+    title = entry.get("title") or "Untitled"
+    channel = entry.get("channel") or entry.get("uploader") or "YouTube"
+    duration = entry.get("duration")
+    thumbnails = entry.get("thumbnails") or []
+    thumb_url = (
+        thumbnails[-1].get("url")
+        if thumbnails
+        else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    )
+    karaoke = is_karaoke_video(title, channel)
+    return {
+        "video_id": vid,
+        "title": title,
+        "channel": channel,
+        "duration": int(duration) if duration else 0,
+        "duration_text": _format_duration(duration),
+        "thumbnail": thumb_url,
+        "is_karaoke": karaoke,
+    }
+
+
+def _yt_search_sync(search_query: str, limit: int = 8) -> list[dict[str, Any]]:
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "skip_download": True,
+        "ignoreerrors": True,
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        result = ydl.extract_info(f"ytsearch{limit}:{search_query}", download=False)
+    entries = (result or {}).get("entries") or []
+    items: list[dict[str, Any]] = []
+    for entry in entries:
+        if not entry:
+            continue
+        norm = _normalize_search_entry(entry)
+        if norm:
+            items.append(norm)
+    return items
+
+
+async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
+    """Search YouTube for songs.
+
+    In 'auto' mode:
+      1. Searches '<query> karaoke' first.
+      2. If karaoke-tagged results exist, returns them first, plus original results for fallback.
+      3. If no karaoke-tagged results are found, falls back to '<query>' (original/MV)
+         so the player can use sweeping subtitle lyrics.
+    """
+    clean_query = query.strip()
+    if not clean_query:
+        return {"query": "", "mode": mode, "has_karaoke_match": False, "results": []}
+
+    if mode == "karaoke":
+        items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 10)
+        return {
+            "query": clean_query,
+            "mode": mode,
+            "has_karaoke_match": any(i["is_karaoke"] for i in items),
+            "results": items,
+        }
+
+    if mode == "original":
+        items = await asyncio.to_thread(_yt_search_sync, clean_query, 10)
+        return {
+            "query": clean_query,
+            "mode": mode,
+            "has_karaoke_match": any(i["is_karaoke"] for i in items),
+            "results": items,
+        }
+
+    # Auto mode: run karaoke search first, and also original search if needed
+    karaoke_items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 8)
+    strong_karaoke = [i for i in karaoke_items if i["is_karaoke"]]
+
+    if strong_karaoke:
+        # Also include up to 4 non-karaoke/original options in case user wants MV + sweeping subs
+        original_items = await asyncio.to_thread(_yt_search_sync, clean_query, 4)
+        seen = {i["video_id"] for i in strong_karaoke}
+        merged = list(strong_karaoke)
+        for item in karaoke_items + original_items:
+            if item["video_id"] not in seen:
+                seen.add(item["video_id"])
+                merged.append(item)
+        return {
+            "query": clean_query,
+            "mode": "auto",
+            "has_karaoke_match": True,
+            "results": merged[:12],
+        }
+
+    # Fallback: no strong karaoke match found -> search original song for subtitle karaoke mode
+    fallback_items = await asyncio.to_thread(_yt_search_sync, clean_query, 8)
+    seen = {i["video_id"] for i in fallback_items}
+    for item in karaoke_items:
+        if item["video_id"] not in seen:
+            seen.add(item["video_id"])
+            fallback_items.append(item)
+    return {
+        "query": clean_query,
+        "mode": "auto",
+        "has_karaoke_match": False,
+        "results": fallback_items[:10],
+    }
+
+
+def _base_ydl_opts() -> dict[str, Any]:
+    opts: dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "remote_components": ["ejs:github"],
+    }
+    node_path = shutil.which("node")
+    if node_path:
+        opts["js_runtimes"] = {"node": {"path": node_path}}
+    return opts
+
+
+def _extract_info_sync(video_id: str) -> dict[str, Any]:
+    ydl_opts = {
+        **_base_ydl_opts(),
+        "skip_download": True,
+        "format": (
+            "best[ext=mp4][vcodec!=none][acodec!=none]/"
+            "best[vcodec!=none][acodec!=none]/"
+            "best"
+        ),
+    }
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info:
+        raise RuntimeError(f"Could not extract info for {video_id}")
+    if not info.get("url"):
+        # Fallback: pick a direct HTTPS format with both audio and video if available
+        for fmt in reversed(info.get("formats") or []):
+            if (
+                fmt.get("url")
+                and fmt.get("vcodec") != "none"
+                and fmt.get("acodec") != "none"
+                and fmt.get("protocol") in ("https", "http")
+            ):
+                info["url"] = fmt["url"]
+                break
+    return info
+
+
+async def get_video_info(video_id: str) -> dict[str, Any]:
+    """Get (and cache) full yt-dlp metadata and stream URL for a video."""
+    validate_video_id(video_id)
+    now = time.monotonic()
+    cached = _info_cache.get(video_id)
+    if cached and (now - cached[0]) < _INFO_CACHE_TTL_SEC:
+        return cached[1]
+
+    info = await asyncio.to_thread(_extract_info_sync, video_id)
+    _info_cache[video_id] = (now, info)
+    return info
+
+
+def _download_media_sync(video_id: str, dest_path: Path) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_tpl = str(CACHE_DIR / f"{video_id}.part.%(ext)s")
+    ydl_opts = {
+        **_base_ydl_opts(),
+        "format": (
+            "best[ext=mp4][vcodec!=none][acodec!=none]/"
+            "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
+            "best[vcodec!=none][acodec!=none]/best"
+        ),
+        "merge_output_format": "mp4",
+        "outtmpl": tmp_tpl,
+        "overwrites": True,
+    }
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        ydl.download([url])
+
+    # Move downloaded file to final .mp4 path
+    candidates = list(CACHE_DIR.glob(f"{video_id}.part.*"))
+    if not candidates:
+        raise RuntimeError(f"Download produced no file for {video_id}")
+    downloaded = candidates[0]
+    downloaded.replace(dest_path)
+
+    # Prune oldest cached files if over limit
+    mp4_files = sorted(CACHE_DIR.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
+    while len(mp4_files) > _MAX_CACHE_FILES:
+        oldest = mp4_files.pop(0)
+        if oldest != dest_path:
+            oldest.unlink(missing_ok=True)
+
+
+async def ensure_media_cached(video_id: str) -> Path:
+    """Download and cache the playable MP4 locally so Stage <video> streams with zero 403s."""
+    validate_video_id(video_id)
+    dest_path = CACHE_DIR / f"{video_id}.mp4"
+    if dest_path.exists() and dest_path.stat().st_size > 0:
+        dest_path.touch()
+        return dest_path
+
+    lock = _download_locks.setdefault(video_id, asyncio.Lock())
+    async with lock:
+        if dest_path.exists() and dest_path.stat().st_size > 0:
+            return dest_path
+        await asyncio.to_thread(_download_media_sync, video_id, dest_path)
+    return dest_path
+
+
+def prefetch_media(video_id: str) -> None:
+    """Fire-and-forget background prefetch for queued songs."""
+    async def _run() -> None:
+        try:
+            await ensure_media_cached(video_id)
+        except Exception:
+            pass
+
+    try:
+        asyncio.get_running_loop().create_task(_run())
+    except RuntimeError:
+        pass
+
+
+def get_available_subtitle_tracks(info: dict[str, Any]) -> list[dict[str, str]]:
+    """List available manual and automatic subtitle languages."""
+    tracks: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for source_key, source_label in (("subtitles", "manual"), ("automatic_captions", "auto")):
+        sub_map = info.get(source_key) or {}
+        for lang_code in sub_map:
+            if lang_code == "live_chat" or lang_code in seen:
+                continue
+            seen.add(lang_code)
+            tracks.append({"lang": lang_code, "source": source_label})
+    return tracks
+
+
+def _pick_subtitle_track(
+    info: dict[str, Any], requested_lang: str | None = None
+) -> tuple[str, str, list[dict[str, Any]]] | None:
+    """Pick the best subtitle track (lang, source, format_list)."""
+    manual = info.get("subtitles") or {}
+    auto = info.get("automatic_captions") or {}
+
+    if requested_lang:
+        if requested_lang in manual:
+            return requested_lang, "manual", manual[requested_lang]
+        if requested_lang in auto:
+            return requested_lang, "auto", auto[requested_lang]
+
+    # Prefer manual subtitles in preferred languages, then any manual, then auto
+    for source_label, sub_map in (("manual", manual), ("auto", auto)):
+        for lang in PREFERRED_LANGS:
+            if lang in sub_map and sub_map[lang]:
+                return lang, source_label, sub_map[lang]
+        for lang, fmts in sub_map.items():
+            if lang != "live_chat" and fmts:
+                return lang, source_label, fmts
+    return None
+
+
+def parse_json3_subtitles(raw_json: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse YouTube json3 subtitle format into karaoke lines with optional word timings."""
+    events = raw_json.get("events") or []
+    lines: list[dict[str, Any]] = []
+
+    for ev in events:
+        segs = ev.get("segs")
+        if not segs:
+            continue
+        t_start = int(ev.get("tStartMs", 0))
+        duration = int(ev.get("dDurationMs", 0))
+        if duration <= 0:
+            duration = 3000
+
+        words: list[dict[str, Any]] = []
+        text_parts: list[str] = []
+
+        for idx, seg in enumerate(segs):
+            raw_text = seg.get("utf8", "")
+            clean_piece = html.unescape(raw_text).replace("\n", " ")
+            if not clean_piece.strip() and not text_parts:
+                continue
+            offset = int(seg.get("tOffsetMs", 0))
+            w_start = t_start + offset
+
+            # Estimate word end from next segment's offset or event end
+            if idx + 1 < len(segs):
+                next_offset = int(segs[idx + 1].get("tOffsetMs", offset + 300))
+                w_end = max(w_start + 80, t_start + next_offset)
+            else:
+                w_end = max(w_start + 120, t_start + duration)
+
+            text_parts.append(clean_piece)
+            if clean_piece.strip():
+                words.append(
+                    {
+                        "start_ms": w_start,
+                        "end_ms": w_end,
+                        "text": clean_piece,
+                    }
+                )
+
+        full_text = re.sub(r"\s+", " ", "".join(text_parts)).strip()
+        if not full_text:
+            continue
+
+        lines.append(
+            {
+                "start_ms": t_start,
+                "end_ms": t_start + duration,
+                "text": full_text,
+                "words": words,
+            }
+        )
+
+    # Clamp overlapping line end times so display transitions cleanly
+    for i in range(len(lines) - 1):
+        if lines[i]["end_ms"] > lines[i + 1]["start_ms"]:
+            # Only clamp if there is still reasonable duration
+            if lines[i + 1]["start_ms"] > lines[i]["start_ms"] + 200:
+                lines[i]["end_ms"] = lines[i + 1]["start_ms"]
+
+    return lines
+
+
+def _vtt_timestamp_to_ms(ts: str) -> int:
+    """Convert VTT timestamp (HH:MM:SS.mmm or MM:SS.mmm) to milliseconds."""
+    ts = ts.strip().replace(",", ".")
+    parts = ts.split(":")
+    if len(parts) == 3:
+        h, m, s = int(parts[0]), int(parts[1]), float(parts[2])
+        return int((h * 3600 + m * 60 + s) * 1000)
+    if len(parts) == 2:
+        m, s = int(parts[0]), float(parts[1])
+        return int((m * 60 + s) * 1000)
+    return 0
+
+
+def parse_vtt_subtitles(vtt_text: str) -> list[dict[str, Any]]:
+    """Parse WebVTT subtitle text into karaoke lines."""
+    lines: list[dict[str, Any]] = []
+    blocks = re.split(r"\r?\n\r?\n", vtt_text.strip())
+    ts_re = re.compile(
+        r"((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})"
+    )
+    tag_re = re.compile(r"<[^>]+>")
+
+    for block in blocks:
+        block_lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not block_lines:
+            continue
+        match = None
+        text_start_idx = 0
+        for idx, ln in enumerate(block_lines):
+            m = ts_re.search(ln)
+            if m:
+                match = m
+                text_start_idx = idx + 1
+                break
+        if not match:
+            continue
+        start_ms = _vtt_timestamp_to_ms(match.group(1))
+        end_ms = _vtt_timestamp_to_ms(match.group(2))
+        raw_text = " ".join(block_lines[text_start_idx:])
+        clean_text = html.unescape(tag_re.sub("", raw_text))
+        clean_text = re.sub(r"\s+", " ", clean_text).strip()
+        if not clean_text:
+            continue
+        # Deduplicate consecutive identical lines (common in auto-VTT roll-up captions)
+        if lines and lines[-1]["text"] == clean_text and abs(lines[-1]["end_ms"] - start_ms) < 500:
+            lines[-1]["end_ms"] = max(lines[-1]["end_ms"], end_ms)
+            continue
+        lines.append(
+            {
+                "start_ms": start_ms,
+                "end_ms": max(end_ms, start_ms + 500),
+                "text": clean_text,
+                "words": [],
+            }
+        )
+    return lines
+
+
+async def get_subtitles(video_id: str, lang: str | None = None) -> dict[str, Any]:
+    """Fetch and parse subtitles for a YouTube video."""
+    info = await get_video_info(video_id)
+    available = get_available_subtitle_tracks(info)
+    picked = _pick_subtitle_track(info, lang)
+    if not picked:
+        return {
+            "video_id": video_id,
+            "has_subtitles": False,
+            "language": None,
+            "source": None,
+            "available_languages": available,
+            "lines": [],
+        }
+
+    picked_lang, source_label, fmts = picked
+    fmt_by_ext = {f.get("ext"): f.get("url") for f in fmts if f.get("url")}
+
+    lines: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        if "json3" in fmt_by_ext:
+            resp = await client.get(fmt_by_ext["json3"])
+            if resp.status_code == 200:
+                lines = parse_json3_subtitles(resp.json())
+        elif "vtt" in fmt_by_ext:
+            resp = await client.get(fmt_by_ext["vtt"])
+            if resp.status_code == 200:
+                lines = parse_vtt_subtitles(resp.text)
+
+    return {
+        "video_id": video_id,
+        "has_subtitles": len(lines) > 0,
+        "language": picked_lang,
+        "source": source_label,
+        "available_languages": available,
+        "lines": lines,
+    }

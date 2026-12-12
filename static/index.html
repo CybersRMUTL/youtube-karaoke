@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube Karaoke System</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fff1f5;
+      --card: #ffffff;
+      --border: rgba(236, 72, 153, 0.18);
+      --text: #3b1d2e;
+      --muted: #8a6277;
+      --accent: #ec4899;
+      --pink: #be185d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-block-size: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+      background: linear-gradient(150deg, #fff1f5 0%, #ffe4ec 55%, #fff7ed 100%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Noto Sans Thai", sans-serif;
+    }
+    main {
+      inline-size: 100%;
+      max-inline-size: 860px;
+      text-align: center;
+    }
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.8rem, 4vw, 2.75rem);
+      text-wrap: balance;
+    }
+    .subtitle {
+      margin: 0 0 2rem;
+      color: var(--muted);
+      text-wrap: pretty;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.25rem;
+    }
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      padding: 1.75rem;
+      border-radius: 20px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      text-decoration: none;
+      color: inherit;
+      text-align: left;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .card:hover {
+      transform: translateY(-3px);
+      border-color: var(--accent);
+    }
+    .tag {
+      display: inline-block;
+      align-self: flex-start;
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+    }
+    .tag.ctrl {
+      background: rgba(244, 114, 182, 0.15);
+      color: var(--pink);
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 1.35rem;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.5;
+      font-size: 0.95rem;
+    }
+    .lan-box {
+      margin-top: 1.75rem;
+      padding: 1rem 1.25rem;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .lan-box code {
+      color: #be185d;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>YouTube Karaoke System</h1>
+    <p class="subtitle">เลือกบทบาทของเครื่องนี้ (ต่อโปรเจ็คเตอร์ หรือ เครื่องควบคุมคิวและเสียง)</p>
+
+    <div class="cards">
+      <a class="card" href="/stage">
+        <span class="tag">1. FRONTEND (STAGE)</span>
+        <h2>หน้าจอเวที / โปรเจ็คเตอร์</h2>
+        <p>สำหรับเครื่องที่ต่อภาพออกโปรเจ็คเตอร์และต่อเสียงออกเครื่องเสียง รองรับตัดเสียงร้อง ปรับคีย์ และเนื้อเพลงวิ่งแบบคาราโอเกะ</p>
+      </a>
+
+      <a class="card" href="/control">
+        <span class="tag ctrl">2. BACKEND (CONTROLLER)</span>
+        <h2>เครื่องควบคุม / จัดคิวเพลง</h2>
+        <p>สำหรับค้นหาเพลง YouTube จัดคิวเพลง ตัด/เปิดเสียงร้อง เพิ่มลดคีย์ และควบคุมการเล่นแบบเรียลไทม์</p>
+      </a>
+    </div>
+
+    <div class="lan-box">
+      เปิดหน้าควบคุมจากมือถือ/แท็บเล็ตใน Wi-Fi เดียวกันได้ที่:
+      <code id="lan-control-url">กำลังตรวจสอบ...</code>
+    </div>
+  </main>
+
+  <script>
+    fetch("/api/network-info")
+      .then((r) => r.json())
+      .then((d) => {
+        document.getElementById("lan-control-url").textContent = d.control_url;
+      })
+      .catch(() => {
+        document.getElementById("lan-control-url").textContent = location.origin + "/control";
+      });
+  </script>
+</body>
+</html>

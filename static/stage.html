@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Karaoke Stage — Projector &amp; Audio</title>
+  <link rel="stylesheet" href="/static/stage.css">
+</head>
+<body>
+  <main class="stage-root" id="stage-root">
+    <!-- Video Layer -->
+    <video
+      id="stage-video"
+      class="stage-video"
+      crossorigin="anonymous"
+      playsinline
+      preload="auto"
+    ></video>
+
+    <!-- Idle / Waiting Screen -->
+    <section class="idle-screen" id="idle-screen" aria-label="Waiting for song">
+      <div class="idle-card">
+        <div class="idle-badge">YOUTUBE KARAOKE STAGE</div>
+        <h1>พร้อมสำหรับร้องเพลง</h1>
+        <p class="idle-subtitle">สแกน QR Code จากมือถือเพื่อเลือกเพลงและใส่ชื่อผู้ร้องได้เลย</p>
+        <div class="idle-qr-row">
+          <div class="qr-frame" id="idle-qr-frame">
+            <img src="/api/qr.svg?target=join" alt="QR Code สำหรับสแกนขอเพลง" width="160" height="160">
+          </div>
+          <div class="idle-url-box">
+            <span class="idle-url-label">หน้าขอเพลงสำหรับผู้เล่น (Guest):</span>
+            <code id="join-url-text">Loading...</code>
+            <span class="idle-url-label" style="margin-top:0.5rem;">หน้าควบคุมหลัก (Host):</span>
+            <code id="control-url-text">Loading...</code>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slim Single-Line Top HUD -->
+    <header class="stage-hud" id="stage-hud">
+      <div class="now-playing-bar" id="now-playing-pill" hidden>
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span class="hud-song-title" id="hud-song-title">กำลังเล่น...</span>
+        <span class="hud-requester" id="hud-requester"></span>
+        <span class="hud-tag" id="hud-mode-tag">KARAOKE</span>
+      </div>
+
+      <div class="hud-controls">
+        <span class="fx-pill" id="hud-vocal-pill">เสียงร้อง: เปิด</span>
+        <span class="fx-pill" id="hud-key-pill">Key: 0</span>
+        <button type="button" class="hud-btn" id="btn-toggle-qr" aria-pressed="true">
+          QR ขอเพลง
+        </button>
+        <button type="button" class="hud-btn" id="btn-fullscreen" aria-label="สลับเต็มจอ">
+          เต็มจอ (F)
+        </button>
+      </div>
+    </header>
+
+    <!-- Corner QR Widget during playback -->
+    <aside class="corner-qr" id="corner-qr" aria-label="สแกนขอเพลง" hidden>
+      <img src="/api/qr.svg?target=join" alt="QR สแกนขอเพลง" width="84" height="84">
+      <span>สแกนขอเพลง</span>
+    </aside>
+
+    <!-- Toast Notification for Key / Vocal Cut changes -->
+    <div class="stage-toast" id="stage-toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Large Song / Requester Splash Overlay (on song end / next song) -->
+    <section class="transition-overlay" id="transition-overlay" aria-live="polite" hidden>
+      <div class="transition-card">
+        <div class="transition-label" id="transition-label">เพลงถัดไป</div>
+        <h2 class="transition-title" id="transition-title"></h2>
+        <div class="transition-requester" id="transition-requester"></div>
+      </div>
+    </section>
+
+    <!-- Next Song Banner -->
+    <aside class="up-next-banner" id="up-next-banner" hidden>
+      <span class="up-next-label">เพลงถัดไป</span>
+      <span class="up-next-title" id="up-next-title"></span>
+    </aside>
+
+    <!-- Sweeping Karaoke Lyrics Overlay -->
+    <section class="lyrics-overlay" id="lyrics-overlay" aria-label="Karaoke Lyrics" hidden>
+      <div class="lyrics-backdrop">
+        <div class="lyric-line active" id="lyric-current">
+          <span class="lyric-base" id="lyric-current-base"></span>
+          <span class="lyric-fill" id="lyric-current-fill" aria-hidden="true"></span>
+        </div>
+        <div class="lyric-line next" id="lyric-next"></div>
+      </div>
+    </section>
+
+    <!-- Browser Autoplay Audio Unlock Overlay -->
+    <div class="unlock-overlay" id="unlock-overlay">
+      <div class="unlock-card">
+        <h2>เปิดระบบเสียงหน้าเวที (Stage Audio)</h2>
+        <p>คลิกปุ่มด้านล่างเพื่อเปิดระบบประมวลผลเสียง Web Audio (ตัดเสียงร้อง &amp; ปรับคีย์)</p>
+        <button type="button" class="unlock-btn" id="btn-unlock-audio">
+          เริ่มระบบภาพและเสียง
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="/static/stage.js"></script>
+</body>
+</html>

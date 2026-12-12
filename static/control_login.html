@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>เข้าสู่ระบบผู้ควบคุม — Karaoke Controller</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-grad: linear-gradient(160deg, #fff1f5 0%, #ffe4ec 55%, #fff8fa 100%);
+      --panel: #ffffff;
+      --surface: #fff5f8;
+      --border: rgba(219, 39, 119, 0.16);
+      --text: #3b1d2e;
+      --muted: #8a6277;
+      --accent-text: #be185d;
+      --btn-grad: linear-gradient(135deg, #f472b6, #fb7185);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-block-size: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+      background: var(--bg-grad);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Noto Sans Thai", sans-serif;
+    }
+    .login-card {
+      inline-size: 100%;
+      max-inline-size: 400px;
+      padding: 2rem 1.75rem;
+      border-radius: 22px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      box-shadow: 0 14px 36px rgba(219, 39, 119, 0.1);
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      background: #fce7f3;
+      color: var(--accent-text);
+      font-size: 0.76rem;
+      font-weight: 700;
+      margin-bottom: 0.85rem;
+    }
+    h1 {
+      margin: 0 0 0.45rem;
+      font-size: 1.35rem;
+      color: var(--accent-text);
+    }
+    p {
+      margin: 0 0 1.4rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    input {
+      min-block-size: 46px;
+      padding: 0.55rem 0.9rem;
+      border-radius: 12px;
+      border: 1px solid #fbcfe8;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 1.15rem;
+      text-align: center;
+      letter-spacing: 0.2em;
+    }
+    button {
+      min-block-size: 46px;
+      border: none;
+      border-radius: 12px;
+      background: var(--btn-grad);
+      color: #ffffff;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .err {
+      margin-top: 0.75rem;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #e11d48;
+      min-block-size: 1.2em;
+    }
+    .back-link {
+      display: inline-block;
+      margin-top: 1rem;
+      font-size: 0.84rem;
+      color: var(--muted);
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <span class="badge">HOST ONLY</span>
+    <h1>เข้าสู่ระบบผู้ควบคุม</h1>
+    <p>หน้านี้สงวนไว้สำหรับผู้ดูแลระบบ กรุณากรอกรหัส PIN ที่แสดงบนเทอร์มินัลของเซิร์ฟเวอร์</p>
+    <form id="login-form">
+      <label for="pin-input" style="position:absolute;width:1px;height:1px;overflow:hidden;">รหัส PIN</label>
+      <input
+        type="password"
+        id="pin-input"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        placeholder="••••••"
+        required
+        autofocus
+      >
+      <button type="submit" id="btn-login">เข้าสู่ระบบ</button>
+    </form>
+    <div class="err" id="err-msg" role="alert"></div>
+    <a class="back-link" href="/join">← ไปหน้าขอเพลงสำหรับผู้ร่วมร้อง (Guest)</a>
+  </main>
+
+  <script>
+    const form = document.getElementById("login-form");
+    const pinInput = document.getElementById("pin-input");
+    const errMsg = document.getElementById("err-msg");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errMsg.textContent = "";
+      try {
+        const resp = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: pinInput.value }),
+        });
+        if (resp.ok) {
+          location.reload();
+        } else {
+          const data = await resp.json().catch(() => ({}));
+          errMsg.textContent = data.detail || "รหัส PIN ไม่ถูกต้อง";
+          pinInput.select();
+        }
+      } catch {
+        errMsg.textContent = "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้";
+      }
+    });
+  </script>
+</body>
+</html>

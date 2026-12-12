@@ -1,0 +1,500 @@
+const connBadge = document.getElementById("conn-badge");
+const searchForm = document.getElementById("search-form");
+const searchInput = document.getElementById("search-input");
+const searchMode = document.getElementById("search-mode");
+const searchStatus = document.getElementById("search-status");
+const resultsList = document.getElementById("results-list");
+
+const npEmpty = document.getElementById("np-empty");
+const npActive = document.getElementById("np-active");
+const npThumb = document.getElementById("np-thumb");
+const npTitle = document.getElementById("np-title");
+const npChannel = document.getElementById("np-channel");
+const npBadge = document.getElementById("np-badge");
+const npRequester = document.getElementById("np-requester");
+
+const timeCurrent = document.getElementById("time-current");
+const timeDuration = document.getElementById("time-duration");
+const seekSlider = document.getElementById("seek-slider");
+const btnPlayPause = document.getElementById("btn-play-pause");
+const btnNext = document.getElementById("btn-next");
+const volumeSlider = document.getElementById("volume-slider");
+
+const btnVocalCut = document.getElementById("btn-vocal-cut");
+const vocalStrength = document.getElementById("vocal-strength");
+const btnKeyDown = document.getElementById("btn-key-down");
+const btnKeyUp = document.getElementById("btn-key-up");
+const keyReadout = document.getElementById("key-readout");
+const keyPresetBtns = document.querySelectorAll("[data-key-preset]");
+
+const lyricsMode = document.getElementById("lyrics-mode");
+const offsetReadout = document.getElementById("offset-readout");
+const btnOffsetMinus = document.getElementById("btn-offset-minus");
+const btnOffsetPlus = document.getElementById("btn-offset-plus");
+const eqPresetBtns = document.querySelectorAll("[data-eq-preset]");
+const eqBandInputs = document.querySelectorAll("[data-eq-band]");
+
+const EQ_PRESETS = {
+  flat: [0, 0, 0, 0, 0],
+  karaoke: [4, 2, -5, 2, 4],
+  bass: [7, 4, 0, 1, 2],
+  clear: [1, 0, 2, 5, 6],
+  warm: [3, 4, 1, -1, -2],
+};
+
+const queueCount = document.getElementById("queue-count");
+const mobQueueCount = document.getElementById("mob-queue-count");
+const queueEmpty = document.getElementById("queue-empty");
+const queueList = document.getElementById("queue-list");
+const btnClearQueue = document.getElementById("btn-clear-queue");
+const qrJoinUrl = document.getElementById("qr-join-url");
+const btnToggleGuest = document.getElementById("btn-toggle-guest");
+const btnLogout = document.getElementById("btn-logout");
+const ctrlQrBox = document.getElementById("ctrl-qr-box");
+const ctrlQrDesc = document.getElementById("ctrl-qr-desc");
+const themePickBtns = document.querySelectorAll("[data-theme-pick]");
+
+function applyPastelTheme(theme) {
+  const chosen = ["pink", "sky", "mint", "peach"].includes(theme) ? theme : "pink";
+  document.documentElement.dataset.theme = chosen;
+  localStorage.setItem("karaoke_pastel_theme", chosen);
+  themePickBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.themePick === chosen);
+  });
+}
+
+themePickBtns.forEach((btn) => {
+  btn.addEventListener("click", () => applyPastelTheme(btn.dataset.themePick));
+});
+applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
+
+const tabFx = document.getElementById("tab-fx");
+const tabQr = document.getElementById("tab-qr");
+const panelFx = document.getElementById("tabpanel-fx");
+const panelQr = document.getElementById("tabpanel-qr");
+const mobTabs = document.querySelectorAll("[data-mob-view]");
+
+let roomState = null;
+let isDraggingSeek = false;
+let ws = null;
+
+function setDeckTab(target) {
+  const tabs = [
+    { key: "fx", btn: tabFx, panel: panelFx },
+    { key: "qr", btn: tabQr, panel: panelQr },
+  ];
+  tabs.forEach(({ key, btn, panel }) => {
+    const active = key === target;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+    panel.hidden = !active;
+  });
+}
+
+tabFx.addEventListener("click", () => setDeckTab("fx"));
+tabQr.addEventListener("click", () => setDeckTab("qr"));
+
+function setMobileView(view) {
+  document.body.dataset.mobView = view;
+  mobTabs.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mobView === view);
+  });
+  if (view === "fx") setDeckTab("fx");
+}
+
+mobTabs.forEach((btn) => {
+  btn.addEventListener("click", () => setMobileView(btn.dataset.mobView));
+});
+setMobileView("search");
+
+function formatTime(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return "0:00";
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+async function postJson(url, body = {}) {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (resp.ok) {
+    renderState(await resp.json());
+  }
+}
+
+function renderProgress(position, duration, isPlaying) {
+  if (!isDraggingSeek) {
+    const dur = duration > 0 ? duration : 100;
+    seekSlider.max = String(Math.floor(dur));
+    seekSlider.value = String(Math.floor(Math.min(position, dur)));
+  }
+  timeCurrent.textContent = formatTime(position);
+  timeDuration.textContent = formatTime(duration);
+  btnPlayPause.textContent = isPlaying ? "⏸ หยุด" : "▶ เล่น";
+}
+
+function renderState(st) {
+  roomState = st;
+  const song = st.current_song;
+
+  if (song) {
+    npEmpty.hidden = true;
+    npActive.hidden = false;
+    npBadge.hidden = false;
+    npRequester.hidden = false;
+    npThumb.src = song.thumbnail || "";
+    npTitle.textContent = song.title;
+    npChannel.textContent = song.channel;
+    npRequester.textContent = `โดย ${song.requested_by || "Host"}`;
+    npBadge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
+    npBadge.classList.toggle("sub", !song.is_karaoke);
+  } else {
+    npEmpty.hidden = false;
+    npActive.hidden = true;
+    npBadge.hidden = true;
+    npRequester.hidden = true;
+  }
+
+  const pb = st.playback || {};
+  renderProgress(pb.position || 0, pb.duration || 0, Boolean(pb.is_playing));
+  if (typeof pb.volume === "number") {
+    volumeSlider.value = String(pb.volume);
+  }
+
+  const fx = st.audio_fx || {};
+  const vocalCut = Boolean(fx.vocal_cut);
+  btnVocalCut.setAttribute("aria-pressed", String(vocalCut));
+  btnVocalCut.classList.toggle("active", vocalCut);
+  btnVocalCut.textContent = vocalCut ? "ตัดเสียงร้อง: เปิด" : "ตัดเสียงร้อง: ปิด";
+  if (typeof fx.vocal_cut_strength === "number") {
+    vocalStrength.value = String(fx.vocal_cut_strength);
+  }
+
+  const pitch = fx.pitch_semitones || 0;
+  keyReadout.textContent = pitch > 0 ? `+${pitch}` : `${pitch}`;
+  keyPresetBtns.forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.keyPreset) === pitch);
+  });
+
+  const eqPreset = fx.eq_preset || "flat";
+  eqPresetBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.eqPreset === eqPreset);
+  });
+  const bands = Array.isArray(fx.eq_bands) ? fx.eq_bands : [0, 0, 0, 0, 0];
+  eqBandInputs.forEach((input, idx) => {
+    const val = Number(bands[idx] ?? 0);
+    input.value = String(val);
+    const dbEl = document.getElementById(`eq-db-${idx}`);
+    if (dbEl) dbEl.textContent = `${val > 0 ? "+" : ""}${val}dB`;
+  });
+
+  const lyr = st.lyrics || {};
+  if (lyr.mode) {
+    lyricsMode.value = lyr.mode;
+  }
+  const offsetSec = ((lyr.offset_ms || 0) / 1000).toFixed(1);
+  offsetReadout.textContent = `${Number(offsetSec) > 0 ? "+" : ""}${offsetSec}s`;
+
+  renderQueue(st.queue || []);
+
+  const guestEnabled = st.guest_requests_enabled !== false;
+  btnToggleGuest.setAttribute("aria-pressed", String(guestEnabled));
+  btnToggleGuest.classList.toggle("active", guestEnabled);
+  btnToggleGuest.textContent = guestEnabled
+    ? "ระบบขอเพลงจาก Guest: เปิดอยู่"
+    : "ระบบขอเพลงจาก Guest: ปิดอยู่";
+  ctrlQrBox.hidden = !guestEnabled;
+  qrJoinUrl.hidden = !guestEnabled;
+  ctrlQrDesc.textContent = guestEnabled
+    ? "ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย"
+    : "ปิดรับขอเพลงจากมือถืออยู่ — กดปุ่มด้านบนเพื่อเปิดให้เพื่อนสแกนขอเพลง";
+}
+
+function buildSongRow(song, { titlePrefix = "", showRequester = false, actions = [] }) {
+  const li = document.createElement("li");
+  li.className = "song-row";
+
+  const img = document.createElement("img");
+  img.className = "song-thumb";
+  img.src = song.thumbnail || "";
+  img.alt = "";
+  img.loading = "lazy";
+
+  const info = document.createElement("div");
+  info.className = "song-info";
+
+  const title = document.createElement("div");
+  title.className = "song-title";
+  title.textContent = `${titlePrefix}${song.title}`;
+
+  const meta = document.createElement("div");
+  meta.className = "song-meta";
+  const badge = document.createElement("span");
+  badge.className = song.is_karaoke ? "badge" : "badge sub";
+  badge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
+  meta.appendChild(badge);
+
+  if (showRequester) {
+    const reqBadge = document.createElement("span");
+    reqBadge.className = "badge req";
+    reqBadge.textContent = `โดย ${song.requested_by || "Host"}`;
+    meta.appendChild(reqBadge);
+  }
+
+  const subText = document.createElement("span");
+  subText.textContent = `${song.channel} • ${song.duration_text}`;
+  meta.appendChild(subText);
+  info.append(title, meta);
+
+  const actionBox = document.createElement("div");
+  actionBox.className = "row-actions";
+  actions.forEach((btn) => actionBox.appendChild(btn));
+
+  li.append(img, info, actionBox);
+  return li;
+}
+
+function makeButton({ text, className = "", ariaLabel = "", disabled = false, onClick }) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  if (className) btn.className = className;
+  btn.textContent = text;
+  if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+  btn.disabled = disabled;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function renderQueue(queue) {
+  queueCount.textContent = String(queue.length);
+  mobQueueCount.textContent = String(queue.length);
+  queueEmpty.hidden = queue.length > 0;
+  queueList.innerHTML = "";
+
+  queue.forEach((item, idx) => {
+    const actions = [
+      makeButton({
+        text: "▶",
+        className: "icon-btn btn-primary",
+        ariaLabel: `เล่น ${item.title} ทันที`,
+        onClick: () => postJson(`/api/queue/${encodeURIComponent(item.queue_id)}/play`),
+      }),
+      makeButton({
+        text: "↑",
+        className: "icon-btn",
+        ariaLabel: "เลื่อนขึ้น",
+        disabled: idx === 0,
+        onClick: () =>
+          postJson(`/api/queue/${encodeURIComponent(item.queue_id)}/move`, { direction: "up" }),
+      }),
+      makeButton({
+        text: "↓",
+        className: "icon-btn",
+        ariaLabel: "เลื่อนลง",
+        disabled: idx === queue.length - 1,
+        onClick: () =>
+          postJson(`/api/queue/${encodeURIComponent(item.queue_id)}/move`, { direction: "down" }),
+      }),
+      makeButton({
+        text: "✕",
+        className: "icon-btn btn-ghost danger",
+        ariaLabel: `ลบ ${item.title}`,
+        onClick: async () => {
+          const resp = await fetch(`/api/queue/${encodeURIComponent(item.queue_id)}`, {
+            method: "DELETE",
+          });
+          if (resp.ok) renderState(await resp.json());
+        },
+      }),
+    ];
+    queueList.appendChild(
+      buildSongRow(item, { titlePrefix: `${idx + 1}. `, showRequester: true, actions })
+    );
+  });
+}
+
+function renderSearchResults(data) {
+  const results = data.results || [];
+  resultsList.innerHTML = "";
+
+  if (results.length === 0) {
+    searchStatus.textContent = "ไม่พบเพลงที่ค้นหา ลองใช้คำค้นอื่น";
+    return;
+  }
+
+  searchStatus.textContent = data.has_karaoke_match
+    ? `พบคลิปคาราโอเกะและตัวเลือกทั้งหมด ${results.length} รายการ`
+    : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`;
+
+  results.forEach((song) => {
+    const actions = [
+      makeButton({
+        text: "+ คิว",
+        className: "btn-primary",
+        onClick: () => postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false }),
+      }),
+      makeButton({
+        text: "▶",
+        className: "icon-btn",
+        ariaLabel: `เล่น ${song.title} ทันที`,
+        onClick: () => postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: true }),
+      }),
+    ];
+    resultsList.appendChild(buildSongRow(song, { actions }));
+  });
+}
+
+searchForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = searchInput.value.trim();
+  if (!q) return;
+  searchStatus.textContent = "กำลังค้นหาบน YouTube...";
+  resultsList.innerHTML = "";
+  try {
+    const resp = await fetch(
+      `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}`
+    );
+    if (!resp.ok) throw new Error("Search failed");
+    renderSearchResults(await resp.json());
+  } catch {
+    searchStatus.textContent = "เกิดข้อผิดพลาดในการค้นหา กรุณาลองใหม่";
+  }
+});
+
+btnPlayPause.addEventListener("click", () => {
+  const isPlaying = Boolean(roomState?.playback?.is_playing);
+  postJson("/api/playback", { is_playing: !isPlaying });
+});
+
+btnNext.addEventListener("click", () => postJson("/api/queue/next"));
+
+seekSlider.addEventListener("pointerdown", () => {
+  isDraggingSeek = true;
+});
+seekSlider.addEventListener("change", () => {
+  isDraggingSeek = false;
+  postJson("/api/playback", { seek_to: Number(seekSlider.value) });
+});
+
+volumeSlider.addEventListener("input", () => {
+  postJson("/api/playback", { volume: Number(volumeSlider.value) });
+});
+
+btnVocalCut.addEventListener("click", () => {
+  const current = Boolean(roomState?.audio_fx?.vocal_cut);
+  postJson("/api/audio-fx", { vocal_cut: !current });
+});
+
+vocalStrength.addEventListener("change", () => {
+  postJson("/api/audio-fx", { vocal_cut_strength: Number(vocalStrength.value) });
+});
+
+keyPresetBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    postJson("/api/audio-fx", { pitch_semitones: Number(btn.dataset.keyPreset) });
+  });
+});
+
+btnKeyDown.addEventListener("click", () => {
+  const cur = roomState?.audio_fx?.pitch_semitones || 0;
+  postJson("/api/audio-fx", { pitch_semitones: Math.max(-6, cur - 1) });
+});
+
+btnKeyUp.addEventListener("click", () => {
+  const cur = roomState?.audio_fx?.pitch_semitones || 0;
+  postJson("/api/audio-fx", { pitch_semitones: Math.min(6, cur + 1) });
+});
+
+lyricsMode.addEventListener("change", () => {
+  postJson("/api/lyrics", { mode: lyricsMode.value });
+});
+
+btnOffsetMinus.addEventListener("click", () => {
+  const cur = roomState?.lyrics?.offset_ms || 0;
+  postJson("/api/lyrics", { offset_ms: cur - 500 });
+});
+
+btnOffsetPlus.addEventListener("click", () => {
+  const cur = roomState?.lyrics?.offset_ms || 0;
+  postJson("/api/lyrics", { offset_ms: cur + 500 });
+});
+
+eqPresetBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const preset = btn.dataset.eqPreset;
+    const bands = EQ_PRESETS[preset] || EQ_PRESETS.flat;
+    postJson("/api/audio-fx", { eq_preset: preset, eq_bands: bands });
+  });
+});
+
+eqBandInputs.forEach((input) => {
+  input.addEventListener("input", () => {
+    const idx = Number(input.dataset.eqBand);
+    const val = Number(input.value);
+    const dbEl = document.getElementById(`eq-db-${idx}`);
+    if (dbEl) dbEl.textContent = `${val > 0 ? "+" : ""}${val}dB`;
+    const bands = Array.from(eqBandInputs, (el) => Number(el.value));
+    postJson("/api/audio-fx", { eq_preset: "custom", eq_bands: bands });
+  });
+});
+
+btnClearQueue.addEventListener("click", async () => {
+  const resp = await fetch("/api/queue", { method: "DELETE" });
+  if (resp.ok) renderState(await resp.json());
+});
+
+btnToggleGuest.addEventListener("click", () => {
+  const currentlyEnabled = roomState?.guest_requests_enabled !== false;
+  postJson("/api/guest-settings", { enabled: !currentlyEnabled });
+});
+
+btnLogout.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  location.reload();
+});
+
+async function loadNetworkInfo() {
+  try {
+    const resp = await fetch("/api/network-info");
+    if (resp.ok) {
+      const info = await resp.json();
+      qrJoinUrl.textContent = info.join_url;
+    }
+  } catch {
+    qrJoinUrl.textContent = `${location.origin}/join`;
+  }
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    connBadge.textContent = "เชื่อมต่อแล้ว";
+    connBadge.classList.add("connected");
+  };
+  ws.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.type === "state") {
+      renderState(data);
+    } else if (data.type === "progress") {
+      if (roomState) {
+        roomState.playback.position = data.position;
+        roomState.playback.duration = data.duration;
+        roomState.playback.is_playing = data.is_playing;
+      }
+      renderProgress(data.position, data.duration, data.is_playing);
+    }
+  };
+  ws.onclose = () => {
+    connBadge.textContent = "ขาดการเชื่อมต่อ — กำลังลองใหม่...";
+    connBadge.classList.remove("connected");
+    setTimeout(connectWebSocket, 1500);
+  };
+}
+
+loadNetworkInfo();
+connectWebSocket();

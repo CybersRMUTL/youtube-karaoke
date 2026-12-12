@@ -1,0 +1,363 @@
+"""FastAPI backend for the YouTube Karaoke System (Stage + Remote Controller)."""
+
+from __future__ import annotations
+
+import io
+import socket
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal
+
+import qrcode
+import qrcode.image.svg
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SEC,
+    create_session_token,
+    get_host_pin,
+    is_host_authenticated,
+    require_host,
+    verify_pin,
+    verify_session_token,
+)
+from app.state_manager import KaraokeStateManager
+from app.youtube_service import (
+    ensure_media_cached,
+    get_subtitles,
+    prefetch_media,
+    search_songs,
+    validate_video_id,
+)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    pin = get_host_pin()
+    print(f"\n{'=' * 54}")
+    print(f"  [HOST CONTROL PIN] : {pin}")
+    print("  (กำหนดเองได้ผ่าน env: KARAOKE_ADMIN_PIN=...)")
+    print(f"{'=' * 54}\n", flush=True)
+    yield
+
+
+app = FastAPI(title="YouTube Karaoke System", version="1.0.0", lifespan=lifespan)
+state = KaraokeStateManager()
+
+
+class SongPayload(BaseModel):
+    video_id: str = Field(..., min_length=6, max_length=20)
+    title: str = "Untitled"
+    channel: str = "YouTube"
+    duration: int = 0
+    duration_text: str = "--:--"
+    thumbnail: str = ""
+    is_karaoke: bool = False
+    requested_by: str = Field(default="Host", max_length=40)
+    play_now: bool = False
+    is_guest: bool = False
+
+
+class GuestSettingsPayload(BaseModel):
+    enabled: bool
+
+
+class LoginPayload(BaseModel):
+    pin: str = Field(..., min_length=1, max_length=64)
+
+
+class MovePayload(BaseModel):
+    direction: Literal["up", "down", "top"]
+
+
+class PlaybackPayload(BaseModel):
+    is_playing: bool | None = None
+    seek_to: float | None = Field(default=None, ge=0.0)
+    volume: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class AudioFxPayload(BaseModel):
+    vocal_cut: bool | None = None
+    vocal_cut_strength: float | None = Field(default=None, ge=0.0, le=1.0)
+    pitch_semitones: int | None = Field(default=None, ge=-6, le=6)
+    eq_preset: Literal["flat", "karaoke", "bass", "clear", "warm", "custom"] | None = None
+    eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
+
+
+class LyricsPayload(BaseModel):
+    mode: Literal["auto", "always", "off"] | None = None
+    lang: str | None = None
+    offset_ms: int | None = Field(default=None, ge=-10000, le=10000)
+
+
+def _get_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+@app.get("/")
+async def index_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="14" fill="#0b0d14"/>'
+        '<path d="M32 14a8 8 0 0 1 8 8v12a8 8 0 0 1-16 0V22a8 8 0 0 1 8-8z" fill="#38bdf8"/>'
+        '<path d="M20 32a12 12 0 0 0 24 0m-12 12v8m-7 0h14" stroke="#facc15" stroke-width="4" stroke-linecap="round" fill="none"/>'
+        "</svg>"
+    )
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.get("/stage")
+async def stage_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "stage.html")
+
+
+@app.get("/control")
+async def control_page(request: Request) -> FileResponse:
+    if not is_host_authenticated(request):
+        return FileResponse(
+            STATIC_DIR / "control_login.html",
+            headers={"Cache-Control": "no-store"},
+        )
+    return FileResponse(
+        STATIC_DIR / "control.html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(payload: LoginPayload, request: Request, response: Response) -> dict[str, Any]:
+    client_ip = request.client.host if request.client else "unknown"
+    if not verify_pin(payload.pin, client_ip=client_ip):
+        raise HTTPException(status_code=401, detail="รหัส PIN ไม่ถูกต้อง")
+    token = create_session_token()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SEC,
+        path="/",
+    )
+    return {"authenticated": True}
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(response: Response) -> dict[str, Any]:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"authenticated": False}
+
+
+@app.get("/join")
+async def join_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "join.html")
+
+
+@app.get("/api/network-info")
+async def network_info(request: Request) -> dict[str, Any]:
+    lan_ip = _get_lan_ip()
+    port = request.url.port or 8000
+    scheme = request.url.scheme or "http"
+    return {
+        "lan_ip": lan_ip,
+        "port": port,
+        "stage_url": f"{scheme}://{lan_ip}:{port}/stage",
+        "control_url": f"{scheme}://{lan_ip}:{port}/control",
+        "join_url": f"{scheme}://{lan_ip}:{port}/join",
+    }
+
+
+@app.get("/api/qr.svg")
+async def qr_svg(
+    request: Request,
+    target: Literal["join", "control"] = "join",
+) -> Response:
+    lan_ip = _get_lan_ip()
+    port = request.url.port or 8000
+    scheme = request.url.scheme or "http"
+    url = f"{scheme}://{lan_ip}:{port}/{target}"
+
+    img = qrcode.make(
+        url,
+        image_factory=qrcode.image.svg.SvgPathImage,
+        box_size=8,
+        border=2,
+    )
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(content=buf.getvalue(), media_type="image/svg+xml")
+
+
+@app.get("/api/search")
+async def api_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    mode: Literal["auto", "karaoke", "original"] = "auto",
+) -> dict[str, Any]:
+    try:
+        return await search_songs(q, mode=mode)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"YouTube search failed: {exc}") from exc
+
+
+@app.get("/api/subtitles/{video_id}")
+async def api_subtitles(
+    video_id: str,
+    lang: str | None = Query(default=None, max_length=20),
+) -> dict[str, Any]:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        return await get_subtitles(video_id, lang=lang)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Subtitle extraction failed: {exc}") from exc
+
+
+@app.get("/api/stream/{video_id}")
+async def api_stream(video_id: str) -> FileResponse:
+    """Same-origin MP4 stream with Range support for HTML5 <video> & Web Audio API."""
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        media_path = await ensure_media_cached(video_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Stream download failed: {exc}") from exc
+
+    return FileResponse(
+        media_path,
+        media_type="video/mp4",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/state")
+async def api_get_state() -> dict[str, Any]:
+    return state.snapshot()
+
+
+@app.post("/api/queue/add")
+async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any]:
+    try:
+        validate_video_id(payload.video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.is_guest:
+        if not state.guest_requests_enabled:
+            raise HTTPException(status_code=403, detail="Guest song requests are currently disabled")
+    else:
+        require_host(request)
+    prefetch_media(payload.video_id)
+    return await state.enqueue(
+        payload.model_dump(exclude={"play_now", "is_guest"}),
+        play_now=False if payload.is_guest else payload.play_now,
+    )
+
+
+@app.post("/api/queue/next", dependencies=[Depends(require_host)])
+async def api_queue_next() -> dict[str, Any]:
+    return await state.next_song()
+
+
+@app.post("/api/queue/{queue_id}/play", dependencies=[Depends(require_host)])
+async def api_queue_play(queue_id: str) -> dict[str, Any]:
+    return await state.play_queue_item(queue_id)
+
+
+@app.post("/api/queue/{queue_id}/move", dependencies=[Depends(require_host)])
+async def api_queue_move(queue_id: str, payload: MovePayload) -> dict[str, Any]:
+    return await state.move_queue_item(queue_id, payload.direction)
+
+
+@app.delete("/api/queue/{queue_id}", dependencies=[Depends(require_host)])
+async def api_queue_remove(queue_id: str) -> dict[str, Any]:
+    return await state.remove_queue_item(queue_id)
+
+
+@app.delete("/api/queue", dependencies=[Depends(require_host)])
+async def api_queue_clear() -> dict[str, Any]:
+    return await state.clear_queue()
+
+
+@app.post("/api/playback", dependencies=[Depends(require_host)])
+async def api_playback(payload: PlaybackPayload) -> dict[str, Any]:
+    return await state.update_playback(
+        is_playing=payload.is_playing,
+        seek_to=payload.seek_to,
+        volume=payload.volume,
+    )
+
+
+@app.post("/api/audio-fx", dependencies=[Depends(require_host)])
+async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
+    return await state.update_audio_fx(
+        vocal_cut=payload.vocal_cut,
+        vocal_cut_strength=payload.vocal_cut_strength,
+        pitch_semitones=payload.pitch_semitones,
+        eq_preset=payload.eq_preset,
+        eq_bands=payload.eq_bands,
+    )
+
+
+@app.post("/api/lyrics", dependencies=[Depends(require_host)])
+async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
+    return await state.update_lyrics(
+        mode=payload.mode,
+        lang=payload.lang,
+        offset_ms=payload.offset_ms,
+    )
+
+
+@app.post("/api/guest-settings", dependencies=[Depends(require_host)])
+async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
+    return await state.set_guest_requests_enabled(payload.enabled)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket) -> None:
+    await state.connect(ws)
+    is_host = verify_session_token(ws.cookies.get(SESSION_COOKIE_NAME))
+    try:
+        while True:
+            msg = await ws.receive_json()
+            msg_type = msg.get("type")
+            if msg_type == "progress":
+                await state.report_progress(
+                    position=float(msg.get("position", 0.0)),
+                    duration=float(msg.get("duration", 0.0)) if msg.get("duration") else None,
+                )
+            elif msg_type == "ended":
+                await state.next_song()
+            elif msg_type == "playback" and is_host:
+                await state.update_playback(
+                    is_playing=msg.get("is_playing"),
+                    seek_to=msg.get("seek_to"),
+                    volume=msg.get("volume"),
+                )
+    except WebSocketDisconnect:
+        state.disconnect(ws)
+    except Exception:
+        state.disconnect(ws)
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>ขอเพลงคาราโอเกะ — Guest</title>
+  <link rel="stylesheet" href="/static/join.css">
+</head>
+<body>
+  <header class="guest-header">
+    <div class="header-top">
+      <h1>ขอเพลงคาราโอเกะ</h1>
+      <div class="header-right">
+        <div class="theme-picker" role="group" aria-label="เลือกสีพาสเทล">
+          <button type="button" class="theme-dot active" data-theme-pick="pink" title="ชมพูพาสเทล" aria-label="ธีมชมพูพาสเทล"></button>
+          <button type="button" class="theme-dot" data-theme-pick="sky" title="ฟ้าพาสเทล" aria-label="ธีมฟ้าพาสเทล"></button>
+          <button type="button" class="theme-dot" data-theme-pick="mint" title="มิ้นท์พาสเทล" aria-label="ธีมมิ้นท์พาสเทล"></button>
+          <button type="button" class="theme-dot" data-theme-pick="peach" title="พีชพาสเทล" aria-label="ธีมพีชพาสเทล"></button>
+        </div>
+        <button type="button" class="name-chip" id="btn-change-name" hidden>
+          ผู้ร้อง: <strong id="display-guest-name"></strong> (เปลี่ยน)
+        </button>
+        <span class="live-dot" id="conn-dot" title="สถานะการเชื่อมต่อ"></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Now Playing Mini Banner -->
+  <section class="now-bar" id="now-bar" aria-label="กำลังเล่น">
+    <span class="now-label">กำลังเล่น:</span>
+    <span class="now-title" id="now-title">ยังไม่มีเพลง</span>
+  </section>
+
+  <!-- Feature Disabled Banner -->
+  <section class="gate-card closed" id="guest-closed-banner" hidden>
+    <h2>ปิดรับขอเพลงชั่วคราว</h2>
+    <p>ผู้ควบคุม (Host) ได้ปิดระบบขอเพลงจากมือถือไว้ชั่วคราว กรุณารอสักครู่หรือแจ้งผู้ควบคุมครับ</p>
+  </section>
+
+  <!-- Mandatory Name Gate -->
+  <section class="gate-card" id="name-gate" hidden>
+    <h2>ระบุชื่อของคุณก่อนเลือกเพลง</h2>
+    <p>ชื่อของคุณจะแสดงบนหน้าจอเวทีและในคิวเพลงเพื่อให้รู้ว่าถึงคิวใครแล้ว</p>
+    <form id="name-form" class="name-form">
+      <label class="visually-hidden" for="guest-name-input">ชื่อเล่นของคุณ</label>
+      <input
+        type="text"
+        id="guest-name-input"
+        maxlength="40"
+        placeholder="พิมพ์ชื่อเล่นของคุณ..."
+        autocomplete="name"
+        required
+      >
+      <button type="submit" class="btn-primary">ยืนยันชื่อ</button>
+    </form>
+    <div class="recent-names" id="recent-names" hidden>
+      <span class="recent-label">หรือเลือกชื่อที่อยู่ในคิว:</span>
+      <div class="recent-chips" id="recent-chips"></div>
+    </div>
+  </section>
+
+  <!-- Tabs & Main Guest App -->
+  <div id="guest-app" hidden>
+    <nav class="guest-tabs" role="tablist">
+      <button type="button" role="tab" class="g-tab active" id="gtab-search" aria-selected="true">
+        ค้นหา &amp; ขอเพลง
+      </button>
+      <button type="button" role="tab" class="g-tab" id="gtab-queue" aria-selected="false">
+        คิวเพลง (<span id="g-queue-count">0</span>)
+      </button>
+    </nav>
+
+    <main class="guest-main">
+      <!-- Search Panel -->
+      <section id="gpanel-search" role="tabpanel" aria-labelledby="gtab-search">
+        <search>
+          <form id="g-search-form" class="g-search-form">
+            <label class="visually-hidden" for="g-search-input">ชื่อเพลงหรือศิลปิน</label>
+            <input
+              type="search"
+              id="g-search-input"
+              placeholder="พิมพ์ชื่อเพลง หรือ ศิลปิน..."
+              required
+            >
+            <button type="submit" class="btn-primary">ค้นหา</button>
+          </form>
+        </search>
+        <div class="g-status" id="g-status" role="status" aria-live="polite">
+          พิมพ์ชื่อเพลงที่อยากร้อง แล้วกดค้นหาได้เลย
+        </div>
+        <ul class="g-list" id="g-results"></ul>
+      </section>
+
+      <!-- Queue Panel -->
+      <section id="gpanel-queue" role="tabpanel" aria-labelledby="gtab-queue" hidden>
+        <p class="g-empty" id="g-queue-empty">คิวว่างอยู่ — ขอเพลงเป็นคนแรกเลย!</p>
+        <ol class="g-list" id="g-queue-list"></ol>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="g-toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/static/join.js"></script>
+</body>
+</html>

@@ -1,0 +1,263 @@
+"""Room state and WebSocket broadcast manager for the Karaoke system."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any
+
+from fastapi import WebSocket
+
+
+class KaraokeStateManager:
+    """Manages playback, queue, audio FX, and subtitle sync state across clients."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._clients: set[WebSocket] = set()
+        self.current_song: dict[str, Any] | None = None
+        self.queue: list[dict[str, Any]] = []
+        self.playback: dict[str, Any] = {
+            "is_playing": False,
+            "position": 0.0,
+            "duration": 0.0,
+            "volume": 1.0,
+            "seek_to": None,
+            "seek_nonce": 0,
+        }
+        self.audio_fx: dict[str, Any] = {
+            "vocal_cut": False,
+            "vocal_cut_strength": 1.0,
+            "pitch_semitones": 0,
+            "eq_preset": "flat",
+            "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
+        }
+        self.lyrics: dict[str, Any] = {
+            "mode": "auto",  # "auto" | "always" | "off"
+            "lang": None,
+            "offset_ms": 0,
+        }
+        self.guest_requests_enabled: bool = True
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a JSON-serializable snapshot of the full room state."""
+        return {
+            "type": "state",
+            "current_song": self.current_song,
+            "queue": list(self.queue),
+            "playback": dict(self.playback),
+            "audio_fx": dict(self.audio_fx),
+            "lyrics": dict(self.lyrics),
+            "guest_requests_enabled": self.guest_requests_enabled,
+        }
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+        await ws.send_json(self.snapshot())
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def broadcast(self, payload: dict[str, Any] | None = None) -> None:
+        data = payload or self.snapshot()
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_json(data)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
+
+    @staticmethod
+    def _make_queue_item(song: dict[str, Any]) -> dict[str, Any]:
+        requester = (song.get("requested_by") or "Host").strip()[:40] or "Host"
+        return {
+            "queue_id": uuid.uuid4().hex[:10],
+            "video_id": song["video_id"],
+            "title": song.get("title", "Untitled"),
+            "channel": song.get("channel", "YouTube"),
+            "duration": int(song.get("duration") or 0),
+            "duration_text": song.get("duration_text", "--:--"),
+            "thumbnail": song.get("thumbnail", ""),
+            "is_karaoke": bool(song.get("is_karaoke", False)),
+            "requested_by": requester,
+        }
+
+    async def enqueue(self, song: dict[str, Any], play_now: bool = False) -> dict[str, Any]:
+        async with self._lock:
+            item = self._make_queue_item(song)
+            if play_now:
+                self.current_song = item
+                self.playback["is_playing"] = True
+                self.playback["position"] = 0.0
+                self.playback["duration"] = float(item["duration"])
+                self.playback["seek_to"] = 0.0
+                self.playback["seek_nonce"] += 1
+                self.lyrics["lang"] = None
+            else:
+                self.queue.append(item)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def next_song(self) -> dict[str, Any]:
+        async with self._lock:
+            if self.queue:
+                nxt = self.queue.pop(0)
+                self.current_song = nxt
+                self.playback["is_playing"] = True
+                self.playback["position"] = 0.0
+                self.playback["duration"] = float(nxt["duration"])
+                self.playback["seek_to"] = 0.0
+                self.playback["seek_nonce"] += 1
+                self.lyrics["lang"] = None
+            else:
+                self.current_song = None
+                self.playback["is_playing"] = False
+                self.playback["position"] = 0.0
+                self.playback["duration"] = 0.0
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def play_queue_item(self, queue_id: str) -> dict[str, Any]:
+        async with self._lock:
+            idx = next((i for i, q in enumerate(self.queue) if q["queue_id"] == queue_id), -1)
+            if idx != -1:
+                item = self.queue.pop(idx)
+                self.current_song = item
+                self.playback["is_playing"] = True
+                self.playback["position"] = 0.0
+                self.playback["duration"] = float(item["duration"])
+                self.playback["seek_to"] = 0.0
+                self.playback["seek_nonce"] += 1
+                self.lyrics["lang"] = None
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def remove_queue_item(self, queue_id: str) -> dict[str, Any]:
+        async with self._lock:
+            self.queue = [q for q in self.queue if q["queue_id"] != queue_id]
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def move_queue_item(self, queue_id: str, direction: str) -> dict[str, Any]:
+        async with self._lock:
+            idx = next((i for i, q in enumerate(self.queue) if q["queue_id"] == queue_id), -1)
+            if idx != -1:
+                if direction == "up" and idx > 0:
+                    self.queue[idx - 1], self.queue[idx] = self.queue[idx], self.queue[idx - 1]
+                elif direction == "down" and idx < len(self.queue) - 1:
+                    self.queue[idx + 1], self.queue[idx] = self.queue[idx], self.queue[idx + 1]
+                elif direction == "top" and idx > 0:
+                    item = self.queue.pop(idx)
+                    self.queue.insert(0, item)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def clear_queue(self) -> dict[str, Any]:
+        async with self._lock:
+            self.queue.clear()
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def update_playback(
+        self,
+        *,
+        is_playing: bool | None = None,
+        seek_to: float | None = None,
+        volume: float | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if is_playing is True and self.current_song is None and self.queue:
+                nxt = self.queue.pop(0)
+                self.current_song = nxt
+                self.playback["is_playing"] = True
+                self.playback["position"] = 0.0
+                self.playback["duration"] = float(nxt["duration"])
+                self.playback["seek_to"] = 0.0
+                self.playback["seek_nonce"] += 1
+                self.lyrics["lang"] = None
+            elif is_playing is not None:
+                self.playback["is_playing"] = is_playing
+            if seek_to is not None:
+                clamped = max(0.0, float(seek_to))
+                self.playback["position"] = clamped
+                self.playback["seek_to"] = clamped
+                self.playback["seek_nonce"] += 1
+            if volume is not None:
+                self.playback["volume"] = max(0.0, min(1.0, float(volume)))
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def report_progress(self, position: float, duration: float | None = None) -> None:
+        """Called periodically by Stage player to keep Controller progress bar synced."""
+        async with self._lock:
+            self.playback["position"] = max(0.0, float(position))
+            if duration is not None and duration > 0:
+                self.playback["duration"] = float(duration)
+            payload = {
+                "type": "progress",
+                "position": self.playback["position"],
+                "duration": self.playback["duration"],
+                "is_playing": self.playback["is_playing"],
+            }
+        await self.broadcast(payload)
+
+    async def update_audio_fx(
+        self,
+        *,
+        vocal_cut: bool | None = None,
+        vocal_cut_strength: float | None = None,
+        pitch_semitones: int | None = None,
+        eq_preset: str | None = None,
+        eq_bands: list[float] | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if vocal_cut is not None:
+                self.audio_fx["vocal_cut"] = bool(vocal_cut)
+            if vocal_cut_strength is not None:
+                self.audio_fx["vocal_cut_strength"] = max(0.0, min(1.0, float(vocal_cut_strength)))
+            if pitch_semitones is not None:
+                self.audio_fx["pitch_semitones"] = max(-6, min(6, int(pitch_semitones)))
+            if eq_preset is not None:
+                self.audio_fx["eq_preset"] = eq_preset
+            if eq_bands is not None and len(eq_bands) == 5:
+                self.audio_fx["eq_bands"] = [
+                    max(-12.0, min(12.0, float(b))) for b in eq_bands
+                ]
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def update_lyrics(
+        self,
+        *,
+        mode: str | None = None,
+        lang: str | None = None,
+        offset_ms: int | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if mode in ("auto", "always", "off"):
+                self.lyrics["mode"] = mode
+            if lang is not None:
+                self.lyrics["lang"] = lang or None
+            if offset_ms is not None:
+                self.lyrics["offset_ms"] = max(-10000, min(10000, int(offset_ms)))
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def set_guest_requests_enabled(self, enabled: bool) -> dict[str, Any]:
+        async with self._lock:
+            self.guest_requests_enabled = bool(enabled)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
