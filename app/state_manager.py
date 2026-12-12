@@ -36,6 +36,7 @@ class KaraokeStateManager:
             "mode": "auto",  # "auto" | "always" | "off"
             "lang": None,
             "offset_ms": 0,
+            "lrc_id": None,
         }
         self.guest_requests_enabled: bool = True
 
@@ -96,6 +97,8 @@ class KaraokeStateManager:
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
                 self.lyrics["lang"] = None
+                self.lyrics["lrc_id"] = None
+                self.lyrics["offset_ms"] = 0
             else:
                 self.queue.append(item)
             snap = self.snapshot()
@@ -113,6 +116,8 @@ class KaraokeStateManager:
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
                 self.lyrics["lang"] = None
+                self.lyrics["lrc_id"] = None
+                self.lyrics["offset_ms"] = 0
             else:
                 self.current_song = None
                 self.playback["is_playing"] = False
@@ -134,6 +139,8 @@ class KaraokeStateManager:
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
                 self.lyrics["lang"] = None
+                self.lyrics["lrc_id"] = None
+                self.lyrics["offset_ms"] = 0
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap
@@ -195,6 +202,8 @@ class KaraokeStateManager:
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
                 self.lyrics["lang"] = None
+                self.lyrics["lrc_id"] = None
+                self.lyrics["offset_ms"] = 0
             elif is_playing is not None:
                 self.playback["is_playing"] = is_playing
             if seek_to is not None:
@@ -254,6 +263,8 @@ class KaraokeStateManager:
         mode: str | None = None,
         lang: str | None = None,
         offset_ms: int | None = None,
+        lrc_id: int | None = None,
+        reset_lrc: bool = False,
     ) -> dict[str, Any]:
         async with self._lock:
             if mode in ("auto", "always", "off"):
@@ -261,7 +272,12 @@ class KaraokeStateManager:
             if lang is not None:
                 self.lyrics["lang"] = lang or None
             if offset_ms is not None:
-                self.lyrics["offset_ms"] = max(-10000, min(10000, int(offset_ms)))
+                self.lyrics["offset_ms"] = max(-60000, min(60000, int(offset_ms)))
+            if reset_lrc:
+                self.lyrics["lrc_id"] = None
+            elif lrc_id is not None:
+                self.lyrics["lrc_id"] = int(lrc_id)
+                self.lyrics["offset_ms"] = 0
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap

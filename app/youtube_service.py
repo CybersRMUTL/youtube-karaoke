@@ -13,6 +13,13 @@ from typing import Any
 import httpx
 import yt_dlp
 
+from app.lyrics_service import (
+    compute_auto_offset_ms,
+    get_lrclib_by_id,
+    parse_lrc,
+    search_lrclib,
+)
+
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 
 KARAOKE_KEYWORDS = (
@@ -307,11 +314,14 @@ def get_available_subtitle_tracks(info: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _pick_subtitle_track(
-    info: dict[str, Any], requested_lang: str | None = None
+    info: dict[str, Any],
+    requested_lang: str | None = None,
+    *,
+    allow_auto: bool = True,
 ) -> tuple[str, str, list[dict[str, Any]]] | None:
     """Pick the best subtitle track (lang, source, format_list)."""
     manual = info.get("subtitles") or {}
-    auto = info.get("automatic_captions") or {}
+    auto = (info.get("automatic_captions") or {}) if allow_auto else {}
 
     if requested_lang:
         if requested_lang in manual:
@@ -453,40 +463,132 @@ def parse_vtt_subtitles(vtt_text: str) -> list[dict[str, Any]]:
     return lines
 
 
-async def get_subtitles(video_id: str, lang: str | None = None) -> dict[str, Any]:
-    """Fetch and parse subtitles for a YouTube video."""
-    info = await get_video_info(video_id)
-    available = get_available_subtitle_tracks(info)
-    picked = _pick_subtitle_track(info, lang)
-    if not picked:
-        return {
-            "video_id": video_id,
-            "has_subtitles": False,
-            "language": None,
-            "source": None,
-            "available_languages": available,
-            "lines": [],
-        }
-
-    picked_lang, source_label, fmts = picked
+async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     fmt_by_ext = {f.get("ext"): f.get("url") for f in fmts if f.get("url")}
-
-    lines: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         if "json3" in fmt_by_ext:
             resp = await client.get(fmt_by_ext["json3"])
             if resp.status_code == 200:
-                lines = parse_json3_subtitles(resp.json())
+                return parse_json3_subtitles(resp.json())
         elif "vtt" in fmt_by_ext:
             resp = await client.get(fmt_by_ext["vtt"])
             if resp.status_code == 200:
-                lines = parse_vtt_subtitles(resp.text)
+                return parse_vtt_subtitles(resp.text)
+    return []
+
+
+async def get_subtitles(
+    video_id: str,
+    lang: str | None = None,
+    lrc_id: int | None = None,
+) -> dict[str, Any]:
+    """Fetch karaoke lyrics with priority:
+    1. Explicit LRCLIB ID (if Host selected one)
+    2. YouTube Manual Subtitles (non-ASR)
+    3. LRCLIB Synced LRC (ranked by duration match + auto-offset via YT vocal start)
+    4. YouTube Automatic Captions (ASR fallback)
+    """
+    info = await get_video_info(video_id)
+    available = get_available_subtitle_tracks(info)
+    yt_duration = int(info.get("duration") or 0)
+    yt_duration_ms = yt_duration * 1000 if yt_duration else None
+
+    # Helper to grab YT auto lines for auto-offset anchor
+    async def _get_yt_anchor_lines() -> list[dict[str, Any]]:
+        auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)
+        if not auto_pick:
+            return []
+        return await _download_yt_subtitle_lines(auto_pick[2])
+
+    # 1. Explicit LRCLIB selection
+    if lrc_id is not None:
+        record = await get_lrclib_by_id(lrc_id)
+        if record:
+            lines = parse_lrc(record["synced_lyrics"], yt_duration_ms)
+            yt_lines = await _get_yt_anchor_lines() if lines else []
+            auto_offset = compute_auto_offset_ms(lines, yt_lines, yt_duration, record.get("duration"))
+            return {
+                "video_id": video_id,
+                "has_subtitles": len(lines) > 0,
+                "language": "lrc",
+                "source": "lrclib",
+                "duration_match": "manual",
+                "auto_offset_ms": auto_offset,
+                "lrc_track": f"{record['track_name']} — {record['artist_name']}",
+                "available_languages": available,
+                "lines": lines,
+            }
+
+    # 2. YouTube Manual Subtitles (human-authored)
+    manual_pick = _pick_subtitle_track(info, lang, allow_auto=False)
+    if manual_pick:
+        picked_lang, _src, fmts = manual_pick
+        lines = await _download_yt_subtitle_lines(fmts)
+        if lines:
+            return {
+                "video_id": video_id,
+                "has_subtitles": True,
+                "language": picked_lang,
+                "source": "youtube_manual",
+                "duration_match": "exact",
+                "auto_offset_ms": 0,
+                "lrc_track": None,
+                "available_languages": available,
+                "lines": lines,
+            }
+
+    # 3. LRCLIB Synced LRC
+    title = info.get("title") or ""
+    if title:
+        try:
+            lrc_candidates = await search_lrclib(title, target_duration=yt_duration or None)
+        except Exception:
+            lrc_candidates = []
+        if lrc_candidates:
+            best = lrc_candidates[0]
+            lines = parse_lrc(best["synced_lyrics"], yt_duration_ms)
+            if lines:
+                yt_lines = await _get_yt_anchor_lines()
+                auto_offset = compute_auto_offset_ms(
+                    lines, yt_lines, yt_duration, best.get("duration")
+                )
+                return {
+                    "video_id": video_id,
+                    "has_subtitles": True,
+                    "language": "lrc",
+                    "source": "lrclib",
+                    "duration_match": best["duration_match"],
+                    "auto_offset_ms": auto_offset,
+                    "lrc_track": f"{best['track_name']} — {best['artist_name']}",
+                    "available_languages": available,
+                    "lines": lines,
+                }
+
+    # 4. Fallback: YouTube Automatic Captions (ASR)
+    auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)
+    if auto_pick:
+        picked_lang, _src, fmts = auto_pick
+        lines = await _download_yt_subtitle_lines(fmts)
+        return {
+            "video_id": video_id,
+            "has_subtitles": len(lines) > 0,
+            "language": picked_lang,
+            "source": "youtube_auto",
+            "duration_match": "exact",
+            "auto_offset_ms": 0,
+            "lrc_track": None,
+            "available_languages": available,
+            "lines": lines,
+        }
 
     return {
         "video_id": video_id,
-        "has_subtitles": len(lines) > 0,
-        "language": picked_lang,
-        "source": source_label,
+        "has_subtitles": False,
+        "language": None,
+        "source": None,
+        "duration_match": None,
+        "auto_offset_ms": 0,
+        "lrc_track": None,
         "available_languages": available,
-        "lines": lines,
+        "lines": [],
     }

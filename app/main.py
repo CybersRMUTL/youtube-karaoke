@@ -25,6 +25,7 @@ from app.auth import (
     verify_pin,
     verify_session_token,
 )
+from app.lyrics_service import search_lrclib
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     ensure_media_cached,
@@ -100,7 +101,9 @@ class AudioFxPayload(BaseModel):
 class LyricsPayload(BaseModel):
     mode: Literal["auto", "always", "off"] | None = None
     lang: str | None = None
-    offset_ms: int | None = Field(default=None, ge=-10000, le=10000)
+    offset_ms: int | None = Field(default=None, ge=-60000, le=60000)
+    lrc_id: int | None = None
+    reset_lrc: bool = False
 
 
 def _get_lan_ip() -> str:
@@ -225,6 +228,7 @@ async def api_search(
 async def api_subtitles(
     video_id: str,
     lang: str | None = Query(default=None, max_length=20),
+    lrc_id: int | None = Query(default=None),
 ) -> dict[str, Any]:
     try:
         validate_video_id(video_id)
@@ -232,9 +236,33 @@ async def api_subtitles(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        return await get_subtitles(video_id, lang=lang)
+        return await get_subtitles(video_id, lang=lang, lrc_id=lrc_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Subtitle extraction failed: {exc}") from exc
+
+
+@app.get("/api/lyrics/search")
+async def api_lyrics_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    duration: int | None = Query(default=None, ge=0),
+) -> dict[str, Any]:
+    try:
+        candidates = await search_lrclib(q, target_duration=duration)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Lyrics search failed: {exc}") from exc
+    return {
+        "results": [
+            {
+                "id": c["id"],
+                "track_name": c["track_name"],
+                "artist_name": c["artist_name"],
+                "duration": c["duration"],
+                "duration_match": c["duration_match"],
+                "duration_diff": c["duration_diff"],
+            }
+            for c in candidates
+        ]
+    }
 
 
 @app.get("/api/stream/{video_id}")
@@ -351,6 +379,8 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         mode=payload.mode,
         lang=payload.lang,
         offset_ms=payload.offset_ms,
+        lrc_id=payload.lrc_id,
+        reset_lrc=payload.reset_lrc,
     )
 
 

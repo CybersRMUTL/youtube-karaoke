@@ -803,6 +803,86 @@ input[type="range"] {
   color: var(--accent-text);
 }
 
+/* LRCLIB Search Panel */
+.lrc-search-panel {
+  padding: 0.65rem 0.7rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lrc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.lrc-form {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.lrc-form input {
+  flex: 1;
+  padding: 0.35rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+.lrc-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-block-size: 160px;
+  overflow-y: auto;
+}
+
+.lrc-results[hidden] {
+  display: none;
+}
+
+.lrc-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.lrc-item-meta {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.lrc-item-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lrc-item-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
 /* QR Tab */
 .qr-panel-body {
   display: flex;

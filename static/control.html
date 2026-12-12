@@ -185,7 +185,24 @@
               <div class="btn-group">
                 <button type="button" class="btn-secondary" id="btn-offset-minus">-0.5s</button>
                 <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
+                <button type="button" class="btn-primary" id="btn-tap-sync" title="กดเมื่อนักร้องเริ่มร้องคำแรกของเพลง">
+                  ท่อนแรกเริ่มตรงนี้
+                </button>
               </div>
+            </div>
+
+            <!-- LRCLIB Manual Lyrics Search -->
+            <div class="lrc-search-panel">
+              <div class="lrc-head">
+                <span>ค้นหาเนื้อเพลงตรงจังหวะ (LRCLIB)</span>
+                <span class="badge" id="lrc-source-badge">อัตโนมัติ</span>
+              </div>
+              <div class="lrc-form">
+                <label class="visually-hidden" for="lrc-search-input">ชื่อเพลงสำหรับค้นหา LRC</label>
+                <input type="search" id="lrc-search-input" placeholder="พิมพ์ชื่อเพลง / ศิลปิน...">
+                <button type="button" class="btn-secondary" id="btn-lrc-search">หา LRC</button>
+              </div>
+              <ul class="lrc-results" id="lrc-results" hidden></ul>
             </div>
 
             <div class="eq-panel">

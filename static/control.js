@@ -33,6 +33,11 @@ const lyricsMode = document.getElementById("lyrics-mode");
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
 const btnOffsetPlus = document.getElementById("btn-offset-plus");
+const btnTapSync = document.getElementById("btn-tap-sync");
+const lrcSourceBadge = document.getElementById("lrc-source-badge");
+const lrcSearchInput = document.getElementById("lrc-search-input");
+const btnLrcSearch = document.getElementById("btn-lrc-search");
+const lrcResultsList = document.getElementById("lrc-results");
 const eqPresetBtns = document.querySelectorAll("[data-eq-preset]");
 const eqBandInputs = document.querySelectorAll("[data-eq-band]");
 
@@ -80,6 +85,7 @@ let roomState = null;
 let isDraggingSeek = false;
 let ws = null;
 let lastSearchData = null;
+let lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
 
 function popButton(btn) {
   if (!btn) return;
@@ -217,6 +223,14 @@ function renderState(st) {
   }
   const offsetSec = ((lyr.offset_ms || 0) / 1000).toFixed(1);
   offsetReadout.textContent = `${Number(offsetSec) > 0 ? "+" : ""}${offsetSec}s`;
+
+  if (song && (lastSubMeta.video_id !== song.video_id || lastSubMeta.lrc_id !== (lyr.lrc_id || null))) {
+    refreshSubtitleMeta(song.video_id, lyr.lrc_id || null);
+  } else if (!song) {
+    lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
+    lrcSourceBadge.textContent = "ไม่มีเพลง";
+    lrcSourceBadge.className = "badge";
+  }
 
   renderQueue(st.queue || []);
   if (lastSearchData) {
@@ -463,6 +477,98 @@ btnKeyUp.addEventListener("click", () => {
 
 lyricsMode.addEventListener("change", () => {
   postJson("/api/lyrics", { mode: lyricsMode.value });
+});
+
+async function refreshSubtitleMeta(videoId, lrcId) {
+  lastSubMeta = { video_id: videoId, lrc_id: lrcId, first_line_ms: 0, source: null };
+  lrcSourceBadge.textContent = "กำลังตรวจสอบซับ...";
+  lrcSourceBadge.className = "badge";
+  try {
+    const qs = lrcId ? `?lrc_id=${encodeURIComponent(lrcId)}` : "";
+    const resp = await fetch(`/api/subtitles/${encodeURIComponent(videoId)}${qs}`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const firstLineMs = data.lines && data.lines.length > 0 ? data.lines[0].start_ms : 0;
+    lastSubMeta = { video_id: videoId, lrc_id: lrcId, first_line_ms: firstLineMs, source: data.source };
+
+    if (!data.has_subtitles) {
+      lrcSourceBadge.textContent = "ไม่พบซับไตเติล";
+      lrcSourceBadge.className = "badge sub";
+    } else if (data.source === "lrclib") {
+      const matchTag = data.duration_match === "exact" ? "ตรงจังหวะ" : "เทียบเวลา";
+      lrcSourceBadge.textContent = `LRCLIB (${matchTag})`;
+      lrcSourceBadge.className = "badge";
+    } else if (data.source === "youtube_manual") {
+      lrcSourceBadge.textContent = "YouTube ซับแท้";
+      lrcSourceBadge.className = "badge";
+    } else {
+      lrcSourceBadge.textContent = "YouTube ซับอัตโนมัติ (อาจไม่ตรง)";
+      lrcSourceBadge.className = "badge sub";
+    }
+  } catch {
+    lrcSourceBadge.textContent = "โหลดข้อมูลซับไม่สำเร็จ";
+  }
+}
+
+btnTapSync.addEventListener("click", () => {
+  if (!roomState?.current_song) return;
+  const posMs = Math.round((roomState.playback?.position || 0) * 1000);
+  const firstMs = lastSubMeta.first_line_ms || 0;
+  // Stage computes: nowMs = currentTimeMs + offset_ms, so to make firstMs align with posMs:
+  const newOffset = firstMs - posMs;
+  postJson("/api/lyrics", { offset_ms: newOffset });
+});
+
+btnLrcSearch.addEventListener("click", async () => {
+  const q = lrcSearchInput.value.trim() || roomState?.current_song?.title || "";
+  if (!q) return;
+  lrcSearchInput.value = q;
+  lrcResultsList.hidden = false;
+  lrcResultsList.innerHTML = "<li class='lrc-item'>กำลังค้นหา...</li>";
+  const dur = roomState?.current_song?.duration || 0;
+  try {
+    const resp = await fetch(`/api/lyrics/search?q=${encodeURIComponent(q)}&duration=${dur}`);
+    if (!resp.ok) throw new Error();
+    const data = await resp.json();
+    const items = data.results || [];
+    lrcResultsList.innerHTML = "";
+    if (items.length === 0) {
+      lrcResultsList.innerHTML = "<li class='lrc-item'>ไม่พบเนื้อเพลง LRC ที่ตรงกัน</li>";
+      return;
+    }
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "lrc-item";
+      const meta = document.createElement("div");
+      meta.className = "lrc-item-meta";
+      const title = document.createElement("div");
+      title.className = "lrc-item-title";
+      title.textContent = `${item.track_name} — ${item.artist_name}`;
+      const sub = document.createElement("div");
+      sub.className = "lrc-item-sub";
+      const matchLabel =
+        item.duration_match === "exact"
+          ? "เวลาตรงเป๊ะ"
+          : item.duration_match === "close"
+            ? "เวลาใกล้เคียง"
+            : "อาจมี Intro ต่างกัน";
+      sub.textContent = `${formatTime(item.duration)} • ${matchLabel}`;
+      meta.append(title, sub);
+
+      const useBtn = makeButton({
+        text: "ใช้ซับนี้",
+        className: "btn-primary",
+        onClick: () => {
+          postJson("/api/lyrics", { lrc_id: item.id, mode: "always" });
+          lrcResultsList.hidden = true;
+        },
+      });
+      li.append(meta, useBtn);
+      lrcResultsList.appendChild(li);
+    });
+  } catch {
+    lrcResultsList.innerHTML = "<li class='lrc-item'>ค้นหาไม่สำเร็จ</li>";
+  }
 });
 
 btnOffsetMinus.addEventListener("click", () => {

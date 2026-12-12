@@ -41,7 +41,7 @@ let eqNodes = [];
 let currentSong = null;
 let currentQueue = [];
 let currentLyricsData = null;
-let currentLyricsConfig = { mode: "auto", lang: null, offset_ms: 0 };
+let currentLyricsConfig = { mode: "auto", lang: null, offset_ms: 0, lrc_id: null };
 let lastSeekNonce = -1;
 let lastAudioFx = { vocal_cut: false, vocal_cut_strength: 1.0, pitch_semitones: 0 };
 let toastTimer = null;
@@ -238,11 +238,14 @@ function applyAudioFx(fx, announce = true) {
   }
 }
 
-async function loadSubtitlesForSong(song, lang) {
+async function loadSubtitlesForSong(song, lang, lrcId = null) {
   currentLyricsData = null;
   if (!song) return;
   try {
-    const qs = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+    const params = new URLSearchParams();
+    if (lang) params.set("lang", lang);
+    if (lrcId) params.set("lrc_id", String(lrcId));
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const resp = await fetch(`/api/subtitles/${encodeURIComponent(song.video_id)}${qs}`);
     if (!resp.ok) return;
     currentLyricsData = await resp.json();
@@ -265,9 +268,9 @@ async function applyState(st) {
     cornerQr.hidden = !showCornerQr;
   }
 
-  const langChanged =
+  const lyricsSourceChanged =
     st.lyrics &&
-    currentLyricsConfig.lang !== st.lyrics.lang &&
+    (currentLyricsConfig.lang !== st.lyrics.lang || currentLyricsConfig.lrc_id !== st.lyrics.lrc_id) &&
     incomingSong &&
     currentSong &&
     incomingSong.video_id === currentSong.video_id;
@@ -295,7 +298,7 @@ async function applyState(st) {
 
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
-      loadSubtitlesForSong(currentSong, currentLyricsConfig.lang);
+      loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
       showSongTransition(prevSong ? "จบเพลงแล้ว • เพลงถัดไป" : "กำลังเริ่มเพลง", currentSong);
     } else {
       videoEl.pause();
@@ -311,8 +314,8 @@ async function applyState(st) {
         showSongTransition("จบเพลงแล้ว", prevSong);
       }
     }
-  } else if (langChanged) {
-    loadSubtitlesForSong(currentSong, currentLyricsConfig.lang);
+  } else if (lyricsSourceChanged) {
+    loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
   }
 
   // Sync playback
@@ -384,7 +387,9 @@ function updateLyricsFrame() {
       mode === "always" || (mode === "auto" && !currentSong.is_karaoke);
 
     if (shouldShow) {
-      const nowMs = videoEl.currentTime * 1000 + (currentLyricsConfig.offset_ms || 0);
+      const manualOffset = currentLyricsConfig.offset_ms || 0;
+      const effectiveOffset = manualOffset !== 0 ? manualOffset : (currentLyricsData.auto_offset_ms || 0);
+      const nowMs = videoEl.currentTime * 1000 + effectiveOffset;
       const lines = currentLyricsData.lines || [];
 
       let activeIdx = -1;

@@ -1,5 +1,6 @@
 """Tests for karaoke classification and subtitle parsing."""
 
+from app.lyrics_service import clean_song_title, compute_auto_offset_ms, parse_lrc
 from app.youtube_service import (
     is_karaoke_video,
     parse_json3_subtitles,
@@ -70,3 +71,24 @@ Line two
     assert lines[0]["start_ms"] == 1000
     assert lines[0]["end_ms"] == 4500
     assert lines[1]["start_ms"] == 5000
+
+
+def test_clean_song_title_and_parse_lrc():
+    assert clean_song_title("Bodyslam - แสงสุดท้าย (Official MV) [4K]") == "Bodyslam - แสงสุดท้าย"
+
+    lrc = "[00:10.50]ท่อนที่หนึ่ง\n[00:15.00]ท่อนที่สอง\n"
+    parsed = parse_lrc(lrc)
+    assert len(parsed) == 2
+    assert parsed[0]["start_ms"] == 10500
+    assert parsed[0]["end_ms"] == 15000
+    assert parsed[0]["text"] == "ท่อนที่หนึ่ง"
+    assert parsed[1]["start_ms"] == 15000
+
+
+def test_compute_auto_offset_ms():
+    lrc_lines = [{"start_ms": 5000, "text": "Hello"}]
+    yt_lines = [{"start_ms": 500, "text": "[Music]"}, {"start_ms": 17000, "text": "Hello"}]
+    # Exact duration match -> 0 offset
+    assert compute_auto_offset_ms(lrc_lines, yt_lines, 200, 201) == 0
+    # MV has 12s intro -> offset +12000ms
+    assert compute_auto_offset_ms(lrc_lines, yt_lines, 212, 200) == 12000
