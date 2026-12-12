@@ -199,11 +199,7 @@ def _extract_info_sync(video_id: str) -> dict[str, Any]:
     ydl_opts = {
         **_base_ydl_opts(),
         "skip_download": True,
-        "format": (
-            "best[ext=mp4][vcodec!=none][acodec!=none]/"
-            "best[vcodec!=none][acodec!=none]/"
-            "best"
-        ),
+        "ignore_no_formats_error": True,
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -245,7 +241,9 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
         "format": (
             "best[ext=mp4][vcodec!=none][acodec!=none]/"
             "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
-            "best[vcodec!=none][acodec!=none]/best"
+            "bestvideo[height<=720]+bestaudio/"
+            "bestvideo+bestaudio/"
+            "best"
         ),
         "merge_output_format": "mp4",
         "outtmpl": tmp_tpl,
