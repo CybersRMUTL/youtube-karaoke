@@ -105,7 +105,10 @@ async function initAudioGraph() {
     pitchNode = null;
   }
 
-  // Vocal Cut + Bass Preservation Network
+  // 3-Band Crossover Vocal Cut Network:
+  // - Low (<250 Hz): preserved in stereo (kick, bass, warmth)
+  // - Mid (250 Hz - 3.5 kHz): L - R phase cancellation targets lead vocals
+  // - High (>3.5 kHz): preserved in stereo (cymbals, hi-hats, air & sparkle)
   dryGain = audioCtx.createGain();
   dryGain.gain.value = 1;
 
@@ -115,28 +118,42 @@ async function initAudioGraph() {
   const splitter = audioCtx.createChannelSplitter(2);
   const merger = audioCtx.createChannelMerger(2);
 
+  // 1) Low Band (<250 Hz) preserved in stereo
   const lpL = audioCtx.createBiquadFilter();
   lpL.type = "lowpass";
-  lpL.frequency.value = 180;
+  lpL.frequency.value = 250;
   const lpR = audioCtx.createBiquadFilter();
   lpR.type = "lowpass";
-  lpR.frequency.value = 180;
+  lpR.frequency.value = 250;
 
-  const hpL = audioCtx.createBiquadFilter();
-  hpL.type = "highpass";
-  hpL.frequency.value = 180;
-  const hpR = audioCtx.createBiquadFilter();
-  hpR.type = "highpass";
-  hpR.frequency.value = 180;
+  // 2) Mid Vocal Band (250 Hz - 3500 Hz) -> L - R cancellation
+  const midHpL = audioCtx.createBiquadFilter();
+  midHpL.type = "highpass";
+  midHpL.frequency.value = 250;
+  const midLpL = audioCtx.createBiquadFilter();
+  midLpL.type = "lowpass";
+  midLpL.frequency.value = 3500;
+
+  const midHpR = audioCtx.createBiquadFilter();
+  midHpR.type = "highpass";
+  midHpR.frequency.value = 250;
+  const midLpR = audioCtx.createBiquadFilter();
+  midLpR.type = "lowpass";
+  midLpR.frequency.value = 3500;
 
   const invertR = audioCtx.createGain();
   invertR.gain.value = -1;
 
-  const bassGain = audioCtx.createGain();
-  bassGain.gain.value = 0.7;
-
   const diffGain = audioCtx.createGain();
-  diffGain.gain.value = 0.9;
+  diffGain.gain.value = 0.85;
+
+  // 3) High Band (>3500 Hz) preserved in stereo
+  const hpL = audioCtx.createBiquadFilter();
+  hpL.type = "highpass";
+  hpL.frequency.value = 3500;
+  const hpR = audioCtx.createBiquadFilter();
+  hpR.type = "highpass";
+  hpR.frequency.value = 3500;
 
   masterGain = audioCtx.createGain();
   masterGain.gain.value = 1.0;
@@ -168,22 +185,32 @@ async function initAudioGraph() {
   fxInput.connect(dryGain);
   dryGain.connect(eqNodes[0]);
 
-  // Vocal cut path
+  // Vocal cut 3-band path
   fxInput.connect(splitter);
+
+  // Low (<250 Hz) stereo
   splitter.connect(lpL, 0);
   splitter.connect(lpR, 1);
-  lpL.connect(bassGain);
-  lpR.connect(bassGain);
-  bassGain.connect(merger, 0, 0);
-  bassGain.connect(merger, 0, 1);
+  lpL.connect(merger, 0, 0);
+  lpR.connect(merger, 0, 1);
 
-  splitter.connect(hpL, 0);
-  splitter.connect(hpR, 1);
-  hpL.connect(diffGain);
-  hpR.connect(invertR);
+  // Mid (250 - 3500 Hz) L - R vocal cancellation
+  splitter.connect(midHpL, 0);
+  midHpL.connect(midLpL);
+  splitter.connect(midHpR, 1);
+  midHpR.connect(midLpR);
+
+  midLpL.connect(diffGain);
+  midLpR.connect(invertR);
   invertR.connect(diffGain);
   diffGain.connect(merger, 0, 0);
   diffGain.connect(merger, 0, 1);
+
+  // High (>3500 Hz) stereo
+  splitter.connect(hpL, 0);
+  splitter.connect(hpR, 1);
+  hpL.connect(merger, 0, 0);
+  hpR.connect(merger, 0, 1);
 
   merger.connect(vocalCutGain);
   vocalCutGain.connect(eqNodes[0]);
