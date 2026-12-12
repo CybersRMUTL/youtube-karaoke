@@ -51,6 +51,7 @@ let currentQueue = [];
 let currentLyricsData = null;
 let currentLyricsConfig = { mode: "auto", lang: null, offset_ms: 0, lrc_id: null };
 let lastSeekNonce = -1;
+let pendingSeekTo = null;
 let lastAudioFx = {
   vocal_cut: false,
   vocal_cut_strength: 1.0,
@@ -580,11 +581,22 @@ async function applyState(st) {
     }
   }
 
+  const isFirstState = lastSeekNonce === -1;
+
   if (typeof pb.seek_nonce === "number" && pb.seek_nonce !== lastSeekNonce) {
     lastSeekNonce = pb.seek_nonce;
-    if (typeof pb.seek_to === "number" && Number.isFinite(pb.seek_to)) {
-      if (Math.abs(videoEl.currentTime - pb.seek_to) > 0.6) {
-        videoEl.currentTime = pb.seek_to;
+    // On first connect mid-song, jump to live playback position instead of stale seek_to=0
+    const targetPos =
+      isFirstState && typeof pb.position === "number" && pb.position > 1.0
+        ? pb.position
+        : pb.seek_to;
+    if (typeof targetPos === "number" && Number.isFinite(targetPos)) {
+      if (videoEl.readyState >= 1) {
+        if (Math.abs(videoEl.currentTime - targetPos) > 0.6) {
+          videoEl.currentTime = targetPos;
+        }
+      } else {
+        pendingSeekTo = targetPos;
       }
     }
   }
@@ -700,6 +712,13 @@ videoEl.addEventListener("timeupdate", () => {
         duration: Number.isFinite(videoEl.duration) ? videoEl.duration : 0,
       })
     );
+  }
+});
+
+videoEl.addEventListener("loadedmetadata", () => {
+  if (pendingSeekTo !== null && Number.isFinite(pendingSeekTo)) {
+    videoEl.currentTime = pendingSeekTo;
+    pendingSeekTo = null;
   }
 });
 
