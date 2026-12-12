@@ -536,6 +536,23 @@ button.is-popped {
   color: var(--accent-text);
 }
 
+.badge-toggle {
+  border: 1px solid currentColor;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: 1.2;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.badge-toggle:hover {
+  filter: brightness(0.95);
+  transform: translateY(-1px);
+}
+
+.badge-toggle:active {
+  transform: scale(0.96);
+}
+
 /* Now Playing */
 .np-badges {
   display: flex;

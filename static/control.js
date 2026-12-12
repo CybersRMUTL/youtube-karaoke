@@ -170,8 +170,9 @@ function renderState(st) {
     npTitle.textContent = song.title;
     npChannel.textContent = song.channel;
     npRequester.textContent = `โดย ${song.requested_by || "Host"}`;
-    npBadge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
+    npBadge.textContent = song.is_karaoke ? "KARAOKE ⇄" : "MV + SUB ⇄";
     npBadge.classList.toggle("sub", !song.is_karaoke);
+    npBadge.setAttribute("aria-pressed", String(!song.is_karaoke));
   } else {
     npEmpty.hidden = false;
     npActive.hidden = true;
@@ -269,7 +270,14 @@ function renderState(st) {
 
 function buildSongRow(
   song,
-  { titlePrefix = "", showRequester = false, draggableHandle = false, inQueue = false, actions = [] }
+  {
+    titlePrefix = "",
+    showRequester = false,
+    draggableHandle = false,
+    inQueue = false,
+    onToggleMode = null,
+    actions = [],
+  }
 ) {
   const li = document.createElement("li");
   li.className = inQueue ? "song-row in-queue" : "song-row";
@@ -301,9 +309,24 @@ function buildSongRow(
 
   const meta = document.createElement("div");
   meta.className = "song-meta";
-  const badge = document.createElement("span");
-  badge.className = song.is_karaoke ? "badge" : "badge sub";
-  badge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
+  let badge;
+  if (onToggleMode) {
+    badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = song.is_karaoke ? "badge badge-toggle" : "badge sub badge-toggle";
+    badge.textContent = song.is_karaoke ? "KARAOKE ⇄" : "MV + SUB ⇄";
+    badge.title = "คลิกเพื่อสลับโหมด KARAOKE / MV + SUB เฉพาะเพลงนี้";
+    badge.setAttribute("aria-pressed", String(!song.is_karaoke));
+    badge.addEventListener("click", (e) => {
+      e.stopPropagation();
+      popButton(badge);
+      onToggleMode(song, badge);
+    });
+  } else {
+    badge = document.createElement("span");
+    badge.className = song.is_karaoke ? "badge" : "badge sub";
+    badge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
+  }
   meta.appendChild(badge);
 
   if (showRequester) {
@@ -387,6 +410,8 @@ function renderQueue(queue) {
         titlePrefix: `${idx + 1}. `,
         showRequester: true,
         draggableHandle: true,
+        onToggleMode: (song) =>
+          postJson(`/api/queue/${encodeURIComponent(song.queue_id)}/karaoke`),
         actions,
       })
     );
@@ -454,6 +479,12 @@ btnPlayPause.addEventListener("click", () => {
 });
 
 btnNext.addEventListener("click", () => postJson("/api/queue/next"));
+
+npBadge.addEventListener("click", () => {
+  if (!roomState?.current_song) return;
+  popButton(npBadge);
+  postJson("/api/song/current/karaoke");
+});
 
 seekSlider.addEventListener("pointerdown", () => {
   isDraggingSeek = true;

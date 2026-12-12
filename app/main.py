@@ -80,6 +80,10 @@ class AutoScorePayload(BaseModel):
     enabled: bool
 
 
+class SongModePayload(BaseModel):
+    is_karaoke: bool | None = None
+
+
 class LoginPayload(BaseModel):
     pin: str = Field(..., min_length=1, max_length=64)
 
@@ -409,6 +413,32 @@ async def api_queue_remove(queue_id: str) -> dict[str, Any]:
 @app.delete("/api/queue", dependencies=[Depends(require_host)])
 async def api_queue_clear() -> dict[str, Any]:
     return await state.clear_queue()
+
+
+@app.post("/api/song/current/karaoke", dependencies=[Depends(require_host)])
+async def api_current_song_karaoke(
+    payload: SongModePayload | None = None,
+) -> dict[str, Any]:
+    snap = await state.toggle_song_karaoke(
+        None, payload.is_karaoke if payload else None
+    )
+    cur = snap.get("current_song")
+    if cur and not cur.get("is_karaoke"):
+        trigger_ai_separation(cur["video_id"], on_ready=_broadcast_ai_ready)
+    return snap
+
+
+@app.post("/api/queue/{queue_id}/karaoke", dependencies=[Depends(require_host)])
+async def api_queue_song_karaoke(
+    queue_id: str, payload: SongModePayload | None = None
+) -> dict[str, Any]:
+    snap = await state.toggle_song_karaoke(
+        queue_id, payload.is_karaoke if payload else None
+    )
+    item = next((q for q in snap.get("queue", []) if q["queue_id"] == queue_id), None)
+    if item and not item.get("is_karaoke"):
+        trigger_ai_separation(item["video_id"], on_ready=_broadcast_ai_ready)
+    return snap
 
 
 @app.post("/api/playback", dependencies=[Depends(require_host)])

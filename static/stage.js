@@ -599,8 +599,24 @@ async function applyState(st) {
         showSongTransition("จบเพลงแล้ว", prevSong);
       }
     }
-  } else if (lyricsSourceChanged) {
-    loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
+  } else if (currentSong && incomingSong) {
+    const modeChanged = Boolean(currentSong.is_karaoke) !== Boolean(incomingSong.is_karaoke);
+    if (modeChanged) {
+      currentSong.is_karaoke = Boolean(incomingSong.is_karaoke);
+      hudModeTag.textContent = currentSong.is_karaoke ? "KARAOKE" : "MV+SUB";
+      hudModeTag.classList.toggle("sub-mode", !currentSong.is_karaoke);
+      if (
+        !currentSong.is_karaoke &&
+        currentLyricsData &&
+        !currentLyricsData.has_subtitles &&
+        currentLyricsConfig.mode !== "off"
+      ) {
+        showToast("ไม่พบซับ/เนื้อเพลงอัตโนมัติ (ค้นหาเพิ่มได้ที่ ⚙ ตั้งค่าเสียง & ซับ)");
+      }
+    }
+    if (lyricsSourceChanged) {
+      loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
+    }
   }
 
   // Sync playback

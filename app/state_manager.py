@@ -231,6 +231,26 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
+    async def toggle_song_karaoke(
+        self, queue_id: str | None = None, is_karaoke: bool | None = None
+    ) -> dict[str, Any]:
+        async with self._lock:
+            target = None
+            if queue_id is None:
+                target = self.current_song
+            else:
+                target = next((q for q in self.queue if q["queue_id"] == queue_id), None)
+            if target is not None:
+                new_val = (
+                    (not bool(target.get("is_karaoke", False)))
+                    if is_karaoke is None
+                    else bool(is_karaoke)
+                )
+                target["is_karaoke"] = new_val
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
     async def update_playback(
         self,
         *,

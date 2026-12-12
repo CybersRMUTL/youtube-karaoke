@@ -342,3 +342,47 @@ def test_ai_vocal_status_and_instrumental_endpoint():
     assert client.get("/api/ai-status/bad!id").status_code == 400
     # Missing instrumental returns 404
     assert client.get("/api/instrumental/nonexistent1").status_code == 404
+
+
+def test_toggle_song_karaoke_override():
+    _reset_state()
+    host_client = TestClient(app)
+    guest_client = TestClient(app)
+
+    _login_host(host_client)
+    # Add song mistakenly marked as karaoke
+    add_res = host_client.post(
+        "/api/queue/add",
+        json={
+            "video_id": "dQw4w9WgXcQ",
+            "title": "Fake Karaoke Song",
+            "is_karaoke": True,
+            "play_now": False,
+        },
+    )
+    assert add_res.status_code == 200
+    qid = add_res.json()["queue"][0]["queue_id"]
+    assert add_res.json()["queue"][0]["is_karaoke"] is True
+
+    # Guest cannot toggle mode
+    assert guest_client.post(f"/api/queue/{qid}/karaoke").status_code == 401
+    assert guest_client.post("/api/song/current/karaoke").status_code == 401
+
+    # Host overrides queued song to MV + SUB (is_karaoke=False)
+    q_toggle = host_client.post(f"/api/queue/{qid}/karaoke")
+    assert q_toggle.status_code == 200
+    assert q_toggle.json()["queue"][0]["is_karaoke"] is False
+
+    # Play it and toggle current song back to KARAOKE (is_karaoke=True)
+    play_res = host_client.post(f"/api/queue/{qid}/play")
+    assert play_res.status_code == 200
+    assert play_res.json()["current_song"]["is_karaoke"] is False
+
+    cur_toggle = host_client.post("/api/song/current/karaoke")
+    assert cur_toggle.status_code == 200
+    assert cur_toggle.json()["current_song"]["is_karaoke"] is True
+
+    # Explicit override to False
+    cur_force = host_client.post("/api/song/current/karaoke", json={"is_karaoke": False})
+    assert cur_force.status_code == 200
+    assert cur_force.json()["current_song"]["is_karaoke"] is False
