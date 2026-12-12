@@ -90,8 +90,8 @@ def test_compute_auto_offset_ms():
     yt_lines = [{"start_ms": 500, "text": "[Music]"}, {"start_ms": 17000, "text": "Hello"}]
     # Exact duration match -> 0 offset
     assert compute_auto_offset_ms(lrc_lines, yt_lines, 200, 201) == 0
-    # MV has 12s intro -> offset +12000ms
-    assert compute_auto_offset_ms(lrc_lines, yt_lines, 212, 200) == 12000
+    # MV has 12s longer intro -> negative offset (-12000ms) so nowMs waits for intro
+    assert compute_auto_offset_ms(lrc_lines, yt_lines, 212, 200) == -12000
 
 
 def test_title_match_score_prevents_wrong_song():

@@ -254,7 +254,7 @@ def compute_auto_offset_ms(
     """Estimate initial offset_ms when YouTube MV has an intro compared to studio LRC."""
     if not lrc_lines:
         return 0
-    if lrc_duration and yt_duration and abs(yt_duration - lrc_duration) <= 3:
+    if not lrc_duration or not yt_duration or abs(yt_duration - lrc_duration) <= 3:
         return 0
 
     first_yt_ms: int | None = None
@@ -268,8 +268,12 @@ def compute_auto_offset_ms(
         return 0
 
     first_lrc_ms = int(lrc_lines[0]["start_ms"])
-    diff = first_yt_ms - first_lrc_ms
-    # Apply only if within realistic MV intro/outro range (-15s to +45s)
-    if -15000 <= diff <= 45000:
-        return diff
+    # Remember stage.js computes: nowMs = videoTimeMs + offset_ms.
+    # If MV has a longer intro (first_yt_ms > first_lrc_ms), we need a NEGATIVE offset
+    # so nowMs stays behind videoTimeMs until the intro ends.
+    # Only apply if MV is actually longer than LRC and within 45s.
+    if yt_duration > lrc_duration + 3 and first_yt_ms > first_lrc_ms:
+        shift = first_lrc_ms - first_yt_ms
+        if -45000 <= shift <= 0:
+            return shift
     return 0

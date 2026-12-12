@@ -709,8 +709,8 @@ function updateLyricsFrame() {
         lyricNextEl.textContent = nextLine ? nextLine.text : "";
         lyricsOverlay.hidden = false;
       } else {
-        // Check if upcoming line is within 15 seconds (show preview during intro/gaps)
-        const upcoming = lines.find((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 15000);
+        // Show upcoming line during intro or instrumental gaps (up to 30s)
+        const upcoming = lines.find((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 30000);
         if (upcoming) {
           lyricCurrentBase.textContent = "♪ ... ♪";
           lyricCurrentFill.textContent = "♪ ... ♪";
