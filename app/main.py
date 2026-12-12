@@ -418,13 +418,17 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         while True:
             msg = await ws.receive_json()
             msg_type = msg.get("type")
-            if msg_type == "progress":
+            if msg_type == "register_stage":
+                await state.register_stage(ws)
+            elif msg_type == "progress":
                 await state.report_progress(
                     position=float(msg.get("position", 0.0)),
                     duration=float(msg.get("duration", 0.0)) if msg.get("duration") else None,
+                    sender=ws,
                 )
             elif msg_type == "ended":
-                await state.next_song()
+                if state._master_stage is None or state._master_stage is ws:
+                    await state.next_song()
             elif msg_type == "playback" and is_host:
                 await state.update_playback(
                     is_playing=msg.get("is_playing"),
@@ -432,9 +436,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     volume=msg.get("volume"),
                 )
     except WebSocketDisconnect:
-        state.disconnect(ws)
+        await state.disconnect_async(ws)
     except Exception:
-        state.disconnect(ws)
+        await state.disconnect_async(ws)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

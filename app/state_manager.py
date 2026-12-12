@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from typing import Any
 
@@ -15,6 +16,9 @@ class KaraokeStateManager:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._clients: set[WebSocket] = set()
+        self._stages: list[WebSocket] = []
+        self._master_stage: WebSocket | None = None
+        self._position_updated_at: float = time.monotonic()
         self.current_song: dict[str, Any] | None = None
         self.queue: list[dict[str, Any]] = []
         self.playback: dict[str, Any] = {
@@ -43,11 +47,18 @@ class KaraokeStateManager:
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the full room state."""
+        pb = dict(self.playback)
+        if pb.get("is_playing") and self.current_song is not None:
+            elapsed = max(0.0, time.monotonic() - self._position_updated_at)
+            live_pos = pb["position"] + elapsed
+            if pb.get("duration") and pb["duration"] > 0:
+                live_pos = min(pb["duration"], live_pos)
+            pb["position"] = live_pos
         return {
             "type": "state",
             "current_song": self.current_song,
             "queue": list(self.queue),
-            "playback": dict(self.playback),
+            "playback": pb,
             "audio_fx": dict(self.audio_fx),
             "lyrics": dict(self.lyrics),
             "guest_requests_enabled": self.guest_requests_enabled,
@@ -58,8 +69,34 @@ class KaraokeStateManager:
         self._clients.add(ws)
         await ws.send_json(self.snapshot())
 
+    async def register_stage(self, ws: WebSocket) -> bool:
+        """Register a Stage screen and elect a single Master Clock Stage."""
+        if ws not in self._stages:
+            self._stages.append(ws)
+        if self._master_stage is None or self._master_stage not in self._clients:
+            self._master_stage = ws
+        is_master = self._master_stage is ws
+        await ws.send_json({"type": "stage_role", "is_master": is_master})
+        return is_master
+
+    async def disconnect_async(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+        if ws in self._stages:
+            self._stages.remove(ws)
+        if self._master_stage is ws:
+            self._master_stage = self._stages[0] if self._stages else None
+            if self._master_stage is not None:
+                try:
+                    await self._master_stage.send_json({"type": "stage_role", "is_master": True})
+                except Exception:
+                    pass
+
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
+        if ws in self._stages:
+            self._stages.remove(ws)
+        if self._master_stage is ws:
+            self._master_stage = self._stages[0] if self._stages else None
 
     async def broadcast(self, payload: dict[str, Any] | None = None) -> None:
         data = payload or self.snapshot()
@@ -94,6 +131,7 @@ class KaraokeStateManager:
                 self.current_song = item
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
+                self._position_updated_at = time.monotonic()
                 self.playback["duration"] = float(item["duration"])
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
@@ -113,6 +151,7 @@ class KaraokeStateManager:
                 self.current_song = nxt
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
+                self._position_updated_at = time.monotonic()
                 self.playback["duration"] = float(nxt["duration"])
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
@@ -136,6 +175,7 @@ class KaraokeStateManager:
                 self.current_song = item
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
+                self._position_updated_at = time.monotonic()
                 self.playback["duration"] = float(item["duration"])
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
@@ -199,6 +239,7 @@ class KaraokeStateManager:
                 self.current_song = nxt
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
+                self._position_updated_at = time.monotonic()
                 self.playback["duration"] = float(nxt["duration"])
                 self.playback["seek_to"] = 0.0
                 self.playback["seek_nonce"] += 1
@@ -207,9 +248,11 @@ class KaraokeStateManager:
                 self.lyrics["offset_ms"] = 0
             elif is_playing is not None:
                 self.playback["is_playing"] = is_playing
+                self._position_updated_at = time.monotonic()
             if seek_to is not None:
                 clamped = max(0.0, float(seek_to))
                 self.playback["position"] = clamped
+                self._position_updated_at = time.monotonic()
                 self.playback["seek_to"] = clamped
                 self.playback["seek_nonce"] += 1
             if volume is not None:
@@ -218,10 +261,15 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
-    async def report_progress(self, position: float, duration: float | None = None) -> None:
-        """Called periodically by Stage player to keep Controller progress bar synced."""
+    async def report_progress(
+        self, position: float, duration: float | None = None, sender: WebSocket | None = None
+    ) -> None:
+        """Called periodically by Master Stage player to keep all screens & Controller synced."""
+        if sender is not None and self._master_stage is not None and sender is not self._master_stage:
+            return
         async with self._lock:
             self.playback["position"] = max(0.0, float(position))
+            self._position_updated_at = time.monotonic()
             if duration is not None and duration > 0:
                 self.playback["duration"] = float(duration)
             payload = {
@@ -229,6 +277,7 @@ class KaraokeStateManager:
                 "position": self.playback["position"],
                 "duration": self.playback["duration"],
                 "is_playing": self.playback["is_playing"],
+                "queue_id": self.current_song["queue_id"] if self.current_song else None,
             }
         await self.broadcast(payload)
 

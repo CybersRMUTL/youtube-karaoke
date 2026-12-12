@@ -172,6 +172,29 @@ def test_websocket_sync():
         assert prog["position"] == 12.5
 
 
+def test_multi_stage_master_follower_sync():
+    _reset_state()
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws1:
+        assert ws1.receive_json()["type"] == "state"
+        ws1.send_json({"type": "register_stage"})
+        role1 = ws1.receive_json()
+        assert role1 == {"type": "stage_role", "is_master": True}
+
+        with client.websocket_connect("/ws") as ws2:
+            assert ws2.receive_json()["type"] == "state"
+            ws2.send_json({"type": "register_stage"})
+            role2 = ws2.receive_json()
+            assert role2 == {"type": "stage_role", "is_master": False}
+
+            # Follower progress is ignored; Master progress is broadcast to both
+            ws2.send_json({"type": "progress", "position": 99.0, "duration": 200.0})
+            ws1.send_json({"type": "progress", "position": 45.0, "duration": 200.0})
+            msg_on_2 = ws2.receive_json()
+            assert msg_on_2["type"] == "progress"
+            assert msg_on_2["position"] == 45.0
+
+
 def test_guest_requests_toggle():
     _reset_state()
     host_client = TestClient(app)

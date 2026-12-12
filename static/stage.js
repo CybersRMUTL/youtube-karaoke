@@ -52,6 +52,7 @@ let currentLyricsData = null;
 let currentLyricsConfig = { mode: "auto", lang: null, offset_ms: 0, lrc_id: null };
 let lastSeekNonce = -1;
 let pendingSeekTo = null;
+let isMasterStage = true;
 let lastAudioFx = {
   vocal_cut: false,
   vocal_cut_strength: 1.0,
@@ -699,8 +700,9 @@ function updateLyricsFrame() {
   requestAnimationFrame(updateLyricsFrame);
 }
 
-// Report playback progress to backend periodically
+// Report playback progress to backend periodically (Master Stage only)
 videoEl.addEventListener("timeupdate", () => {
+  if (!isMasterStage) return;
   const now = performance.now();
   if (now - lastProgressSentAt < 400) return;
   lastProgressSentAt = now;
@@ -742,18 +744,52 @@ videoEl.addEventListener("error", () => {
 });
 
 videoEl.addEventListener("ended", () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
+  if (isMasterStage && ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "ended" }));
   }
 });
 
+function syncFollowerToProgress(prog) {
+  if (isMasterStage || !currentSong || !shouldBePlaying) return;
+  if (prog.queue_id && prog.queue_id !== currentSong.queue_id) return;
+  const targetPos = Number(prog.position);
+  if (!Number.isFinite(targetPos)) return;
+
+  if (videoEl.readyState < 1) {
+    pendingSeekTo = targetPos;
+    return;
+  }
+
+  const drift = targetPos - videoEl.currentTime;
+  if (Math.abs(drift) > 1.0) {
+    videoEl.playbackRate = 1.0;
+    videoEl.currentTime = targetPos;
+  } else if (drift > 0.2) {
+    videoEl.playbackRate = 1.04;
+  } else if (drift < -0.2) {
+    videoEl.playbackRate = 0.96;
+  } else if (videoEl.playbackRate !== 1.0) {
+    videoEl.playbackRate = 1.0;
+  }
+}
+
 function connectWebSocket() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: "register_stage" }));
+  };
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
-    if (data.type === "state") {
+    if (data.type === "stage_role") {
+      isMasterStage = Boolean(data.is_master);
+      if (isMasterStage && videoEl.playbackRate !== 1.0) {
+        videoEl.playbackRate = 1.0;
+      }
+    } else if (data.type === "state") {
       applyState(data);
+    } else if (data.type === "progress") {
+      syncFollowerToProgress(data);
     } else if (data.type === "sfx") {
       handleSfxEvent(data);
     }
