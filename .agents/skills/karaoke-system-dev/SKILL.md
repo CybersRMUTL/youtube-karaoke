@@ -78,6 +78,9 @@ description: >-
      - Measured: wrong song ~4%; right lyrics under heavy effects (ค่อยค่อยพูด) 25%, which gives `weak` and keeps the lyrics with the old timing.
      - An explicit `lrc_id` chosen by the host is never rejected.
 - Response: `pronunciation_aligned`; Control's badge shows "· จับคู่เนื้อกับเสียงร้องแล้ว". `KARAOKE_LYRIC_ALIGN=0` disables it. Docker keeps the model in `HF_HOME=/app/.cache/huggingface`.
+- **Threads and transformers**: alignment runs in `asyncio.to_thread`, and Stage and Control fetch subtitles at the same moment. transformers' lazy imports fail when two threads import it for the first time together ("cannot import name Wav2Vec2CTCTokenizer", which surfaced as a 502 on `/api/subtitles` right after a restart). Every transformers/torch import in `lyric_align_service` goes through `_import_lock`; keep any new import there too.
+  - To reproduce: on a fresh test server, fire 3 parallel `curl /api/subtitles/{id}` per song. All must be 200.
+- **Auditing LRCLIB picks**: for every `.cache/*.mp4`, run `search_lrclib(title, duration, channel)`, then `align_with_status` on the top hit. Any `no_match`, or a top hit whose title differs from the video, is a wrong-song bug.
 - Tests use synthetic emissions and a small monkeypatched vocab (`tests/test_lyric_align.py`), so no model download is needed. `tests/test_api.py` no-ops `_request_lyric_alignment`.
 
 Then two loudness-based passes, both needing a finished AI separation:
@@ -127,7 +130,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 55 tests as of the pronunciation-alignment change):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 58 tests as of the wrong-song guard):
    ```bash
    .venv/bin/pytest -q
    ```
