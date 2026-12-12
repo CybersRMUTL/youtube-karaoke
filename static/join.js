@@ -345,6 +345,29 @@ updateGateVisibility();
     info.append(title, meta);
 
     li.append(numEl, img, info);
+
+    if (isMine && guestRequestsEnabled) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "g-del-btn";
+      delBtn.textContent = "✕";
+      delBtn.title = "ลบออกจากคิว";
+      delBtn.setAttribute("aria-label", `ลบ ${item.title} ออกจากคิว`);
+      delBtn.addEventListener("click", async () => {
+        const resp = await fetch(
+          `/api/queue/${encodeURIComponent(item.queue_id)}?is_guest=true&requested_by=${encodeURIComponent(guestName)}`,
+          { method: "DELETE" }
+        );
+        if (resp.ok) {
+          renderState(await resp.json());
+          showToast(`ลบ "${item.title}" ออกจากคิวแล้ว`);
+        } else {
+          showToast("ไม่สามารถลบเพลงได้");
+        }
+      });
+      li.appendChild(delBtn);
+    }
+
     queueListEl.appendChild(li);
   });
 

@@ -554,9 +554,14 @@ async def _fetch_subtitles_uncached(
 
     # 3. LRCLIB Synced LRC
     title = info.get("title") or ""
+    channel_hint = info.get("channel") or info.get("uploader") or ""
     if title:
         try:
-            lrc_candidates = await search_lrclib(title, target_duration=yt_duration or None)
+            lrc_candidates = await search_lrclib(
+                title,
+                target_duration=yt_duration or None,
+                target_artist=channel_hint,
+            )
         except Exception:
             lrc_candidates = []
         if lrc_candidates:

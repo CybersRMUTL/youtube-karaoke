@@ -47,6 +47,8 @@ class KaraokeStateManager:
         }
         self.guest_requests_enabled: bool = True
         self.auto_score_enabled: bool = True
+        self.listen_mode: bool = False
+        self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
 
     def snapshot(self) -> dict[str, Any]:
@@ -67,6 +69,7 @@ class KaraokeStateManager:
             "lyrics": dict(self.lyrics),
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
+            "listen_mode": self.listen_mode,
         }
 
     async def connect(self, ws: WebSocket) -> None:
@@ -320,10 +323,12 @@ class KaraokeStateManager:
         async with self._lock:
             if vocal_cut is not None:
                 self.audio_fx["vocal_cut"] = bool(vocal_cut)
+                if self.audio_fx["vocal_cut"]:
+                    self.listen_mode = False
             if vocal_cut_strength is not None:
                 self.audio_fx["vocal_cut_strength"] = max(0.0, min(1.0, float(vocal_cut_strength)))
             if pitch_semitones is not None:
-                self.audio_fx["pitch_semitones"] = max(-6, min(6, int(pitch_semitones)))
+                self.audio_fx["pitch_semitones"] = max(-10, min(10, int(pitch_semitones)))
             if eq_preset is not None:
                 self.audio_fx["eq_preset"] = eq_preset
             if eq_bands is not None and len(eq_bands) == 5:
@@ -377,6 +382,92 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
+    def _apply_listen_mode_locked(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self.listen_mode:
+            if enabled:
+                self.audio_fx["vocal_cut"] = False
+                self.audio_fx["audio_enhance"] = True
+            return
+
+        self.listen_mode = enabled
+        if enabled:
+            self._saved_karaoke_fx = {
+                "pitch_semitones": self.audio_fx.get("pitch_semitones", 0),
+                "eq_preset": self.audio_fx.get("eq_preset", "bass"),
+                "eq_bands": list(self.audio_fx.get("eq_bands", [0.0, 0.0, 0.0, 0.0, 0.0])),
+                "audio_enhance": bool(self.audio_fx.get("audio_enhance", True)),
+            }
+            self.audio_fx["vocal_cut"] = False
+            self.audio_fx["pitch_semitones"] = 0
+            self.audio_fx["audio_enhance"] = True
+            if self.audio_fx.get("eq_preset") in ("karaoke", "bass"):
+                self.audio_fx["eq_preset"] = "flat"
+                self.audio_fx["eq_bands"] = [0.0, 0.0, 0.0, 0.0, 0.0]
+        elif self._saved_karaoke_fx is not None:
+            self.audio_fx["pitch_semitones"] = self._saved_karaoke_fx["pitch_semitones"]
+            self.audio_fx["eq_preset"] = self._saved_karaoke_fx["eq_preset"]
+            self.audio_fx["eq_bands"] = list(self._saved_karaoke_fx["eq_bands"])
+            self.audio_fx["audio_enhance"] = self._saved_karaoke_fx["audio_enhance"]
+            self._saved_karaoke_fx = None
+
+    async def set_listen_mode(self, enabled: bool) -> dict[str, Any]:
+        async with self._lock:
+            self._apply_listen_mode_locked(enabled)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def load_playlist_songs(
+        self,
+        songs: list[dict[str, Any]],
+        *,
+        replace: bool = True,
+        listen_mode: bool | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if listen_mode is not None:
+                self._apply_listen_mode_locked(listen_mode)
+
+            items = [self._make_queue_item(s) for s in songs]
+            if replace:
+                self.queue.clear()
+                if items:
+                    first = items.pop(0)
+                    self.current_song = first
+                    self.playback["is_playing"] = True
+                    self.playback["position"] = 0.0
+                    self._position_updated_at = time.monotonic()
+                    self.playback["duration"] = float(first["duration"])
+                    self.playback["seek_to"] = 0.0
+                    self.playback["seek_nonce"] += 1
+                    self.lyrics["lang"] = None
+                    self.lyrics["lrc_id"] = None
+                    self.lyrics["offset_ms"] = 0
+                else:
+                    self.current_song = None
+                    self.playback["is_playing"] = False
+                    self.playback["position"] = 0.0
+                    self.playback["duration"] = 0.0
+                self.queue.extend(items)
+            else:
+                if self.current_song is None and items:
+                    first = items.pop(0)
+                    self.current_song = first
+                    self.playback["is_playing"] = True
+                    self.playback["position"] = 0.0
+                    self._position_updated_at = time.monotonic()
+                    self.playback["duration"] = float(first["duration"])
+                    self.playback["seek_to"] = 0.0
+                    self.playback["seek_nonce"] += 1
+                    self.lyrics["lang"] = None
+                    self.lyrics["lrc_id"] = None
+                    self.lyrics["offset_ms"] = 0
+                self.queue.extend(items)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
     async def trigger_sfx(self, effect: str) -> dict[str, Any]:
         event: dict[str, Any] = {
             "type": "sfx",
@@ -390,7 +481,12 @@ class KaraokeStateManager:
         return event
 
     async def trigger_auto_score(self, queue_id: str | None) -> dict[str, Any] | None:
-        if not self.auto_score_enabled or not self.current_song or not queue_id:
+        if (
+            self.listen_mode
+            or not self.auto_score_enabled
+            or not self.current_song
+            or not queue_id
+        ):
             return None
         if self.current_song["queue_id"] != queue_id:
             return None

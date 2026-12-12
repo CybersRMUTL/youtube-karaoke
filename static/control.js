@@ -25,6 +25,8 @@ const volumeSlider = document.getElementById("volume-slider");
 const btnVocalCut = document.getElementById("btn-vocal-cut");
 const btnAudioEnhance = document.getElementById("btn-audio-enhance");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
+const btnListenMode = document.getElementById("btn-listen-mode");
+const btnSaveNpPlaylist = document.getElementById("btn-save-np-playlist");
 const vocalStrength = document.getElementById("vocal-strength");
 const btnKeyDown = document.getElementById("btn-key-down");
 const btnKeyUp = document.getElementById("btn-key-up");
@@ -59,6 +61,33 @@ const mobQueueCount = document.getElementById("mob-queue-count");
 const queueEmpty = document.getElementById("queue-empty");
 const queueList = document.getElementById("queue-list");
 const btnClearQueue = document.getElementById("btn-clear-queue");
+const btnSaveQueuePlaylist = document.getElementById("btn-save-queue-playlist");
+
+const leftTabBtns = document.querySelectorAll("[data-left-tab]");
+const tabSearch = document.getElementById("tab-search");
+const tabPlaylists = document.getElementById("tab-playlists");
+const playlistCount = document.getElementById("playlist-count");
+const playlistListView = document.getElementById("playlist-list-view");
+const playlistDetailView = document.getElementById("playlist-detail-view");
+const playlistCreateForm = document.getElementById("playlist-create-form");
+const playlistNameInput = document.getElementById("playlist-name-input");
+const playlistEmpty = document.getElementById("playlist-empty");
+const playlistListEl = document.getElementById("playlist-list");
+const btnPlaylistBack = document.getElementById("btn-playlist-back");
+const playlistDetailTitle = document.getElementById("playlist-detail-title");
+const btnPlaylistRename = document.getElementById("btn-playlist-rename");
+const btnPlaylistDelete = document.getElementById("btn-playlist-delete");
+const btnPlaylistPlayAll = document.getElementById("btn-playlist-play-all");
+const btnPlaylistShuffle = document.getElementById("btn-playlist-shuffle");
+const btnPlaylistAppend = document.getElementById("btn-playlist-append");
+const playlistSongsEmpty = document.getElementById("playlist-songs-empty");
+const playlistSongsList = document.getElementById("playlist-songs-list");
+
+const playlistPickerDialog = document.getElementById("playlist-picker-dialog");
+const pickerSongName = document.getElementById("picker-song-name");
+const pickerCreateForm = document.getElementById("picker-create-form");
+const pickerNewName = document.getElementById("picker-new-name");
+const pickerPlaylistList = document.getElementById("picker-playlist-list");
 const qrJoinUrl = document.getElementById("qr-join-url");
 const btnToggleGuest = document.getElementById("btn-toggle-guest");
 const btnLogout = document.getElementById("btn-logout");
@@ -93,6 +122,9 @@ let isDraggingSeek = false;
 let ws = null;
 let lastSearchData = null;
 let lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
+let playlistsCache = [];
+let activePlaylistId = null;
+let pickerTargetSong = null;
 
 btnOpenSettings?.addEventListener("click", () => settingsDialog.showModal());
 btnOpenSettingsMob?.addEventListener("click", () => settingsDialog.showModal());
@@ -166,6 +198,7 @@ function renderState(st) {
     npActive.hidden = false;
     npBadge.hidden = false;
     npRequester.hidden = false;
+    if (btnSaveNpPlaylist) btnSaveNpPlaylist.hidden = false;
     npThumb.src = song.thumbnail || "";
     npTitle.textContent = song.title;
     npChannel.textContent = song.channel;
@@ -178,6 +211,7 @@ function renderState(st) {
     npActive.hidden = true;
     npBadge.hidden = true;
     npRequester.hidden = true;
+    if (btnSaveNpPlaylist) btnSaveNpPlaylist.hidden = true;
   }
 
   const pb = st.playback || {};
@@ -266,6 +300,18 @@ function renderState(st) {
       ? "🏆 คะแนนอัตโนมัติ: เปิด"
       : "🏆 คะแนนอัตโนมัติ: ปิด";
   }
+
+  const listenOn = Boolean(st.listen_mode);
+  if (btnListenMode) {
+    btnListenMode.setAttribute("aria-pressed", String(listenOn));
+    btnListenMode.classList.toggle("active", listenOn);
+    btnListenMode.textContent = listenOn ? "🎧 ฟังเพลง: เปิด (Enhanced)" : "🎧 ฟังเพลง: ปิด";
+  }
+
+  if (btnSaveQueuePlaylist) {
+    const hasAny = Boolean(st.current_song) || (st.queue || []).length > 0;
+    btnSaveQueuePlaylist.hidden = !hasAny;
+  }
 }
 
 function buildSongRow(
@@ -337,15 +383,21 @@ function buildSongRow(
   }
 
   const subText = document.createElement("span");
+  subText.className = "song-subtext";
   subText.textContent = `${song.channel} • ${song.duration_text}`;
   meta.appendChild(subText);
-  info.append(title, meta);
 
   const actionBox = document.createElement("div");
   actionBox.className = "row-actions";
   actions.forEach((btn) => actionBox.appendChild(btn));
 
-  li.append(img, info, actionBox);
+  const bottom = document.createElement("div");
+  bottom.className = "song-bottom";
+  bottom.append(meta, actionBox);
+
+  info.append(title, bottom);
+
+  li.append(img, info);
   return li;
 }
 
@@ -376,6 +428,12 @@ function renderQueue(queue) {
         className: "icon-btn btn-primary",
         ariaLabel: `เล่น ${item.title} ทันที`,
         onClick: () => postJson(`/api/queue/${encodeURIComponent(item.queue_id)}/play`),
+      }),
+      makeButton({
+        text: "+ลิสต์",
+        className: "btn-secondary",
+        ariaLabel: `เพิ่ม ${item.title} ลงเพลย์ลิสต์`,
+        onClick: () => openPlaylistPicker(item),
       }),
       makeButton({
         text: "↑",
@@ -451,6 +509,12 @@ function renderSearchResults(data) {
         ariaLabel: `เล่น ${song.title} ทันที`,
         onClick: () => postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: true }),
       }),
+      makeButton({
+        text: "+ ลิสต์",
+        className: "btn-secondary",
+        ariaLabel: `เพิ่ม ${song.title} ลงเพลย์ลิสต์`,
+        onClick: () => openPlaylistPicker(song),
+      }),
     ];
     resultsList.appendChild(buildSongRow(song, { inQueue, actions }));
   });
@@ -514,6 +578,22 @@ btnToggleSubs.addEventListener("click", () => {
   postJson("/api/lyrics", { mode: nextMode });
 });
 
+btnListenMode?.addEventListener("click", async () => {
+  const next = !Boolean(roomState?.listen_mode);
+  if (next && searchMode.value !== "original") {
+    searchMode.value = "original";
+  } else if (!next && searchMode.value === "original") {
+    searchMode.value = "auto";
+  }
+  await postJson("/api/listen-mode", { enabled: next });
+});
+
+btnSaveNpPlaylist?.addEventListener("click", () => {
+  if (roomState?.current_song) {
+    openPlaylistPicker(roomState.current_song);
+  }
+});
+
 vocalStrength.addEventListener("change", () => {
   postJson("/api/audio-fx", { vocal_cut_strength: Number(vocalStrength.value) });
 });
@@ -545,12 +625,12 @@ btnToggleAutoScore?.addEventListener("click", () => {
 
 btnKeyDown.addEventListener("click", () => {
   const cur = roomState?.audio_fx?.pitch_semitones || 0;
-  postJson("/api/audio-fx", { pitch_semitones: Math.max(-6, cur - 1) });
+  postJson("/api/audio-fx", { pitch_semitones: Math.max(-10, cur - 1) });
 });
 
 btnKeyUp.addEventListener("click", () => {
   const cur = roomState?.audio_fx?.pitch_semitones || 0;
-  postJson("/api/audio-fx", { pitch_semitones: Math.min(6, cur + 1) });
+  postJson("/api/audio-fx", { pitch_semitones: Math.min(10, cur + 1) });
 });
 
 lyricsMode.addEventListener("change", () => {
@@ -728,6 +808,9 @@ function connectWebSocket() {
     const data = JSON.parse(ev.data);
     if (data.type === "state") {
       renderState(data);
+    } else if (data.type === "playlists") {
+      playlistsCache = data.playlists || [];
+      renderPlaylists();
     } else if (data.type === "progress") {
       if (roomState) {
         roomState.playback.position = data.position;
@@ -745,4 +828,372 @@ function connectWebSocket() {
 }
 
 loadNetworkInfo();
+loadPlaylists();
 connectWebSocket();
+
+// ---------------- Playlists & Picker ----------------
+
+function switchLeftTab(target) {
+  leftTabBtns.forEach((btn) => {
+    const active = btn.dataset.leftTab === target;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  if (tabSearch) tabSearch.hidden = target !== "search";
+  if (tabPlaylists) tabPlaylists.hidden = target !== "playlists";
+}
+
+leftTabBtns.forEach((btn) => {
+  btn.addEventListener("click", () => switchLeftTab(btn.dataset.leftTab));
+});
+
+function songPayloadFromItem(song) {
+  return {
+    video_id: song.video_id,
+    title: song.title || "Untitled",
+    channel: song.channel || "YouTube",
+    duration: Number(song.duration) || 0,
+    duration_text: song.duration_text || "--:--",
+    thumbnail: song.thumbnail || "",
+    is_karaoke: Boolean(song.is_karaoke),
+  };
+}
+
+async function loadPlaylists() {
+  try {
+    const resp = await fetch("/api/playlists");
+    if (resp.ok) {
+      const data = await resp.json();
+      playlistsCache = data.playlists || [];
+      renderPlaylists();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function renderPlaylists() {
+  if (playlistCount) {
+    playlistCount.textContent = String(playlistsCache.length);
+  }
+  if (!playlistListEl || !playlistEmpty) return;
+
+  playlistEmpty.hidden = playlistsCache.length > 0;
+  playlistListEl.innerHTML = "";
+
+  playlistsCache.forEach((pl) => {
+    const li = document.createElement("li");
+    li.className = "playlist-card";
+
+    const info = document.createElement("div");
+    info.className = "playlist-card-info";
+    info.addEventListener("click", () => openPlaylistDetail(pl.playlist_id));
+
+    const nameEl = document.createElement("div");
+    nameEl.className = "playlist-card-name";
+    nameEl.textContent = pl.name;
+
+    const songs = pl.songs || [];
+    const totalSec = songs.reduce((acc, s) => acc + (Number(s.duration) || 0), 0);
+    const metaEl = document.createElement("div");
+    metaEl.className = "playlist-card-meta";
+    metaEl.textContent = `${songs.length} เพลง${totalSec > 0 ? ` • ${formatTime(totalSec)}` : ""}`;
+    info.append(nameEl, metaEl);
+
+    const actions = document.createElement("div");
+    actions.className = "playlist-card-actions";
+    actions.append(
+      makeButton({
+        text: "▶ เล่น",
+        className: "btn-primary",
+        disabled: songs.length === 0,
+        ariaLabel: `เล่นเพลย์ลิสต์ ${pl.name}`,
+        onClick: () => playPlaylist(pl.playlist_id, { mode: "replace", shuffle: false }),
+      }),
+      makeButton({
+        text: "🔀",
+        className: "icon-btn",
+        disabled: songs.length === 0,
+        ariaLabel: `สุ่มเล่นเพลย์ลิสต์ ${pl.name}`,
+        onClick: () => playPlaylist(pl.playlist_id, { mode: "replace", shuffle: true }),
+      }),
+      makeButton({
+        text: "เปิด",
+        className: "btn-secondary",
+        ariaLabel: `จัดการเพลย์ลิสต์ ${pl.name}`,
+        onClick: () => openPlaylistDetail(pl.playlist_id),
+      })
+    );
+
+    li.append(info, actions);
+    playlistListEl.appendChild(li);
+  });
+
+  if (activePlaylistId) {
+    const active = playlistsCache.find((p) => p.playlist_id === activePlaylistId);
+    if (active) {
+      renderPlaylistDetail(active);
+    } else {
+      closePlaylistDetail();
+    }
+  }
+
+  if (playlistPickerDialog?.open && pickerTargetSong) {
+    renderPickerList();
+  }
+}
+
+function openPlaylistDetail(playlistId) {
+  activePlaylistId = playlistId;
+  const pl = playlistsCache.find((p) => p.playlist_id === playlistId);
+  if (!pl) {
+    closePlaylistDetail();
+    return;
+  }
+  if (playlistListView) playlistListView.hidden = true;
+  if (playlistDetailView) playlistDetailView.hidden = false;
+  renderPlaylistDetail(pl);
+}
+
+function closePlaylistDetail() {
+  activePlaylistId = null;
+  if (playlistDetailView) playlistDetailView.hidden = true;
+  if (playlistListView) playlistListView.hidden = false;
+}
+
+function renderPlaylistDetail(pl) {
+  if (!playlistDetailTitle || !playlistSongsList || !playlistSongsEmpty) return;
+  const songs = pl.songs || [];
+  playlistDetailTitle.textContent = `${pl.name} (${songs.length})`;
+  playlistSongsEmpty.hidden = songs.length > 0;
+  if (btnPlaylistPlayAll) btnPlaylistPlayAll.disabled = songs.length === 0;
+  if (btnPlaylistShuffle) btnPlaylistShuffle.disabled = songs.length === 0;
+  if (btnPlaylistAppend) btnPlaylistAppend.disabled = songs.length === 0;
+
+  playlistSongsList.innerHTML = "";
+  songs.forEach((song, idx) => {
+    const actions = [
+      makeButton({
+        text: "▶",
+        className: "icon-btn btn-primary",
+        ariaLabel: `เล่น ${song.title} ทันที`,
+        onClick: () =>
+          postJson("/api/queue/add", {
+            ...songPayloadFromItem(song),
+            requested_by: "Host",
+            play_now: true,
+          }),
+      }),
+      makeButton({
+        text: "+ คิว",
+        className: "btn-secondary",
+        ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
+        onClick: async (_e, btn) => {
+          btn.textContent = "✓ เพิ่มแล้ว";
+          await postJson("/api/queue/add", {
+            ...songPayloadFromItem(song),
+            requested_by: "Host",
+            play_now: false,
+          });
+        },
+      }),
+      makeButton({
+        text: "✕",
+        className: "icon-btn btn-ghost danger",
+        ariaLabel: `ลบ ${song.title} ออกจากเพลย์ลิสต์`,
+        onClick: async () => {
+          const resp = await fetch(
+            `/api/playlists/${encodeURIComponent(pl.playlist_id)}/songs/${encodeURIComponent(song.item_id)}`,
+            { method: "DELETE" }
+          );
+          if (resp.ok) {
+            const data = await resp.json();
+            playlistsCache = data.playlists || [];
+            renderPlaylists();
+          }
+        },
+      }),
+    ];
+    playlistSongsList.appendChild(
+      buildSongRow(song, { titlePrefix: `${idx + 1}. `, actions })
+    );
+  });
+}
+
+async function playPlaylist(playlistId, { mode = "replace", shuffle = false } = {}) {
+  await postJson(`/api/playlists/${encodeURIComponent(playlistId)}/play`, {
+    mode,
+    shuffle,
+  });
+}
+
+playlistCreateForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = playlistNameInput.value.trim();
+  if (!name) return;
+  const resp = await fetch("/api/playlists", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (resp.ok) {
+    const data = await resp.json();
+    playlistsCache = data.playlists || [];
+    playlistNameInput.value = "";
+    renderPlaylists();
+  }
+});
+
+btnPlaylistBack?.addEventListener("click", closePlaylistDetail);
+
+btnPlaylistRename?.addEventListener("click", async () => {
+  const pl = playlistsCache.find((p) => p.playlist_id === activePlaylistId);
+  if (!pl) return;
+  const nextName = window.prompt("ตั้งชื่อเพลย์ลิสต์ใหม่:", pl.name);
+  if (!nextName || !nextName.trim()) return;
+  const resp = await fetch(`/api/playlists/${encodeURIComponent(pl.playlist_id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: nextName.trim() }),
+  });
+  if (resp.ok) {
+    const data = await resp.json();
+    playlistsCache = data.playlists || [];
+    renderPlaylists();
+  }
+});
+
+btnPlaylistDelete?.addEventListener("click", async () => {
+  const pl = playlistsCache.find((p) => p.playlist_id === activePlaylistId);
+  if (!pl) return;
+  if (!window.confirm(`ลบเพลย์ลิสต์ "${pl.name}" ใช่หรือไม่?`)) return;
+  const resp = await fetch(`/api/playlists/${encodeURIComponent(pl.playlist_id)}`, {
+    method: "DELETE",
+  });
+  if (resp.ok) {
+    const data = await resp.json();
+    playlistsCache = data.playlists || [];
+    closePlaylistDetail();
+    renderPlaylists();
+  }
+});
+
+btnPlaylistPlayAll?.addEventListener("click", () => {
+  if (activePlaylistId) playPlaylist(activePlaylistId, { mode: "replace", shuffle: false });
+});
+
+btnPlaylistShuffle?.addEventListener("click", () => {
+  if (activePlaylistId) playPlaylist(activePlaylistId, { mode: "replace", shuffle: true });
+});
+
+btnPlaylistAppend?.addEventListener("click", () => {
+  if (activePlaylistId) playPlaylist(activePlaylistId, { mode: "append", shuffle: false });
+});
+
+btnSaveQueuePlaylist?.addEventListener("click", async () => {
+  const defaultName = `คิวเพลง (${new Date().toLocaleDateString("th-TH")})`;
+  const name = window.prompt("ตั้งชื่อเพลย์ลิสต์สำหรับบันทึกคิวปัจจุบัน:", defaultName);
+  if (!name || !name.trim()) return;
+  const resp = await fetch("/api/playlists", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name.trim(), from_queue: true }),
+  });
+  if (resp.ok) {
+    const data = await resp.json();
+    playlistsCache = data.playlists || [];
+    renderPlaylists();
+    switchLeftTab("playlists");
+    if (data.playlist?.playlist_id) {
+      openPlaylistDetail(data.playlist.playlist_id);
+    }
+  }
+});
+
+function openPlaylistPicker(song) {
+  pickerTargetSong = songPayloadFromItem(song);
+  if (pickerSongName) {
+    pickerSongName.textContent = pickerTargetSong.title;
+  }
+  if (pickerNewName) {
+    pickerNewName.value = "";
+  }
+  renderPickerList();
+  playlistPickerDialog?.showModal();
+}
+
+function renderPickerList() {
+  if (!pickerPlaylistList || !pickerTargetSong) return;
+  pickerPlaylistList.innerHTML = "";
+  if (playlistsCache.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty-msg";
+    empty.textContent = "ยังไม่มีเพลย์ลิสต์ — พิมพ์ชื่อด้านบนเพื่อสร้างใหม่ได้เลย";
+    pickerPlaylistList.appendChild(empty);
+    return;
+  }
+  playlistsCache.forEach((pl) => {
+    const li = document.createElement("li");
+    li.className = "picker-row";
+
+    const info = document.createElement("div");
+    info.style.minWidth = "0";
+    const nameEl = document.createElement("div");
+    nameEl.className = "picker-row-name";
+    nameEl.textContent = pl.name;
+    const metaEl = document.createElement("div");
+    metaEl.className = "picker-row-meta";
+    metaEl.textContent = `${(pl.songs || []).length} เพลง`;
+    info.append(nameEl, metaEl);
+
+    const alreadyIn = (pl.songs || []).some((s) => s.video_id === pickerTargetSong.video_id);
+    const addBtn = makeButton({
+      text: alreadyIn ? "✓ มีแล้ว" : "+ เพิ่ม",
+      className: alreadyIn ? "btn-added" : "btn-primary",
+      disabled: alreadyIn,
+      onClick: async () => {
+        const resp = await fetch(
+          `/api/playlists/${encodeURIComponent(pl.playlist_id)}/songs`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pickerTargetSong),
+          }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          playlistsCache = data.playlists || [];
+          renderPlaylists();
+        }
+      },
+    });
+    li.append(info, addBtn);
+    pickerPlaylistList.appendChild(li);
+  });
+}
+
+pickerCreateForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = pickerNewName.value.trim();
+  if (!name || !pickerTargetSong) return;
+  const createResp = await fetch("/api/playlists", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!createResp.ok) return;
+  const created = await createResp.json();
+  const newId = created.playlist?.playlist_id;
+  if (!newId) return;
+  const addResp = await fetch(`/api/playlists/${encodeURIComponent(newId)}/songs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pickerTargetSong),
+  });
+  if (addResp.ok) {
+    const data = await addResp.json();
+    playlistsCache = data.playlists || [];
+    pickerNewName.value = "";
+    renderPlaylists();
+  }
+});

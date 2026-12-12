@@ -40,42 +40,97 @@
   </nav>
 
   <main class="layout">
-    <!-- Column 1: Search & Results -->
+    <!-- Column 1: Search & Playlists -->
     <section class="panel search-panel" id="panel-search" aria-labelledby="search-heading">
-      <div class="panel-head">
-        <h2 id="search-heading">ค้นหาเพลง YouTube</h2>
+      <div class="deck-tabs" role="tablist" aria-label="ค้นหาหรือเพลย์ลิสต์">
+        <button type="button" class="deck-tab active" role="tab" aria-selected="true" data-left-tab="search">
+          🔍 ค้นหาเพลง
+        </button>
+        <button type="button" class="deck-tab" role="tab" aria-selected="false" data-left-tab="playlists">
+          🎵 เพลย์ลิสต์ (<span id="playlist-count">0</span>)
+        </button>
       </div>
-      <search>
-        <form id="search-form" class="search-form">
-          <label class="visually-hidden" for="search-input">ชื่อเพลงหรือศิลปิน</label>
-          <input
-            type="search"
-            id="search-input"
-            name="q"
-            placeholder="พิมพ์ชื่อเพลง หรือ ศิลปิน..."
-            required
-          >
-          <label class="visually-hidden" for="search-mode">โหมดค้นหา</label>
-          <select id="search-mode" name="mode">
-            <option value="auto">อัตโนมัติ (คาราโอเกะก่อน)</option>
-            <option value="karaoke">เฉพาะคาราโอเกะ</option>
-            <option value="original">ต้นฉบับ (MV + ซับวิ่ง)</option>
-          </select>
-          <button type="submit" class="btn-primary" id="btn-search">ค้นหา</button>
-        </form>
-      </search>
 
-      <div class="search-status" id="search-status" role="status" aria-live="polite">
-        พิมพ์ชื่อเพลงที่ต้องการร้อง แล้วกดค้นหา
+      <div id="tab-search" class="tabpanel">
+        <div class="panel-head">
+          <h2 id="search-heading">ค้นหาเพลง YouTube</h2>
+        </div>
+        <search>
+          <form id="search-form" class="search-form">
+            <label class="visually-hidden" for="search-input">ชื่อเพลงหรือศิลปิน</label>
+            <input
+              type="search"
+              id="search-input"
+              name="q"
+              placeholder="พิมพ์ชื่อเพลง หรือ ศิลปิน..."
+              required
+            >
+            <label class="visually-hidden" for="search-mode">โหมดค้นหา</label>
+            <select id="search-mode" name="mode">
+              <option value="auto">อัตโนมัติ (คาราโอเกะก่อน)</option>
+              <option value="karaoke">เฉพาะคาราโอเกะ</option>
+              <option value="original">เพลงต้นฉบับ (เสียงนักร้องเต็ม / MV)</option>
+            </select>
+            <button type="submit" class="btn-primary" id="btn-search">ค้นหา</button>
+          </form>
+        </search>
+
+        <div class="search-status" id="search-status" role="status" aria-live="polite">
+          พิมพ์ชื่อเพลงที่ต้องการร้อง หรือเลือก "เพลงต้นฉบับ" เพื่อฟังเสียงนักร้องเต็มรูปแบบ
+        </div>
+        <ul class="results-list scroll-list" id="results-list"></ul>
       </div>
-      <ul class="results-list scroll-list" id="results-list"></ul>
+
+      <div id="tab-playlists" class="tabpanel" hidden>
+        <div id="playlist-list-view" class="playlist-view">
+          <div class="panel-head">
+            <h2>เพลย์ลิสต์ของฉัน</h2>
+          </div>
+          <form id="playlist-create-form" class="playlist-create-form">
+            <label class="visually-hidden" for="playlist-name-input">ชื่อเพลย์ลิสต์ใหม่</label>
+            <input
+              type="text"
+              id="playlist-name-input"
+              placeholder="ตั้งชื่อเพลย์ลิสต์ใหม่ เช่น เพลงชิลล์..."
+              maxlength="80"
+              required
+            >
+            <button type="submit" class="btn-primary">+ สร้าง</button>
+          </form>
+          <p class="empty-msg" id="playlist-empty">ยังไม่มีเพลย์ลิสต์ — สร้างไว้ล่วงหน้าเพื่อกดเล่นได้ทันที</p>
+          <ul class="playlist-list scroll-list" id="playlist-list"></ul>
+        </div>
+
+        <div id="playlist-detail-view" class="playlist-view" hidden>
+          <div class="playlist-detail-head">
+            <button type="button" class="btn-secondary" id="btn-playlist-back">← กลับ</button>
+            <h2 id="playlist-detail-title" class="playlist-detail-title">เพลย์ลิสต์</h2>
+            <div class="playlist-detail-manage">
+              <button type="button" class="icon-btn" id="btn-playlist-rename" title="เปลี่ยนชื่อเพลย์ลิสต์" aria-label="เปลี่ยนชื่อเพลย์ลิสต์">✎</button>
+              <button type="button" class="icon-btn btn-ghost danger" id="btn-playlist-delete" title="ลบเพลย์ลิสต์" aria-label="ลบเพลย์ลิสต์">🗑</button>
+            </div>
+          </div>
+          <div class="playlist-play-bar">
+            <button type="button" class="btn-primary" id="btn-playlist-play-all">▶ เล่นทั้งหมด</button>
+            <button type="button" class="btn-secondary" id="btn-playlist-shuffle">🔀 สุ่มเล่น</button>
+            <button type="button" class="btn-secondary" id="btn-playlist-append">+ เข้าคิว</button>
+          </div>
+          <p class="empty-msg" id="playlist-songs-empty">เพลย์ลิสต์นี้ยังไม่มีเพลง — ค้นหาเพลงแล้วกด "+ ลิสต์" เพื่อเพิ่มได้เลย</p>
+          <ol class="results-list scroll-list" id="playlist-songs-list"></ol>
+        </div>
+      </div>
     </section>
 
     <!-- Column 2: Dedicated Spacious Queue Panel -->
     <section class="panel queue-panel" id="panel-queue" aria-labelledby="queue-heading">
       <div class="panel-head">
         <h2 id="queue-heading">คิวเพลง (<span id="queue-count">0</span>)</h2>
-        <button type="button" class="btn-ghost danger" id="btn-clear-queue">ล้างคิว</button>
+        <div class="queue-head-actions">
+          <button type="button" class="btn-secondary" id="btn-save-queue-playlist" hidden title="บันทึกคิวปัจจุบันเป็นเพลย์ลิสต์">
+            💾 บันทึกเป็นลิสต์
+          </button>
+          <button type="button" class="btn-ghost danger" id="btn-clear-queue">ล้างคิว</button>
+        </div>
       </div>
       <p class="empty-msg" id="queue-empty">คิวว่างอยู่</p>
       <ol class="queue-list scroll-list" id="queue-list"></ol>
@@ -96,6 +151,15 @@
               title="คลิกเพื่อสลับโหมด KARAOKE / MV + SUB (เปิด-ปิดซับเฉพาะเพลงนี้)"
             >
               KARAOKE ⇄
+            </button>
+            <button
+              type="button"
+              class="btn-secondary np-save-btn"
+              id="btn-save-np-playlist"
+              hidden
+              title="บันทึกเพลงนี้ลงเพลย์ลิสต์"
+            >
+              + ลิสต์
             </button>
           </div>
         </div>
@@ -125,6 +189,9 @@
           </button>
           <button type="button" class="btn-toggle active" id="btn-toggle-subs" aria-pressed="true">
             ซับ: เปิด
+          </button>
+          <button type="button" class="btn-toggle" id="btn-listen-mode" aria-pressed="false" title="โหมดฟังเพลง: เปิดเสียงนักร้องเต็มรูปแบบ + ปรับปรุงเสียง Enhanced">
+            🎧 ฟังเพลง: ปิด
           </button>
         </div>
 
@@ -359,6 +426,25 @@
           <span>ให้คะแนน</span>
         </button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Playlist Picker Dialog -->
+  <dialog id="playlist-picker-dialog" class="settings-dialog playlist-picker-dialog" closedby="any" aria-labelledby="picker-dialog-title">
+    <div class="dialog-header">
+      <h2 id="picker-dialog-title">🎵 เพิ่มลงเพลย์ลิสต์</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่าง">✕ ปิด</button>
+      </form>
+    </div>
+    <div class="picker-body">
+      <div class="picker-song-name" id="picker-song-name"></div>
+      <form id="picker-create-form" class="playlist-create-form">
+        <label class="visually-hidden" for="picker-new-name">สร้างเพลย์ลิสต์ใหม่แล้วเพิ่มทันที</label>
+        <input type="text" id="picker-new-name" placeholder="สร้างเพลย์ลิสต์ใหม่แล้วเพิ่มทันที..." maxlength="80" required>
+        <button type="submit" class="btn-primary">+ สร้างและเพิ่ม</button>
+      </form>
+      <ul class="picker-list" id="picker-playlist-list"></ul>
     </div>
   </dialog>
 

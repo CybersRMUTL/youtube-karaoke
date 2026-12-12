@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import random
 import secrets
 import socket
 from contextlib import asynccontextmanager
@@ -32,6 +33,7 @@ from app.auth import (
     verify_session_token,
 )
 from app.lyrics_service import search_lrclib
+from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     ensure_media_cached,
@@ -57,6 +59,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="YouTube Karaoke System", version="1.0.0", lifespan=lifespan)
 state = KaraokeStateManager()
+playlist_service = PlaylistService()
 
 
 class SongPayload(BaseModel):
@@ -78,6 +81,35 @@ class GuestSettingsPayload(BaseModel):
 
 class AutoScorePayload(BaseModel):
     enabled: bool
+
+
+class ListenModePayload(BaseModel):
+    enabled: bool
+
+
+class PlaylistCreatePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    from_queue: bool = False
+
+
+class PlaylistRenamePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class PlaylistSongPayload(BaseModel):
+    video_id: str = Field(..., min_length=6, max_length=20)
+    title: str = "Untitled"
+    channel: str = "YouTube"
+    duration: int = 0
+    duration_text: str = "--:--"
+    thumbnail: str = ""
+    is_karaoke: bool = False
+
+
+class PlaylistPlayPayload(BaseModel):
+    mode: Literal["replace", "append"] = "replace"
+    shuffle: bool = False
+    listen_mode: bool | None = None
 
 
 class SongModePayload(BaseModel):
@@ -122,7 +154,7 @@ class PlaybackPayload(BaseModel):
 class AudioFxPayload(BaseModel):
     vocal_cut: bool | None = None
     vocal_cut_strength: float | None = Field(default=None, ge=0.0, le=1.0)
-    pitch_semitones: int | None = Field(default=None, ge=-6, le=6)
+    pitch_semitones: int | None = Field(default=None, ge=-10, le=10)
     eq_preset: Literal["flat", "karaoke", "bass", "clear", "warm", "custom"] | None = None
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
@@ -362,7 +394,7 @@ async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any
     else:
         require_host(request)
     prefetch_media(payload.video_id)
-    if not payload.is_karaoke:
+    if not payload.is_karaoke and not state.listen_mode:
         trigger_ai_separation(payload.video_id, on_ready=_broadcast_ai_ready)
     return await state.enqueue(
         payload.model_dump(exclude={"play_now", "is_guest"}),
@@ -405,8 +437,26 @@ async def api_queue_reorder(
     return await state.reorder_queue_item(queue_id, payload.new_index)
 
 
-@app.delete("/api/queue/{queue_id}", dependencies=[Depends(require_host)])
-async def api_queue_remove(queue_id: str) -> dict[str, Any]:
+@app.delete("/api/queue/{queue_id}")
+async def api_queue_remove(
+    queue_id: str,
+    request: Request,
+    is_guest: bool = False,
+    requested_by: str | None = Query(default=None, max_length=40),
+) -> dict[str, Any]:
+    if is_host_authenticated(request):
+        return await state.remove_queue_item(queue_id)
+
+    if not is_guest or not state.guest_requests_enabled:
+        raise HTTPException(status_code=401, detail="ต้องเข้าสู่ระบบผู้ควบคุม (Host) ก่อน")
+
+    req_name = (requested_by or "").strip()
+    target = next((q for q in state.queue if q["queue_id"] == queue_id), None)
+    if not target:
+        return state.snapshot()
+    if not req_name or target.get("requested_by") != req_name:
+        raise HTTPException(status_code=403, detail="สามารถลบได้เฉพาะเพลงที่คุณขอเองเท่านั้น")
+
     return await state.remove_queue_item(queue_id)
 
 
@@ -484,6 +534,113 @@ async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
 @app.post("/api/auto-score-settings", dependencies=[Depends(require_host)])
 async def api_auto_score_settings(payload: AutoScorePayload) -> dict[str, Any]:
     return await state.set_auto_score_enabled(payload.enabled)
+
+
+@app.post("/api/listen-mode", dependencies=[Depends(require_host)])
+async def api_listen_mode(payload: ListenModePayload) -> dict[str, Any]:
+    return await state.set_listen_mode(payload.enabled)
+
+
+async def _broadcast_playlists(playlists: list[dict[str, Any]]) -> None:
+    await state.broadcast({"type": "playlists", "playlists": playlists})
+
+
+@app.get("/api/playlists", dependencies=[Depends(require_host)])
+async def api_list_playlists() -> dict[str, Any]:
+    return {"playlists": await playlist_service.list_playlists()}
+
+
+@app.post("/api/playlists", dependencies=[Depends(require_host)])
+async def api_create_playlist(payload: PlaylistCreatePayload) -> dict[str, Any]:
+    songs: list[dict[str, Any]] | None = None
+    if payload.from_queue:
+        songs = []
+        if state.current_song:
+            songs.append(state.current_song)
+        songs.extend(state.queue)
+    try:
+        playlist, playlists = await playlist_service.create_playlist(payload.name, songs=songs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _broadcast_playlists(playlists)
+    return {"playlist": playlist, "playlists": playlists}
+
+
+@app.patch("/api/playlists/{playlist_id}", dependencies=[Depends(require_host)])
+async def api_rename_playlist(
+    playlist_id: str, payload: PlaylistRenamePayload
+) -> dict[str, Any]:
+    try:
+        playlists = await playlist_service.rename_playlist(playlist_id, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if playlists is None:
+        raise HTTPException(status_code=404, detail="ไม่พบเพลย์ลิสต์")
+    await _broadcast_playlists(playlists)
+    return {"playlists": playlists}
+
+
+@app.delete("/api/playlists/{playlist_id}", dependencies=[Depends(require_host)])
+async def api_delete_playlist(playlist_id: str) -> dict[str, Any]:
+    deleted, playlists = await playlist_service.delete_playlist(playlist_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="ไม่พบเพลย์ลิสต์")
+    await _broadcast_playlists(playlists)
+    return {"playlists": playlists}
+
+
+@app.post("/api/playlists/{playlist_id}/songs", dependencies=[Depends(require_host)])
+async def api_playlist_add_song(
+    playlist_id: str, payload: PlaylistSongPayload
+) -> dict[str, Any]:
+    try:
+        validate_video_id(payload.video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    playlist, added, playlists = await playlist_service.add_song(
+        playlist_id, payload.model_dump()
+    )
+    if playlist is None:
+        raise HTTPException(status_code=404, detail="ไม่พบเพลย์ลิสต์")
+    await _broadcast_playlists(playlists)
+    return {"playlist": playlist, "added": added, "playlists": playlists}
+
+
+@app.delete(
+    "/api/playlists/{playlist_id}/songs/{item_id}",
+    dependencies=[Depends(require_host)],
+)
+async def api_playlist_remove_song(playlist_id: str, item_id: str) -> dict[str, Any]:
+    playlist, playlists = await playlist_service.remove_song(playlist_id, item_id)
+    if playlist is None:
+        raise HTTPException(status_code=404, detail="ไม่พบเพลย์ลิสต์")
+    await _broadcast_playlists(playlists)
+    return {"playlist": playlist, "playlists": playlists}
+
+
+@app.post("/api/playlists/{playlist_id}/play", dependencies=[Depends(require_host)])
+async def api_playlist_play(
+    playlist_id: str, payload: PlaylistPlayPayload | None = None
+) -> dict[str, Any]:
+    playlist = await playlist_service.get_playlist(playlist_id)
+    if playlist is None:
+        raise HTTPException(status_code=404, detail="ไม่พบเพลย์ลิสต์")
+    songs = [dict(s) for s in playlist.get("songs", [])]
+    if not songs:
+        raise HTTPException(status_code=400, detail="เพลย์ลิสต์นี้ยังไม่มีเพลง")
+
+    opts = payload or PlaylistPlayPayload()
+    if opts.shuffle and len(songs) > 1:
+        random.SystemRandom().shuffle(songs)
+
+    for s in songs[:2]:
+        prefetch_media(s["video_id"])
+
+    return await state.load_playlist_songs(
+        songs,
+        replace=(opts.mode == "replace"),
+        listen_mode=opts.listen_mode,
+    )
 
 
 @app.post("/api/sfx", dependencies=[Depends(require_host)])

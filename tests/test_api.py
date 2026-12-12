@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from app.auth import get_host_pin
-from app.main import app, state
+from app.main import app, playlist_service, state
 
 
 def _reset_state():
@@ -32,6 +32,8 @@ def _reset_state():
     state.lyrics.update({"mode": "auto", "lang": None, "offset_ms": 0})
     state.guest_requests_enabled = True
     state.auto_score_enabled = True
+    state.listen_mode = False
+    state._saved_karaoke_fx = None
     state._last_auto_scored_queue_id = None
 
 
@@ -386,3 +388,190 @@ def test_toggle_song_karaoke_override():
     cur_force = host_client.post("/api/song/current/karaoke", json={"is_karaoke": False})
     assert cur_force.status_code == 200
     assert cur_force.json()["current_song"]["is_karaoke"] is False
+
+
+def test_playlist_crud_and_playback(tmp_path):
+    _reset_state()
+    old_path = playlist_service._storage_path
+    playlist_service._storage_path = tmp_path / "playlists.json"
+    try:
+        guest_client = TestClient(app)
+        host_client = TestClient(app)
+        _login_host(host_client)
+
+        # Unauthenticated requests rejected
+        assert guest_client.get("/api/playlists").status_code == 401
+        assert guest_client.post("/api/playlists", json={"name": "Nope"}).status_code == 401
+
+        # Create playlist
+        c_res = host_client.post("/api/playlists", json={"name": "เพลงชิลล์"})
+        assert c_res.status_code == 200
+        pl = c_res.json()["playlist"]
+        pl_id = pl["playlist_id"]
+        assert pl["name"] == "เพลงชิลล์"
+        assert pl["songs"] == []
+
+        # Rename playlist
+        r_res = host_client.patch(f"/api/playlists/{pl_id}", json={"name": "ฟังสบายๆ"})
+        assert r_res.status_code == 200
+        assert r_res.json()["playlists"][0]["name"] == "ฟังสบายๆ"
+
+        # Add songs (second add of same video_id should deduplicate)
+        s1 = {
+            "video_id": "dQw4w9WgXcQ",
+            "title": "Song One",
+            "channel": "Artist A",
+            "duration": 200,
+            "duration_text": "3:20",
+            "is_karaoke": False,
+        }
+        s2 = {
+            "video_id": "9bZkp7q19f0",
+            "title": "Song Two",
+            "channel": "Artist B",
+            "duration": 240,
+            "duration_text": "4:00",
+            "is_karaoke": False,
+        }
+        a1 = host_client.post(f"/api/playlists/{pl_id}/songs", json=s1)
+        assert a1.status_code == 200
+        assert a1.json()["added"] is True
+        a1_dup = host_client.post(f"/api/playlists/{pl_id}/songs", json=s1)
+        assert a1_dup.status_code == 200
+        assert a1_dup.json()["added"] is False
+
+        a2 = host_client.post(f"/api/playlists/{pl_id}/songs", json=s2)
+        assert a2.status_code == 200
+        songs = a2.json()["playlist"]["songs"]
+        assert len(songs) == 2
+
+        # Play playlist (replace mode + listen_mode=True)
+        play_res = host_client.post(
+            f"/api/playlists/{pl_id}/play",
+            json={"mode": "replace", "shuffle": False, "listen_mode": True},
+        )
+        assert play_res.status_code == 200
+        snap = play_res.json()
+        assert snap["current_song"]["video_id"] == "dQw4w9WgXcQ"
+        assert len(snap["queue"]) == 1
+        assert snap["queue"][0]["video_id"] == "9bZkp7q19f0"
+        assert snap["listen_mode"] is True
+        assert snap["audio_fx"]["vocal_cut"] is False
+
+        # Save current queue + current song as a new playlist
+        save_res = host_client.post(
+            "/api/playlists",
+            json={"name": "Saved Queue", "from_queue": True},
+        )
+        assert save_res.status_code == 200
+        saved_pl = save_res.json()["playlist"]
+        assert len(saved_pl["songs"]) == 2
+
+        # Remove a song from playlist
+        item_id = songs[0]["item_id"]
+        rm_res = host_client.delete(f"/api/playlists/{pl_id}/songs/{item_id}")
+        assert rm_res.status_code == 200
+        assert len(rm_res.json()["playlist"]["songs"]) == 1
+
+        # Delete playlist
+        del_res = host_client.delete(f"/api/playlists/{pl_id}")
+        assert del_res.status_code == 200
+        list_res = host_client.get("/api/playlists")
+        assert all(p["playlist_id"] != pl_id for p in list_res.json()["playlists"])
+    finally:
+        playlist_service._storage_path = old_path
+
+
+def test_listen_mode_toggle_disables_vocal_cut():
+    _reset_state()
+    client = TestClient(app)
+    assert client.post("/api/listen-mode", json={"enabled": True}).status_code == 401
+
+    _login_host(client)
+    # Set karaoke FX (vocal cut, pitch shift, karaoke EQ, enhance off)
+    fx_res = client.post(
+        "/api/audio-fx",
+        json={
+            "vocal_cut": True,
+            "pitch_semitones": -3,
+            "eq_preset": "karaoke",
+            "eq_bands": [4.0, 2.0, -5.0, 2.0, 4.0],
+            "audio_enhance": False,
+        },
+    )
+    assert fx_res.status_code == 200
+    assert fx_res.json()["audio_fx"]["vocal_cut"] is True
+
+    # Enabling listen_mode forces vocal_cut OFF, pitch=0, audio_enhance=True, and flat EQ
+    lm_res = client.post("/api/listen-mode", json={"enabled": True})
+    assert lm_res.status_code == 200
+    snap = lm_res.json()
+    assert snap["listen_mode"] is True
+    assert snap["audio_fx"]["vocal_cut"] is False
+    assert snap["audio_fx"]["pitch_semitones"] == 0
+    assert snap["audio_fx"]["audio_enhance"] is True
+    assert snap["audio_fx"]["eq_preset"] == "flat"
+
+    # Exiting listen_mode restores saved karaoke EQ/pitch
+    lm_off = client.post("/api/listen-mode", json={"enabled": False})
+    assert lm_off.status_code == 200
+    assert lm_off.json()["listen_mode"] is False
+    assert lm_off.json()["audio_fx"]["pitch_semitones"] == -3
+    assert lm_off.json()["audio_fx"]["eq_preset"] == "karaoke"
+
+    # Turning vocal_cut back ON automatically exits listen_mode
+    client.post("/api/listen-mode", json={"enabled": True})
+    fx2_res = client.post("/api/audio-fx", json={"vocal_cut": True})
+    assert fx2_res.status_code == 200
+    assert fx2_res.json()["audio_fx"]["vocal_cut"] is True
+    assert fx2_res.json()["listen_mode"] is False
+
+
+def test_pitch_shift_range_plus_minus_10():
+    _reset_state()
+    client = TestClient(app)
+    _login_host(client)
+
+    assert client.post("/api/audio-fx", json={"pitch_semitones": 10}).json()["audio_fx"]["pitch_semitones"] == 10
+    assert client.post("/api/audio-fx", json={"pitch_semitones": -10}).json()["audio_fx"]["pitch_semitones"] == -10
+    assert client.post("/api/audio-fx", json={"pitch_semitones": 11}).status_code == 422
+    assert client.post("/api/audio-fx", json={"pitch_semitones": -11}).status_code == 422
+
+
+def test_guest_delete_own_queue_song():
+    _reset_state()
+    guest_client = TestClient(app)
+
+    # Guest adds two songs under different names
+    r1 = guest_client.post(
+        "/api/queue/add",
+        json={"video_id": "dQw4w9WgXcQ", "title": "Alice Song", "requested_by": "Alice", "is_guest": True},
+    )
+    r2 = guest_client.post(
+        "/api/queue/add",
+        json={"video_id": "9bZkp7q19f0", "title": "Bob Song", "requested_by": "Bob", "is_guest": True},
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    queue = r2.json()["queue"]
+    alice_qid = queue[0]["queue_id"]
+    bob_qid = queue[1]["queue_id"]
+
+    # Without is_guest=true -> 401
+    assert guest_client.delete(f"/api/queue/{alice_qid}").status_code == 401
+
+    # Alice cannot delete Bob's song -> 403
+    assert (
+        guest_client.delete(
+            f"/api/queue/{bob_qid}?is_guest=true&requested_by=Alice"
+        ).status_code
+        == 403
+    )
+
+    # Alice can delete her own song -> 200
+    del_res = guest_client.delete(
+        f"/api/queue/{alice_qid}?is_guest=true&requested_by=Alice"
+    )
+    assert del_res.status_code == 200
+    remaining = del_res.json()["queue"]
+    assert len(remaining) == 1
+    assert remaining[0]["queue_id"] == bob_qid

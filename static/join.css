@@ -414,6 +414,24 @@ button.is-popped {
   cursor: grabbing;
 }
 
+.g-del-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(225, 29, 72, 0.25);
+  background: rgba(255, 255, 255, 0.85);
+  color: #e11d48;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.g-del-btn:active {
+  transform: scale(0.95);
+}
+
 .q-num {
   min-inline-size: 28px;
   block-size: 28px;

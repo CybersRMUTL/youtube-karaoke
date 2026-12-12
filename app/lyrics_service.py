@@ -130,10 +130,59 @@ def _classify_duration_match(lrc_dur: int | None, target_dur: int | None) -> tup
     return "mismatch", diff
 
 
+_CHANNEL_SUFFIX_RE = re.compile(
+    r"\b(official|channel|music|vevo|topic|records|entertainment)\b", re.IGNORECASE
+)
+
+
 def _norm_compare(text: str) -> str:
     """Normalize text for title matching (lowercase, strip spaces/punctuation/leading track nums)."""
     s = re.sub(r"^\d{1,2}\s*[-.]?\s+", "", text.strip())
     return re.sub(r"[\s\-_.,!?'\"()\[\]【】]+", "", s).lower()
+
+
+def _clean_artist_hint(text: str) -> str:
+    s = _CHANNEL_SUFFIX_RE.sub("", text or "")
+    return _norm_compare(s)
+
+
+def _artist_match_score(
+    query_parts: list[str],
+    target_artist: str,
+    lrc_artist: str,
+    lrc_track: str = "",
+) -> float:
+    norm_lrc_artist = _clean_artist_hint(lrc_artist) or _norm_compare(lrc_artist)
+    if not norm_lrc_artist:
+        return 0.0
+
+    norm_track = _norm_compare(lrc_track)
+    hints: list[str] = []
+    if target_artist:
+        cleaned_target = _clean_artist_hint(target_artist)
+        if cleaned_target:
+            hints.append(cleaned_target)
+    for part in query_parts:
+        norm_part = _clean_artist_hint(part) or _norm_compare(part)
+        if not norm_part:
+            continue
+        if norm_track and norm_part == norm_track:
+            continue
+        hints.append(norm_part)
+
+    best = 0.0
+    for hint in hints:
+        if hint == norm_lrc_artist:
+            return 1.0
+        if len(hint) >= 3 and len(norm_lrc_artist) >= 3 and (
+            hint in norm_lrc_artist or norm_lrc_artist in hint
+        ):
+            best = max(best, 0.85)
+        else:
+            ratio = difflib.SequenceMatcher(None, hint, norm_lrc_artist).ratio()
+            if ratio >= 0.8:
+                best = max(best, ratio)
+    return best
 
 
 def _title_match_score(query_parts: list[str], track_name: str, artist_name: str = "") -> float:
@@ -167,8 +216,12 @@ async def _query_lrclib(q: str, client: httpx.AsyncClient) -> list[dict[str, Any
     return data if isinstance(data, list) else []
 
 
-async def search_lrclib(query: str, target_duration: int | None = None) -> list[dict[str, Any]]:
-    """Search LRCLIB for synced LRC lyrics and rank by title match + duration proximity."""
+async def search_lrclib(
+    query: str,
+    target_duration: int | None = None,
+    target_artist: str = "",
+) -> list[dict[str, Any]]:
+    """Search LRCLIB for synced LRC lyrics and rank by title + artist match + duration proximity."""
     clean_q = clean_song_title(query)
     if not clean_q:
         return []
@@ -188,13 +241,27 @@ async def search_lrclib(query: str, target_duration: int | None = None) -> list[
         if parts:
             queries_to_try.extend(parts)
 
+        has_artist_hint = bool(target_artist.strip()) or len(parts) > 1
         for q_str in queries_to_try:
             items = await _query_lrclib(q_str, client)
             for item in items:
                 if item.get("syncedLyrics") and item.get("id") is not None:
                     raw_by_id[int(item["id"])] = item
-            # Stop early if we already found a strong title match
-            if any(_title_match_score(query_parts, it.get("trackName") or "") >= 0.8 for it in raw_by_id.values()):
+            # Stop early only if we found a strong title match (and artist match when artist is known)
+            if any(
+                _title_match_score(query_parts, it.get("trackName") or "", it.get("artistName") or "") >= 0.8
+                and (
+                    not has_artist_hint
+                    or _artist_match_score(
+                        query_parts,
+                        target_artist,
+                        it.get("artistName") or "",
+                        it.get("trackName") or "",
+                    )
+                    >= 0.75
+                )
+                for it in raw_by_id.values()
+            ):
                 break
 
     candidates: list[dict[str, Any]] = []
@@ -205,17 +272,21 @@ async def search_lrclib(query: str, target_duration: int | None = None) -> list[
         track_name = item.get("trackName") or ""
         artist_name = item.get("artistName") or ""
         title_score = _title_match_score(query_parts, track_name, artist_name)
+        artist_score = _artist_match_score(query_parts, target_artist, artist_name, track_name)
         dur = int(item.get("duration") or 0)
         match_kind, dur_diff = _classify_duration_match(dur, target_duration)
+        combined_score = round(title_score, 2) + (0.5 * round(artist_score, 2))
         candidates.append(
             {
                 "id": int(item["id"]),
                 "track_name": track_name,
-                "artist_name": item.get("artistName") or "",
+                "artist_name": artist_name,
                 "duration": dur,
                 "duration_match": match_kind,
                 "duration_diff": dur_diff,
                 "title_score": title_score,
+                "artist_score": artist_score,
+                "combined_score": combined_score,
                 "synced_lyrics": synced,
             }
         )
@@ -226,7 +297,7 @@ async def search_lrclib(query: str, target_duration: int | None = None) -> list[
 
     candidates.sort(
         key=lambda c: (
-            -round(c["title_score"], 2),
+            -round(c["combined_score"], 3),
             c["duration_diff"] if c["duration_diff"] is not None else 9999,
             c["id"],
         )

@@ -74,6 +74,7 @@ let shouldBePlaying = false;
 let showCornerQr = true;
 let guestRequestsEnabled = true;
 let autoScoreEnabled = true;
+let listenMode = false;
 let autoScoredQueueId = null;
 
 function showToast(msg) {
@@ -377,11 +378,14 @@ async function initAudioGraph() {
   hissLp.frequency.value = 14500;
 
   const compressor = audioCtx.createDynamicsCompressor();
-  compressor.threshold.value = -18;
-  compressor.knee.value = 12;
-  compressor.ratio.value = 2.5;
-  compressor.attack.value = 0.01;
-  compressor.release.value = 0.18;
+  compressor.threshold.value = -14;
+  compressor.knee.value = 15;
+  compressor.ratio.value = 2.0;
+  compressor.attack.value = 0.012;
+  compressor.release.value = 0.2;
+
+  const enhancerMakeupGain = audioCtx.createGain();
+  enhancerMakeupGain.gain.value = 1.25;
 
   const eqOut = eqNodes[eqNodes.length - 1];
   eqOut.connect(enhancerBypassGain);
@@ -393,7 +397,8 @@ async function initAudioGraph() {
   clarityBoost.connect(airShelf);
   airShelf.connect(hissLp);
   hissLp.connect(compressor);
-  compressor.connect(enhancerWetGain);
+  compressor.connect(enhancerMakeupGain);
+  enhancerMakeupGain.connect(enhancerWetGain);
   enhancerWetGain.connect(masterGain);
 
   masterGain.connect(audioCtx.destination);
@@ -508,6 +513,7 @@ async function loadSubtitlesForSong(song, lang, lrcId = null) {
       currentLyricsData &&
       !currentLyricsData.has_subtitles &&
       !song.is_karaoke &&
+      !listenMode &&
       currentLyricsConfig.mode !== "off"
     ) {
       showToast("ไม่พบซับ/เนื้อเพลงอัตโนมัติ (ค้นหาเพิ่มได้ที่ ⚙ ตั้งค่าเสียง & ซับ)");
@@ -532,6 +538,16 @@ async function applyState(st) {
   }
   guestRequestsEnabled = st.guest_requests_enabled !== false;
   autoScoreEnabled = st.auto_score_enabled !== false;
+  const nextListenMode = Boolean(st.listen_mode);
+  const listenModeChanged = nextListenMode !== listenMode;
+  listenMode = nextListenMode;
+  if (listenModeChanged) {
+    showToast(listenMode ? "🎧 โหมดฟังเพลงเต็ม (เสียงนักร้องเต็มรูปแบบ)" : "🎤 โหมดคาราโอเกะ");
+    if (currentSong) {
+      hudModeTag.textContent = listenMode ? "LISTEN" : (currentSong.is_karaoke ? "KARAOKE" : "MV+SUB");
+      hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
+    }
+  }
   if (idleQrFrame) {
     idleQrFrame.hidden = !guestRequestsEnabled;
   }
@@ -567,8 +583,8 @@ async function applyState(st) {
       cornerQr.hidden = !(showCornerQr && guestRequestsEnabled);
       hudSongTitle.textContent = currentSong.title;
       hudRequester.textContent = currentSong.requested_by ? `• โดย ${currentSong.requested_by}` : "";
-      hudModeTag.textContent = currentSong.is_karaoke ? "KARAOKE" : "MV+SUB";
-      hudModeTag.classList.toggle("sub-mode", !currentSong.is_karaoke);
+      hudModeTag.textContent = listenMode ? "LISTEN" : (currentSong.is_karaoke ? "KARAOKE" : "MV+SUB");
+      hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
 
       aiInstReadyForVideoId = null;
       instAudioEl.pause();
@@ -603,10 +619,11 @@ async function applyState(st) {
     const modeChanged = Boolean(currentSong.is_karaoke) !== Boolean(incomingSong.is_karaoke);
     if (modeChanged) {
       currentSong.is_karaoke = Boolean(incomingSong.is_karaoke);
-      hudModeTag.textContent = currentSong.is_karaoke ? "KARAOKE" : "MV+SUB";
-      hudModeTag.classList.toggle("sub-mode", !currentSong.is_karaoke);
+      hudModeTag.textContent = listenMode ? "LISTEN" : (currentSong.is_karaoke ? "KARAOKE" : "MV+SUB");
+      hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
       if (
         !currentSong.is_karaoke &&
+        !listenMode &&
         currentLyricsData &&
         !currentLyricsData.has_subtitles &&
         currentLyricsConfig.mode !== "off"
@@ -696,7 +713,7 @@ function updateLyricsFrame() {
   if (currentSong && currentLyricsData && currentLyricsData.has_subtitles) {
     const mode = currentLyricsConfig.mode || "auto";
     const shouldShow =
-      mode === "always" || (mode === "auto" && !currentSong.is_karaoke);
+      mode === "always" || (!listenMode && mode === "auto" && !currentSong.is_karaoke);
 
     if (shouldShow) {
       const manualOffset = currentLyricsConfig.offset_ms || 0;
@@ -775,6 +792,7 @@ videoEl.addEventListener("timeupdate", () => {
   }
   if (!isMasterStage) return;
   if (
+    !listenMode &&
     autoScoreEnabled &&
     currentSong &&
     autoScoredQueueId !== currentSong.queue_id &&

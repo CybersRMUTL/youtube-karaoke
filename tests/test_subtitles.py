@@ -1,6 +1,16 @@
 """Tests for karaoke classification and subtitle parsing."""
 
-from app.lyrics_service import _title_match_score, clean_song_title, compute_auto_offset_ms, parse_lrc
+import asyncio
+
+from app import lyrics_service
+from app.lyrics_service import (
+    _artist_match_score,
+    _title_match_score,
+    clean_song_title,
+    compute_auto_offset_ms,
+    parse_lrc,
+    search_lrclib,
+)
 from app.youtube_service import (
     is_karaoke_video,
     parse_json3_subtitles,
@@ -98,3 +108,32 @@ def test_title_match_score_prevents_wrong_song():
     parts = ["18 ฝน - เสือ ธนพล", "18 ฝน", "เสือ ธนพล"]
     assert _title_match_score(parts, "18 ฝน", "ธนพล อินทฤทธิ์") == 1.0
     assert _title_match_score(parts, "04 เสือ ธนพล - หัวใจเดียวกัน_01", "เสือ ธนพล") < 0.5
+
+
+def test_lrclib_prefers_matching_artist_over_duration(monkeypatch):
+    assert _artist_match_score(["รออยู่ตรงนี้"], "GUNGUN Official", "GUNGUN", "รออยู่ตรงนี้") == 1.0
+
+    async def fake_query_lrclib(q, client):
+        return [
+            {
+                "id": 101,
+                "trackName": "รออยู่ตรงนี้",
+                "artistName": "Another Singer",
+                "duration": 255,
+                "syncedLyrics": "[00:05.00]Wrong artist lyrics",
+            },
+            {
+                "id": 202,
+                "trackName": "รออยู่ตรงนี้",
+                "artistName": "Hum",
+                "duration": 250,
+                "syncedLyrics": "[00:05.00]Right artist lyrics",
+            },
+        ]
+
+    monkeypatch.setattr(lyrics_service, "_query_lrclib", fake_query_lrclib)
+    results = asyncio.run(
+        search_lrclib("รออยู่ตรงนี้ - Hum [Official Audio]", target_duration=255, target_artist="GMM GRAMMY OFFICIAL")
+    )
+    assert results[0]["id"] == 202
+    assert results[0]["artist_name"] == "Hum"
