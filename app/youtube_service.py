@@ -8,7 +8,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 import yt_dlp
@@ -558,12 +558,26 @@ async def _align_with_vocal_map(
         return None
 
 
+_alignment_requester: Callable[[str], None] | None = None
+
+
+def set_alignment_requester(fn: Callable[[str], None] | None) -> None:
+    """main.py registers how to start pronunciation alignment for a song in the background."""
+    global _alignment_requester
+    _alignment_requester = fn
+
+
 async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str, Any]:
-    """Snap line starts and sweep curves to the singer, using the separated vocal track."""
+    """Snap line starts and sweep curves to the singer, using the separated vocal track.
+
+    First pronunciation alignment (lyric text vs. vocal stem, when its model output is
+    cached), then loudness-based refinement for whatever lines it couldn't place.
+    """
     lines = result.get("lines") or []
     if not lines:
         return result
     from app.ai_vocal_service import load_fine_vocal_db, load_vocal_activity
+    from app import lyric_align_service as la
 
     try:
         data = await asyncio.to_thread(load_fine_vocal_db, video_id)
@@ -590,15 +604,31 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                 }
                 for ln in lines
             ]
+        ctc_info = None
+        if la.is_available():
+            emissions = await asyncio.to_thread(la.load_emissions, video_id)
+            if emissions is None:
+                if data and _alignment_requester:
+                    _alignment_requester(video_id)  # ready in a few seconds; pushes a reload
+            else:
+                aligned = await asyncio.to_thread(la.align_lines_ctc, lines, emissions)
+                if aligned:
+                    lines, ctc_info = aligned
         refined = await asyncio.to_thread(refine_lines_with_vocals, lines, db, frame_ms)
     except Exception as exc:
         print(f"[Lyrics] Vocal refinement failed for {video_id}: {exc}", flush=True)
         return result
-    if not refined:
+    if refined:
+        lines, info = refined
+        info["frame_ms"] = frame_ms
+    elif ctc_info:
+        info = {}
+    else:
         return result
-    new_lines, info = refined
-    info["frame_ms"] = frame_ms
-    return {**result, "lines": new_lines, "auto_offset_ms": 0, "vocal_refined": info}
+    out = {**result, "lines": lines, "auto_offset_ms": 0, "vocal_refined": info}
+    if ctc_info:
+        out["pronunciation_aligned"] = ctc_info
+    return out
 
 
 async def get_subtitles(

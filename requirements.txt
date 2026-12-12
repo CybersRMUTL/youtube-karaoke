@@ -6,3 +6,4 @@ qrcode>=8.0
 audio-separator[cpu]>=0.30.0
 audioread>=3.0.0
 pytest>=8.0.0
+transformers>=4.40,<5

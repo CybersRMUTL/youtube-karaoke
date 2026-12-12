@@ -778,7 +778,10 @@ def refine_lines_with_vocals(
     for a, b in segs:
         inside[min(a + 4, b) : b] = 0.25
 
-    refine_idx = [i for i, ln in enumerate(lines) if not ln.get("words")]
+    # Lines timed from words or from pronunciation alignment (timing "ctc") are kept.
+    refine_idx = [
+        i for i, ln in enumerate(lines) if not ln.get("words") and ln.get("timing") != "ctc"
+    ]
     if not refine_idx:
         return None
     step = frame_ms

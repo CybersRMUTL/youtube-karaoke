@@ -12,6 +12,8 @@ from app.main import app, playlist_service, state
 def _disable_background_media_jobs(monkeypatch):
     monkeypatch.setattr(app_main, "prefetch_media", lambda _vid: None)
     monkeypatch.setattr(app_main, "trigger_ai_separation", lambda *_a, **_k: None)
+    monkeypatch.setattr(app_main, "_request_lyric_alignment", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.youtube_service._alignment_requester", None)
 
 
 def _reset_state():

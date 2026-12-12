@@ -38,6 +38,7 @@ from app.auth import (
     verify_pin,
     verify_session_token,
 )
+from app import lyric_align_service
 from app.lyrics_service import search_lrclib
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
@@ -47,6 +48,7 @@ from app.youtube_service import (
     invalidate_subtitles,
     prefetch_media,
     search_songs,
+    set_alignment_requester,
     validate_video_id,
 )
 
@@ -58,6 +60,7 @@ STATIC_DIR = BASE_DIR / "static"
 async def lifespan(_app: FastAPI):
     # The AI worker always processes the song on stage first.
     set_priority_provider(state.current_playhead)
+    set_alignment_requester(_request_lyric_alignment)
     if not os.environ.get("KARAOKE_SKIP_AI_WARMUP"):
         asyncio.get_running_loop().create_task(warm_up())
     pin = get_host_pin()
@@ -378,6 +381,35 @@ async def _broadcast_ai_ready(video_id: str) -> None:
     # A fresh vocal map can re-time LRC lyrics, so drop stale subtitle results.
     invalidate_subtitles(video_id)
     await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
+    _request_lyric_alignment(video_id)
+
+
+_alignment_jobs: set[str] = set()
+_alignment_lock = asyncio.Lock()
+
+
+def _request_lyric_alignment(video_id: str) -> None:
+    """Start pronunciation alignment for a separated song (once), in the background."""
+    if video_id in _alignment_jobs or not lyric_align_service.is_available():
+        return
+    if lyric_align_service.get_emissions_path(video_id).exists():
+        return
+    _alignment_jobs.add(video_id)
+    asyncio.get_running_loop().create_task(_run_lyric_alignment(video_id))
+
+
+async def _run_lyric_alignment(video_id: str) -> None:
+    try:
+        async with _alignment_lock:  # one song at a time: the model is large
+            ok = await asyncio.to_thread(lyric_align_service.compute_emissions, video_id)
+        if ok:
+            # Subtitles re-time from the audio; open Stage/Control pages reload them.
+            invalidate_subtitles(video_id)
+            await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
+    except Exception as exc:
+        print(f"[Lyric Align] {video_id} failed: {exc}", flush=True)
+    finally:
+        _alignment_jobs.discard(video_id)
 
 
 @app.get("/api/ai-status/{video_id}")

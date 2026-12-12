@@ -733,7 +733,11 @@ async function refreshSubtitleMeta(videoId, lrcId) {
       lrcSourceBadge.textContent = "YouTube ซับอัตโนมัติ (อาจไม่ตรง)";
       lrcSourceBadge.className = "badge sub";
     }
-    if (data.has_subtitles && data.vocal_refined) {
+    if (data.has_subtitles && data.pronunciation_aligned) {
+      // Lines were matched to what is actually sung (order, repeats, timing per letter).
+      lrcSourceBadge.textContent += " · จับคู่เนื้อกับเสียงร้องแล้ว";
+      lrcSourceBadge.className = "badge";
+    } else if (data.has_subtitles && data.vocal_refined) {
       // Line starts and the highlight sweep follow the separated vocal track.
       lrcSourceBadge.textContent += " · ไฮไลท์ตามเสียงร้อง";
       lrcSourceBadge.className = "badge";

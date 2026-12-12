@@ -93,6 +93,7 @@ def remove_ai_cache(video_id: str) -> None:
     shutil.rmtree(get_ai_dir(video_id), ignore_errors=True)
     get_vocal_map_path(video_id).unlink(missing_ok=True)
     get_fine_vocal_path(video_id).unlink(missing_ok=True)
+    (CACHE_DIR / f"{video_id}.ctc.npy").unlink(missing_ok=True)  # lyric alignment emissions
     (CACHE_DIR / f"{video_id}.inst.mp3").unlink(missing_ok=True)  # legacy whole-song output
 
 
@@ -165,21 +166,9 @@ def get_ai_status(video_id: str) -> dict[str, Any]:
     }
 
 
-def load_fine_vocal_db(video_id: str) -> dict | None:
-    """Vocal loudness (dB) per FINE_FRAME_MS frame, built from the separated vocal stems.
-
-    Precise enough to find where each sung line starts and where the singer breathes,
-    which the 100 ms activity map is too coarse for. Returns {frame_ms, db} or None when
-    the song has no complete set of vocal stems.
-    """
-    path = get_fine_vocal_path(video_id)
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if isinstance(data, dict) and data.get("db"):
-                return data
-        except (OSError, ValueError):
-            pass
+def load_vocal_stem(video_id: str):
+    """The whole song's separated vocal (mono float32 at SAMPLE_RATE), or None when the
+    song has no complete set of vocal stems."""
     manifest = load_manifest(video_id)
     if not manifest or not manifest.get("complete"):
         return None
@@ -198,10 +187,31 @@ def load_fine_vocal_db(video_id: str) -> dict | None:
             n = min(int(round((c["end"] - c["start"]) * SAMPLE_RATE)), len(audio), total - s)
             if n > 0:
                 mono[s : s + n] = audio[:n].mean(axis=1)
-        data = {"frame_ms": FINE_FRAME_MS, "db": _frame_db(mono, FINE_FRAME_MS)}
-    except Exception as exc:  # corrupt / partial stems: fall back to the coarse map
-        print(f"[AI Vocal] Fine vocal map failed for {video_id}: {exc}", flush=True)
+        return mono
+    except Exception as exc:  # corrupt / partial stems
+        print(f"[AI Vocal] Reading vocal stems failed for {video_id}: {exc}", flush=True)
         return None
+
+
+def load_fine_vocal_db(video_id: str) -> dict | None:
+    """Vocal loudness (dB) per FINE_FRAME_MS frame, built from the separated vocal stems.
+
+    Precise enough to find where each sung line starts and where the singer breathes,
+    which the 100 ms activity map is too coarse for. Returns {frame_ms, db} or None when
+    the song has no complete set of vocal stems.
+    """
+    path = get_fine_vocal_path(video_id)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict) and data.get("db"):
+                return data
+        except (OSError, ValueError):
+            pass
+    mono = load_vocal_stem(video_id)
+    if mono is None:
+        return None
+    data = {"frame_ms": FINE_FRAME_MS, "db": _frame_db(mono, FINE_FRAME_MS)}
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data))
     os.replace(tmp, path)

@@ -1,0 +1,494 @@
+"""Pronunciation-level lyric timing: align lyric text to the separated vocal track.
+
+A Thai wav2vec2 CTC model listens to the AI vocal stem and gives, every 20 ms, how likely
+each Thai character is being sung. Forced alignment (CTC Viterbi) then finds when each
+character of the lyric file is sung. That fixes lyric files that drift away from the video
+(e.g. LRCLIB "หลงตัวเอง" drifts to ~5 s late) and dense / multi-singer songs where loudness
+alone can't tell where a line starts.
+
+The model output ("emissions") is computed once per song in the background after AI
+separation finishes and cached as .cache/{id}.ctc.npy; alignment itself is cheap and is
+redone whenever subtitles are built, so a different LRC choice re-aligns instantly.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from app.youtube_service import CACHE_DIR, validate_video_id
+
+MODEL_NAME = "airesearch/wav2vec2-large-xlsr-53-th"
+MODEL_SR = 16000
+FRAME_MS = 20  # wav2vec2 output hop (320 samples at 16 kHz)
+_WINDOW_S = 30
+_CONTEXT_S = 2
+
+# Line spotting. Cost per token = how far below each frame's best guess the line's path
+# runs (0 = the model heard exactly this line).
+SPOT_MIN_PER_TOKEN = -6.0  # weaker matches are not this line
+SPOT_OVERLAP_FRAMES = 5  # chosen lines may overlap by 100 ms
+ORDER_NEXT_BONUS = 4.0  # the next line of the file follows: very likely
+ORDER_FWD_BONUS = 1.0  # a later line of the file follows (something was skipped)
+SPOT_MIN_HEARD = 0.4  # share of the line's characters the model must hear in the span
+MIN_FOUND_FRACTION = 0.4  # fewer found lines: probably not these lyrics -> fall back
+LINE_HOLD_MS = 1500
+SPOT_FRAME_COST = 0.05
+MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung line  # keep a finished line up this long when a break follows
+
+# Thai combining marks take no width of their own: they don't move the highlight.
+_COMBINING = set("ัิีึืุู็่้๊๋์ํ")
+
+_model_lock = threading.Lock()
+_model: Any = None
+_vocab: dict[str, int] | None = None
+_device = "cpu"
+
+
+def is_available() -> bool:
+    if os.environ.get("KARAOKE_LYRIC_ALIGN", "1") == "0":
+        return False
+    return all(importlib.util.find_spec(m) for m in ("torch", "transformers", "scipy"))
+
+
+def get_emissions_path(video_id: str) -> Path:
+    validate_video_id(video_id)
+    return CACHE_DIR / f"{video_id}.ctc.npy"
+
+
+def remove_alignment_cache(video_id: str) -> None:
+    get_emissions_path(video_id).unlink(missing_ok=True)
+
+
+def _load_model() -> tuple[Any, dict[str, int]]:
+    global _model, _vocab, _device
+    with _model_lock:
+        if _model is None:
+            import torch
+            from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2ForCTC
+
+            os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+            _device = "mps" if torch.backends.mps.is_available() else "cpu"
+            model = Wav2Vec2ForCTC.from_pretrained(MODEL_NAME).eval()
+            if _device == "mps":
+                model = model.half()
+            _model = model.to(_device)
+            _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
+        return _model, _vocab  # type: ignore[return-value]
+
+
+def get_vocab() -> dict[str, int]:
+    """Model vocabulary (character -> index), from the tokenizer files only."""
+    global _vocab
+    if _vocab is None:
+        from transformers import Wav2Vec2CTCTokenizer
+
+        _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
+    return _vocab
+
+
+def compute_emissions(video_id: str) -> bool:
+    """Run the CTC model over the song's vocal stem and cache log-probs. Blocking (thread)."""
+    import numpy as np
+    import torch
+    from scipy.signal import resample_poly
+
+    from app.ai_vocal_service import SAMPLE_RATE, load_vocal_stem
+
+    path = get_emissions_path(video_id)
+    if path.exists():
+        return True
+    mono = load_vocal_stem(video_id)
+    if mono is None:
+        return False
+    started = time.monotonic()
+    model, _vocab_map = _load_model()
+    x = resample_poly(mono, MODEL_SR // 100, SAMPLE_RATE // 100).astype(np.float32)
+    hop = MODEL_SR * FRAME_MS // 1000
+    win, ctx = _WINDOW_S * MODEL_SR, _CONTEXT_S * MODEL_SR
+    dtype = next(model.parameters()).dtype
+    parts = []
+    pos = 0
+    with torch.inference_mode():
+        while pos < len(x):
+            a, b = max(0, pos - ctx), min(len(x), pos + win + ctx)
+            seg = x[a:b]
+            seg = (seg - seg.mean()) / (seg.std() + 1e-7)
+            inp = torch.from_numpy(seg)[None].to(_device, dtype=dtype)
+            logits = model(inp).logits[0].float()
+            lp = torch.log_softmax(logits, dim=-1).cpu().numpy()
+            f0 = (pos - a) // hop
+            f1 = f0 + min(win, len(x) - pos) // hop
+            parts.append(lp[f0:f1])
+            pos += win
+    emissions = np.concatenate(parts).astype(np.float16)
+    tmp = path.with_suffix(".tmp.npy")
+    np.save(tmp, emissions)
+    os.replace(tmp, path)
+    print(
+        f"[Lyric Align] {video_id}: {len(emissions)} frames in "
+        f"{time.monotonic() - started:.1f}s on {_device}",
+        flush=True,
+    )
+    return True
+
+
+def load_emissions(video_id: str):
+    import numpy as np
+
+    path = get_emissions_path(video_id)
+    if not path.exists():
+        return None
+    try:
+        return np.load(path).astype(np.float32)
+    except (OSError, ValueError):
+        return None
+
+
+def _forced_align(emissions, tokens: list[int], blank: int):
+    """CTC Viterbi alignment. Returns (first_frame, last_frame, logprob_per_frame) per token."""
+    import numpy as np
+
+    T, n = len(emissions), len(tokens)
+    S = 2 * n + 1
+    if n == 0 or T < n:
+        return None
+    lab = np.full(S, blank, dtype=np.int64)
+    lab[1::2] = tokens
+    tok = np.asarray(tokens)
+    can_skip = np.zeros(S, dtype=bool)
+    can_skip[3::2] = tok[1:] != tok[:-1]
+    neg = -1e9
+    alpha = np.full(S, neg)
+    alpha[0] = emissions[0, blank]
+    alpha[1] = emissions[0, lab[1]]
+    back = np.zeros((T, S), dtype=np.uint8)
+    idx = np.arange(S)
+    for t in range(1, T):
+        stay = alpha
+        step = np.concatenate(([neg], alpha[:-1]))
+        jump = np.where(can_skip, np.concatenate(([neg, neg], alpha[:-2])), neg)
+        cand = np.stack([stay, step, jump])
+        k = cand.argmax(axis=0)
+        back[t] = k
+        alpha = cand[k, idx] + emissions[t, lab]
+    s = S - 1 if alpha[S - 1] >= alpha[S - 2] else S - 2
+    first = np.full(n, -1, dtype=np.int64)
+    last = np.full(n, -1, dtype=np.int64)
+    score = np.zeros(n)
+    count = np.zeros(n)
+    for t in range(T - 1, -1, -1):
+        if s % 2 == 1:
+            j = s // 2
+            first[j] = t
+            if last[j] < 0:
+                last[j] = t
+            score[j] += emissions[t, lab[s]]
+            count[j] += 1
+        s -= int(back[t, s])
+    if (first < 0).any():
+        return None
+    return first, last, score / np.maximum(count, 1)
+
+
+def _line_tokens(text: str, vocab: dict[str, int]) -> tuple[list[int], list[int]]:
+    """Model tokens of a lyric line and, for each, the character index it came from."""
+    toks, pos = [], []
+    depth = 0
+    for ci, ch in enumerate(text):
+        # Text in brackets is backing vocals / ad-libs: often inaudible, never matched on.
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in vocab and ch not in ("|", " "):
+            toks.append(vocab[ch])
+            pos.append(ci)
+    return toks, pos
+
+
+def _spot_lines(norm, chains: list[list[int]]):
+    """Find, for every line (token chain), where in the song it is sung.
+
+    One CTC Viterbi pass over all lines at once, where each line may start at any frame.
+    `norm` is log-probs minus each frame's best (<= 0): a perfect match costs 0 per frame.
+    Returns (score[T, n_chains], start[T, n_chains]) for each line ending at each frame.
+    """
+    import numpy as np
+
+    T = len(norm)
+    lab_l, skip_l, first_l, chain_of, last_idx = [], [], [], [], []
+    BLANK = -1  # filled by caller via norm's blank column index
+    s0 = 0
+    for c, toks in enumerate(chains):
+        n = len(toks)
+        for k in range(2 * n + 1):
+            if k % 2 == 1:
+                lab_l.append(toks[k // 2])
+                skip_l.append(k >= 3 and toks[k // 2] != toks[k // 2 - 1])
+            else:
+                lab_l.append(BLANK)
+                skip_l.append(False)
+            first_l.append(k == 1)
+            chain_of.append(c)
+        last_idx.append(s0 + 2 * n - 1)
+        s0 += 2 * n + 1
+    return np.asarray(lab_l), np.asarray(skip_l), np.asarray(first_l), np.asarray(chain_of), np.asarray(last_idx)
+
+
+def align_lines_ctc(
+    lines: list[dict[str, Any]], emissions
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Work out which lyric line is being sung when, from the audio.
+
+    MVs often don't follow the lyric file: skits and intros, skipped verses, extra or
+    reordered choruses. So instead of forcing the file's order onto the audio, every line
+    is searched for across the whole song (it may be found several times), then the best
+    set of non-overlapping matches is chosen, preferring the file's order but allowing
+    skips, repeats and reordering. Chosen lines get start/end from the audio and a
+    per-character `sweep` (timing "ctc"); short gaps between found lines are filled with
+    the file's in-between lines for the loudness refiner. Returns None when too little of
+    the lyrics can be found (different song, non-Thai lyrics).
+    """
+    import numpy as np
+
+    vocab = get_vocab()
+    blank = vocab.get("[PAD]")
+    if blank is None or not lines or emissions is None or len(emissions) < 50:
+        return None
+
+    # Distinct line texts -> token chains.
+    texts: list[str] = []
+    chain_of_line: list[int | None] = []
+    chain_pos: list[list[int]] = []
+    chains: list[list[int]] = []
+    for ln in lines:
+        text = ln.get("text") or ""
+        toks, pos = _line_tokens(text, vocab)
+        if len(toks) < 3:
+            chain_of_line.append(None)
+            continue
+        if text in texts:
+            chain_of_line.append(texts.index(text))
+            continue
+        texts.append(text)
+        chains.append(toks)
+        chain_pos.append(pos)
+        chain_of_line.append(len(chains) - 1)
+    thai_lines = sum(1 for c in chain_of_line if c is not None)
+    if thai_lines < max(4, len(lines) // 3):
+        return None
+
+    E = np.asarray(emissions, dtype=np.float32)
+    # Each frame inside a line costs a little, so a match can't stretch across a long
+    # silence for free.
+    norm = E - E.max(axis=1, keepdims=True) - SPOT_FRAME_COST
+    T = len(norm)
+    lab, can_skip, is_first, _chain, last_idx = _spot_lines(norm, chains)
+    lab = np.where(lab < 0, blank, lab)
+    S = len(lab)
+    neg = np.float32(-1e9)
+    # A chain's first blank state (k == 0) is never used: lines start on their first token.
+    unused = np.zeros(S, dtype=bool)
+    start_of_chain = np.concatenate(([0], (last_idx + 2)[:-1]))
+    unused[start_of_chain] = True
+    no_step = unused.copy()
+    no_step[start_of_chain] = True  # can't step into a chain from the previous one
+    no_step[np.minimum(start_of_chain + 1, S - 1)] = True  # first token: fresh start only
+
+    alpha = np.full(S, neg, dtype=np.float32)
+    start = np.zeros(S, dtype=np.int32)
+    end_score = np.full((T, len(chains)), neg, dtype=np.float32)
+    end_start = np.zeros((T, len(chains)), dtype=np.int32)
+    idx = np.arange(S)
+    for t in range(T):
+        stay, stay_s = alpha, start
+        step = np.concatenate(([neg], alpha[:-1]))
+        step_s = np.concatenate(([0], start[:-1]))
+        step = np.where(no_step, neg, step)
+        jump = np.where(can_skip, np.concatenate(([neg, neg], alpha[:-2])), neg)
+        jump_s = np.concatenate(([0, 0], start[:-2]))
+        cand = np.stack([stay, step, jump])
+        k = cand.argmax(axis=0)
+        best = cand[k, idx]
+        best_s = np.stack([stay_s, step_s, jump_s])[k, idx]
+        fresh = is_first & (best < 0)  # start the line here (score 0) if better
+        best = np.where(fresh, 0, best)
+        best_s = np.where(fresh, t, best_s)
+        alpha = np.where(unused, neg, best + norm[t, lab]).astype(np.float32)
+        start = best_s.astype(np.int32)
+        end_score[t] = alpha[last_idx]
+        end_start[t] = start[last_idx]
+
+    # Candidate occurrences per line: per-token cost close to a perfect match.
+    n_tok = np.array([len(c) for c in chains], dtype=np.float32)
+    per_tok = end_score / n_tok[None, :]
+    occ: list[tuple[int, int, int, float]] = []  # (chain, start_frame, end_frame, per_tok)
+    for c in range(len(chains)):
+        col = per_tok[:, c]
+        order = np.argsort(-col)
+        taken: list[tuple[int, int]] = []
+        for t in order[:400]:
+            q = float(col[t])
+            if q < SPOT_MIN_PER_TOKEN:
+                break
+            s = int(end_start[t, c])
+            if t - s < len(chains[c]) // 2 or t - s > len(chains[c]) * MAX_FRAMES_PER_TOKEN + 50:
+                continue  # implausibly fast / slow for this many characters
+            if any(not (t < a or s > b) for a, b in taken):
+                continue
+            taken.append((s, int(t)))
+            # The model must actually hear most of the line's characters somewhere in the
+            # span; a low path cost alone also happens in group singing it can't make out.
+            a0, b0 = max(0, s - 3), min(T, int(t) + 4)
+            fa = _forced_align(E[a0:b0], chains[c], blank)
+            if fa is None:
+                continue
+            heard = E[a0:b0].argmax(axis=1)
+            hit = float(
+                np.mean([np.any(heard[f : l + 1] == tk) for f, l, tk in zip(fa[0], fa[1], chains[c])])
+            )
+            if hit >= SPOT_MIN_HEARD:
+                occ.append((c, s, int(t), q))
+    if not occ:
+        return None
+
+    # Line indices each chain stands for (a repeated chorus text appears several times).
+    lines_of_chain: dict[int, list[int]] = {}
+    for i, c in enumerate(chain_of_line):
+        if c is not None:
+            lines_of_chain.setdefault(c, []).append(i)
+
+    # Choose non-overlapping occurrences maximising match quality, preferring file order.
+    nodes = [
+        (s, e, i, n_tok[c] * (q - SPOT_MIN_PER_TOKEN), c)
+        for c, s, e, q in occ
+        for i in lines_of_chain[c]
+    ]
+    nodes.sort(key=lambda x: (x[1], x[0]))
+    best_val = np.zeros(len(nodes))
+    prev = np.full(len(nodes), -1)
+    ends = [n[1] for n in nodes]
+    for a, (s, e, i, w, _c) in enumerate(nodes):
+        best_val[a] = w
+        hi = int(np.searchsorted(ends, s + SPOT_OVERLAP_FRAMES, side="right"))
+        for b in range(hi):
+            if nodes[b][1] > s + SPOT_OVERLAP_FRAMES:
+                continue
+            j = nodes[b][2]
+            bonus = ORDER_NEXT_BONUS if j + 1 == i else (ORDER_FWD_BONUS if i > j else 0.0)
+            v = best_val[b] + w + bonus
+            if v > best_val[a]:
+                best_val[a] = v
+                prev[a] = b
+    a = int(np.argmax(best_val))
+    chosen = []
+    while a >= 0:
+        chosen.append(nodes[a])
+        a = int(prev[a])
+    chosen.reverse()
+
+    found_lines = {n[2] for n in chosen}
+    if len(found_lines) < max(3, int(thai_lines * MIN_FOUND_FRACTION)):
+        return None
+
+    # Character timing inside each chosen match.
+    out: list[dict[str, Any]] = []
+    for k, (s, e, i, _w, c) in enumerate(chosen):
+        a0, b0 = max(0, s - 5), min(T, e + 6)
+        res = _forced_align(E[a0:b0], chains[c], blank)
+        if res is None:
+            continue
+        first, last, _conf = res
+        ln = lines[i]
+        text = ln.get("text") or ""
+        width = [0 if ch in _COMBINING or ch == " " else 1 for ch in text]
+        total = max(1, sum(width))
+        knots: list[list[float]] = []
+        for j, ci in enumerate(chain_pos[c]):
+            if width[ci] == 0:
+                continue
+            t_ms = (a0 + int(first[j])) * FRAME_MS
+            if knots and t_ms <= knots[-1][0]:
+                t_ms = knots[-1][0] + 1
+            knots.append([t_ms, round(sum(width[:ci]) / total, 4)])
+        if not knots:
+            continue
+        sung_end = max((a0 + int(last[-1]) + 1) * FRAME_MS, knots[-1][0] + FRAME_MS)
+        knots.append([sung_end, 1.0])
+        knots[0][1] = 0.0
+        out.append(
+            {
+                **ln,
+                "start_ms": knots[0][0],
+                "end_ms": sung_end + LINE_HOLD_MS,
+                "sweep": knots,
+                "timing": "ctc",
+                "words": [],
+                "lrc_index": i,
+            }
+        )
+
+    # Lines the audio didn't settle (shouts, group singing, a garbled part) still show in
+    # file order between found lines, moved like their neighbours (file time + shift).
+    filled: list[dict[str, Any]] = []
+
+    def placed(li: int, shift: float) -> dict[str, Any]:
+        ln = lines[li]
+        return {
+            **ln,
+            "start_ms": max(0, int(ln["start_ms"] + shift)),
+            "end_ms": max(0, int(ln["end_ms"] + shift)),
+            "lrc_index": li,
+        }
+
+    def shift_of(ln: dict[str, Any]) -> int:
+        return ln["start_ms"] - lines[ln["lrc_index"]]["start_ms"]
+
+    if out:
+        for li in range(0, out[0]["lrc_index"]):  # before the first found line
+            cand = placed(li, shift_of(out[0]))
+            if cand["start_ms"] < out[0]["start_ms"]:
+                filled.append(cand)
+    for k, cur in enumerate(out):
+        if filled and k > 0:
+            prv = out[k - 1]
+            pi, ci_ = prv["lrc_index"], cur["lrc_index"]
+            if pi < ci_ - 1:
+                s0, s1 = shift_of(prv), shift_of(cur)
+                for li in range(pi + 1, ci_):
+                    w = (li - pi) / (ci_ - pi)
+                    cand = placed(li, s0 * (1 - w) + s1 * w)
+                    if prv["start_ms"] < cand["start_ms"] < cur["start_ms"]:
+                        filled.append(cand)
+        filled.append(cur)
+    if out:
+        last = out[-1]
+        for li in range(last["lrc_index"] + 1, len(lines)):  # after the last found line
+            cand = placed(li, shift_of(last))
+            if cand["start_ms"] > last["start_ms"] and cand["start_ms"] < T * FRAME_MS:
+                filled.append(cand)
+    filled.sort(key=lambda ln: ln["start_ms"])
+
+    # Ordered, non-overlapping; a line stays up until the next unless a long break follows.
+    for k in range(len(filled) - 1):
+        cur, nxt = filled[k], filled[k + 1]
+        if cur["end_ms"] > nxt["start_ms"] or nxt["start_ms"] - cur["end_ms"] < 1500:
+            cur["end_ms"] = nxt["start_ms"]
+        if cur.get("sweep") and cur["sweep"][-1][0] > nxt["start_ms"]:
+            cur["sweep"] = [kn for kn in cur["sweep"] if kn[0] < nxt["start_ms"]]
+            cur["sweep"].append([nxt["start_ms"], 1.0])
+    for ln in filled:
+        ln.pop("lrc_index", None)
+
+    info = {
+        "lines": len([ln for ln in filled if ln.get("timing") == "ctc"]),
+        "of": len(lines),
+        "skipped": len(lines) - len(found_lines),
+        "shown": len(filled),
+    }
+    return filled, info

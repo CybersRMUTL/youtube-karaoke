@@ -60,13 +60,28 @@ description: >-
 - Use the video's **original language**: the `<lang>-orig` ASR key, else `info["language"]`, matched by base code (`en-US` → `en`). When the original language is known, pick only manual/auto tracks in it. Return `None` rather than a machine translation (this once picked Japanese subs for Hotel California). An explicitly requested `lang` still wins.
 
 ### Lyric Timing & Highlight (aim: match the singer as closely as possible)
-Two passes, both needing a finished AI separation:
+**Pronunciation alignment comes first** (`app/lyric_align_service.py`). Loudness alone can't place lines in dense or multi-singer songs, or when the lyric file drifts: LRCLIB "หลงตัวเอง" drifts to ~5 s late. And MVs often don't follow the lyric file (skits, skipped verses, extra or reordered choruses), so never force the file's order onto the audio.
+- **Model**: Thai wav2vec2 CTC `airesearch/wav2vec2-large-xlsr-53-th` (vocab = Thai chars, `|` word delimiter, blank `[PAD]`).
+  - It runs on the vocal stem (`load_vocal_stem`), resampled to 16 kHz, in 30 s windows with 2 s context. fp16 on MPS takes ~5–11 s per song.
+  - Log-probs are cached as `.cache/{id}.ctc.npy`; `remove_ai_cache` deletes them.
+  - It starts in the background from `_broadcast_ai_ready` (main.py `_request_lyric_alignment`, one at a time). `get_subtitles` also requests it via `set_alignment_requester` when stems exist but no emissions. When done, subtitles are invalidated and `ai_vocal_ready` is broadcast.
+- **`align_lines_ctc` = line spotting + selection**, not one global forced alignment:
+  1. One vectorised CTC pass over all distinct line texts, where each line may start at any frame. Costs are relative to each frame's best label, plus 0.05 per frame so spans can't stretch across silence.
+  2. Candidate matches need a per-token cost ≥ −6, a plausible length, and **heard ≥ 0.4**: the model's argmax must hit ≥ 40% of the line's characters in the span. Cost alone also passes group singing the model can't make out (hit ≈ 0–0.17 there vs ≥ 0.43 for real matches).
+  3. DP picks non-overlapping matches, favouring file order (+4 for the next line, +1 for any later line) while allowing skips, repeats and reordering.
+  4. Text in brackets (backing vocals) is ignored for matching.
+  5. Chosen lines get a per-character `sweep` (Thai combining marks take no width) and `timing: "ctc"`. Unmatched file lines between found ones are placed by interpolating the neighbours' shift, then left to the loudness refiner. If fewer than 40% of lines are found, it returns `None` (non-Thai or wrong lyrics) and the older passes are used.
+- Response: `pronunciation_aligned`; Control's badge shows "· จับคู่เนื้อกับเสียงร้องแล้ว". `KARAOKE_LYRIC_ALIGN=0` disables it. Docker keeps the model in `HF_HOME=/app/.cache/huggingface`.
+- Tests use synthetic emissions and a small monkeypatched vocab (`tests/test_lyric_align.py`), so no model download is needed. `tests/test_api.py` no-ops `_request_lyric_alignment`.
+
+Then two loudness-based passes, both needing a finished AI separation:
 1. **Section alignment** (`align_lines_to_vocals`, LRCLIB only, 100 ms map). One global tempo scale (0.80–1.30) plus a shift per vocal section (DP). It fixes releases of different length or tempo, e.g. ไก่จ๋า: YouTube clip ~1.25x longer than the LRC.
 2. **Per-line refinement** (`refine_lines_with_vocals`, every source, applied centrally in `get_subtitles()` via `_refine_with_vocals`):
    - Uses a 20 ms dB envelope from the vocal stems (`load_fine_vocal_db`, cached `.cache/{id}.vocal20.json`), falling back to the coarse map (`act*24-30`).
    - Singing segments: an Otsu split between bleed and voice (middle of the tie plateau, clamped to ref−14..ref−7 dB) with ±2 dB hysteresis. Gaps ≤ 80 ms are merged and blips < 100 ms dropped.
    - Line starts: a Viterbi over per-line offsets (−2.0..+1.5 s) that rewards onsets after longer pauses, with drift cost 0.8/s and prior 0.15/s. Lines with `words` are left alone.
    - Each line gets `sweep: [[ms, fraction], ...]`: it advances only while singing, pauses on breaths, reaches 1.0 when the phrase ends, and stops at the first pause > 2 s. Before a long break, `end_ms` is cut to sung end + 1.5 s so "♪ ... ♪" and the upcoming line show. Lines never overlap, and contiguous lines stay contiguous (no "♪" flash).
+   - Skips lines with `words` or `timing: "ctc"`.
    - Response carries `vocal_refined` and `auto_offset_ms: 0` (any auto offset is baked in). Control's badge appends "· ไฮไลท์ตามเสียงร้อง".
    - Sweep inside a line is **per syllable** (`_syllable_knots`):
      - `estimate_syllables(text)` uses Thai orthography rules plus Latin vowel groups, about 5% error.
@@ -106,7 +121,7 @@ Two passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 51 tests as of the per-syllable highlight change):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 55 tests as of the pronunciation-alignment change):
    ```bash
    .venv/bin/pytest -q
    ```
