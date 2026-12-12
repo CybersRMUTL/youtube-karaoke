@@ -14,6 +14,9 @@
 ```bash
 # กำหนดรหัส PIN สำหรับหน้า /control (ถ้าไม่กำหนด ระบบจะสุ่มและแสดงใน log)
 KARAOKE_ADMIN_PIN=123456 docker compose up -d --build
+
+# (ตัวเลือกเสริม) ให้อัปเดต yt-dlp อัตโนมัติตอนสตาร์ต (มี timeout 15 วิ ถ้าไม่มีเน็ตจะข้ามไปเปิดเซิร์ฟเวอร์ทันที)
+KARAOKE_ADMIN_PIN=123456 AUTO_UPDATE_YTDLP=true docker compose up -d
 ```
 
 ดูรหัส PIN ที่ระบบสุ่มให้ (กรณีไม่ได้ตั้ง `KARAOKE_ADMIN_PIN`):

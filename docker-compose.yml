@@ -6,6 +6,7 @@ services:
       - "8000:8000"
     environment:
       - KARAOKE_ADMIN_PIN=${KARAOKE_ADMIN_PIN:-}
+      - AUTO_UPDATE_YTDLP=${AUTO_UPDATE_YTDLP:-false}
     volumes:
       - karaoke_cache:/app/.cache
     restart: unless-stopped
