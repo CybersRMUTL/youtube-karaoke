@@ -19,6 +19,9 @@
         <button type="button" class="theme-dot" data-theme-pick="mint" title="มิ้นท์พาสเทล" aria-label="ธีมมิ้นท์พาสเทล"></button>
         <button type="button" class="theme-dot" data-theme-pick="peach" title="พีชพาสเทล" aria-label="ธีมพีชพาสเทล"></button>
       </div>
+      <button type="button" class="btn-secondary settings-trigger" id="btn-open-settings">
+        ⚙ ตั้งค่าเสียง &amp; ซับ
+      </button>
       <a href="/join" target="_blank" rel="noopener" class="nav-link">หน้าขอเพลง (Guest) ↗</a>
       <a href="/stage" target="_blank" rel="noopener" class="stage-link">เปิดหน้าจอ Stage ↗</a>
       <button type="button" class="btn-ghost danger" id="btn-logout">ออกจากระบบ</button>
@@ -31,7 +34,7 @@
     <button type="button" class="mob-tab" data-mob-view="queue">
       คิว (<span id="mob-queue-count">0</span>)
     </button>
-    <button type="button" class="mob-tab" data-mob-view="fx">เสียง &amp; QR</button>
+    <button type="button" class="mob-tab" data-mob-view="fx">QR &amp; ตั้งค่า</button>
   </nav>
 
   <main class="layout">
@@ -128,143 +131,144 @@
         </div>
       </section>
 
-      <section class="panel deck-tabs-panel" id="panel-fx">
-        <div class="deck-tabs" role="tablist" aria-label="ตั้งค่าเสียงและ QR">
-          <button
-            type="button"
-            role="tab"
-            class="deck-tab active"
-            id="tab-fx"
-            aria-selected="true"
-            aria-controls="tabpanel-fx"
-          >
-            เสียง, EQ &amp; ซับ
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="deck-tab"
-            id="tab-qr"
-            aria-selected="false"
-            aria-controls="tabpanel-qr"
-          >
-            QR ขอเพลง
+      <!-- Direct Guest QR Panel (No tabs needed) -->
+      <section class="panel qr-card-panel" id="panel-fx" aria-labelledby="qr-heading">
+        <div class="panel-head">
+          <h2 id="qr-heading">QR ขอเพลง (Guest)</h2>
+          <button type="button" class="btn-secondary mob-only-settings" id="btn-open-settings-mob">
+            ⚙ ตั้งค่าเสียง &amp; ซับ
           </button>
         </div>
-
-        <div id="tabpanel-fx" role="tabpanel" aria-labelledby="tab-fx" class="tabpanel">
-          <div class="settings-stack">
-            <div class="setting-row">
-              <div class="setting-info">
-                <label for="volume-slider">ระดับเสียงหน้าเวที</label>
-              </div>
-              <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1">
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-info">
-                <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>
-                <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
-              </div>
-              <input type="range" id="vocal-strength" min="0.2" max="1" step="0.05" value="1">
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-info">
-                <label for="lyrics-mode">โหมดเนื้อเพลงวิ่ง (Subtitle)</label>
-              </div>
-              <select id="lyrics-mode">
-                <option value="auto">อัตโนมัติ (เปิดเมื่อไม่ใช่คลิปคาราโอเกะ)</option>
-                <option value="always">เปิดตลอด (ถ้ามีซับ)</option>
-                <option value="off">ปิด</option>
-              </select>
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-info">
-                <span>จูนเวลาซับไตเติล</span>
-                <strong id="offset-readout" class="offset-val">0.0s</strong>
-              </div>
-              <div class="btn-group">
-                <button type="button" class="btn-secondary" id="btn-offset-minus">-0.5s</button>
-                <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
-                <button type="button" class="btn-primary" id="btn-tap-sync" title="กดเมื่อนักร้องเริ่มร้องคำแรกของเพลง">
-                  ท่อนแรกเริ่มตรงนี้
-                </button>
-              </div>
-            </div>
-
-            <!-- LRCLIB Manual Lyrics Search -->
-            <div class="lrc-search-panel">
-              <div class="lrc-head">
-                <span>ค้นหาเนื้อเพลงตรงจังหวะ (LRCLIB)</span>
-                <span class="badge" id="lrc-source-badge">อัตโนมัติ</span>
-              </div>
-              <div class="lrc-form">
-                <label class="visually-hidden" for="lrc-search-input">ชื่อเพลงสำหรับค้นหา LRC</label>
-                <input type="search" id="lrc-search-input" placeholder="พิมพ์ชื่อเพลง / ศิลปิน...">
-                <button type="button" class="btn-secondary" id="btn-lrc-search">หา LRC</button>
-              </div>
-              <ul class="lrc-results" id="lrc-results" hidden></ul>
-            </div>
-
-            <div class="eq-panel">
-              <div class="eq-header">
-                <span>Equalizer (EQ)</span>
-                <div class="eq-presets" role="group" aria-label="EQ Templates">
-                  <button type="button" class="preset-btn active" data-eq-preset="flat">ปกติ</button>
-                  <button type="button" class="preset-btn" data-eq-preset="karaoke">คาราโอเกะ</button>
-                  <button type="button" class="preset-btn" data-eq-preset="bass">เบสแน่น</button>
-                  <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
-                  <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
-                </div>
-              </div>
-              <div class="eq-bands">
-                <div class="eq-band">
-                  <label for="eq-band-0">60Hz</label>
-                  <input type="range" id="eq-band-0" data-eq-band="0" min="-12" max="12" step="1" value="0">
-                  <span class="eq-db" id="eq-db-0">0dB</span>
-                </div>
-                <div class="eq-band">
-                  <label for="eq-band-1">230Hz</label>
-                  <input type="range" id="eq-band-1" data-eq-band="1" min="-12" max="12" step="1" value="0">
-                  <span class="eq-db" id="eq-db-1">0dB</span>
-                </div>
-                <div class="eq-band">
-                  <label for="eq-band-2">910Hz</label>
-                  <input type="range" id="eq-band-2" data-eq-band="2" min="-12" max="12" step="1" value="0">
-                  <span class="eq-db" id="eq-db-2">0dB</span>
-                </div>
-                <div class="eq-band">
-                  <label for="eq-band-3">4kHz</label>
-                  <input type="range" id="eq-band-3" data-eq-band="3" min="-12" max="12" step="1" value="0">
-                  <span class="eq-db" id="eq-db-3">0dB</span>
-                </div>
-                <div class="eq-band">
-                  <label for="eq-band-4">12kHz</label>
-                  <input type="range" id="eq-band-4" data-eq-band="4" min="-12" max="12" step="1" value="0">
-                  <span class="eq-db" id="eq-db-4">0dB</span>
-                </div>
-              </div>
-            </div>
+        <div class="qr-panel-body">
+          <button type="button" class="btn-toggle active" id="btn-toggle-guest" aria-pressed="true">
+            ระบบขอเพลงจาก Guest: เปิดอยู่
+          </button>
+          <div class="qr-box" id="ctrl-qr-box">
+            <img src="/api/qr.svg?target=join" alt="QR Code สำหรับมือถือสแกนขอเพลง" width="150" height="150">
           </div>
-        </div>
-
-        <div id="tabpanel-qr" role="tabpanel" aria-labelledby="tab-qr" class="tabpanel" hidden>
-          <div class="qr-panel-body">
-            <button type="button" class="btn-toggle active" id="btn-toggle-guest" aria-pressed="true">
-              ระบบขอเพลงจาก Guest: เปิดอยู่
-            </button>
-            <div class="qr-box" id="ctrl-qr-box">
-              <img src="/api/qr.svg?target=join" alt="QR Code สำหรับมือถือสแกนขอเพลง" width="160" height="160">
-            </div>
-            <p class="qr-desc" id="ctrl-qr-desc">ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย</p>
-            <code class="qr-url" id="qr-join-url">Loading...</code>
-          </div>
+          <p class="qr-desc" id="ctrl-qr-desc">ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย</p>
+          <code class="qr-url" id="qr-join-url">Loading...</code>
         </div>
       </section>
     </div>
   </main>
+
+  <!-- Wide 2-Column Settings Dialog -->
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="dialog-header">
+      <h2 id="settings-dialog-title">⚙ ตั้งค่าเสียง, Equalizer &amp; ซับไตเติล</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่างตั้งค่า">✕ ปิด</button>
+      </form>
+    </div>
+
+    <div class="settings-modal-grid">
+      <!-- Left: Audio & EQ -->
+      <section class="modal-col" aria-label="ระบบเสียงและ EQ">
+        <h3>ระบบเสียง &amp; Equalizer</h3>
+        <div class="settings-stack">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="volume-slider">ระดับเสียงหน้าเวที</label>
+            </div>
+            <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>
+              <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
+            </div>
+            <input type="range" id="vocal-strength" min="0.2" max="1" step="0.05" value="1">
+          </div>
+
+          <div class="eq-panel">
+            <div class="eq-header">
+              <span>Equalizer (EQ)</span>
+              <div class="eq-presets" role="group" aria-label="EQ Templates">
+                <button type="button" class="preset-btn active" data-eq-preset="flat">ปกติ</button>
+                <button type="button" class="preset-btn" data-eq-preset="karaoke">คาราโอเกะ</button>
+                <button type="button" class="preset-btn" data-eq-preset="bass">เบสแน่น</button>
+                <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
+                <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
+              </div>
+            </div>
+            <div class="eq-bands">
+              <div class="eq-band">
+                <label for="eq-band-0">60Hz</label>
+                <input type="range" id="eq-band-0" data-eq-band="0" min="-12" max="12" step="1" value="0">
+                <span class="eq-db" id="eq-db-0">0dB</span>
+              </div>
+              <div class="eq-band">
+                <label for="eq-band-1">230Hz</label>
+                <input type="range" id="eq-band-1" data-eq-band="1" min="-12" max="12" step="1" value="0">
+                <span class="eq-db" id="eq-db-1">0dB</span>
+              </div>
+              <div class="eq-band">
+                <label for="eq-band-2">910Hz</label>
+                <input type="range" id="eq-band-2" data-eq-band="2" min="-12" max="12" step="1" value="0">
+                <span class="eq-db" id="eq-db-2">0dB</span>
+              </div>
+              <div class="eq-band">
+                <label for="eq-band-3">4kHz</label>
+                <input type="range" id="eq-band-3" data-eq-band="3" min="-12" max="12" step="1" value="0">
+                <span class="eq-db" id="eq-db-3">0dB</span>
+              </div>
+              <div class="eq-band">
+                <label for="eq-band-4">12kHz</label>
+                <input type="range" id="eq-band-4" data-eq-band="4" min="-12" max="12" step="1" value="0">
+                <span class="eq-db" id="eq-db-4">0dB</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Subtitles & LRCLIB -->
+      <section class="modal-col" aria-label="ซับไตเติลและ LRCLIB">
+        <h3>ซับไตเติล &amp; เนื้อเพลง (LRCLIB)</h3>
+        <div class="settings-stack">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="lyrics-mode">โหมดเนื้อเพลงวิ่ง (Subtitle)</label>
+            </div>
+            <select id="lyrics-mode">
+              <option value="auto">อัตโนมัติ (เปิดเมื่อไม่ใช่คลิปคาราโอเกะ)</option>
+              <option value="always">เปิดตลอด (ถ้ามีซับ)</option>
+              <option value="off">ปิด</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span>จูนเวลาซับไตเติล</span>
+              <strong id="offset-readout" class="offset-val">0.0s</strong>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn-secondary" id="btn-offset-minus">-0.5s</button>
+              <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
+              <button type="button" class="btn-primary" id="btn-tap-sync" title="กดเมื่อนักร้องเริ่มร้องคำแรกของเพลง">
+                ท่อนแรกเริ่มตรงนี้
+              </button>
+            </div>
+          </div>
+
+          <div class="lrc-search-panel">
+            <div class="lrc-head">
+              <span>ค้นหาเนื้อเพลงตรงจังหวะ (LRCLIB)</span>
+              <span class="badge" id="lrc-source-badge">อัตโนมัติ</span>
+            </div>
+            <div class="lrc-form">
+              <label class="visually-hidden" for="lrc-search-input">ชื่อเพลงสำหรับค้นหา LRC</label>
+              <input type="search" id="lrc-search-input" placeholder="พิมพ์ชื่อเพลง / ศิลปิน...">
+              <button type="button" class="btn-secondary" id="btn-lrc-search">หา LRC</button>
+            </div>
+            <ul class="lrc-results" id="lrc-results" hidden></ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  </dialog>
 
   <script type="module" src="/static/control.js"></script>
 </body>

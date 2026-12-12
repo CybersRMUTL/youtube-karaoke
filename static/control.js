@@ -76,10 +76,9 @@ themePickBtns.forEach((btn) => {
 });
 applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
 
-const tabFx = document.getElementById("tab-fx");
-const tabQr = document.getElementById("tab-qr");
-const panelFx = document.getElementById("tabpanel-fx");
-const panelQr = document.getElementById("tabpanel-qr");
+const settingsDialog = document.getElementById("settings-dialog");
+const btnOpenSettings = document.getElementById("btn-open-settings");
+const btnOpenSettingsMob = document.getElementById("btn-open-settings-mob");
 const mobTabs = document.querySelectorAll("[data-mob-view]");
 
 let roomState = null;
@@ -87,6 +86,9 @@ let isDraggingSeek = false;
 let ws = null;
 let lastSearchData = null;
 let lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
+
+btnOpenSettings?.addEventListener("click", () => settingsDialog.showModal());
+btnOpenSettingsMob?.addEventListener("click", () => settingsDialog.showModal());
 
 function popButton(btn) {
   if (!btn) return;
@@ -104,28 +106,11 @@ function getQueuedVideoIds() {
   return ids;
 }
 
-function setDeckTab(target) {
-  const tabs = [
-    { key: "fx", btn: tabFx, panel: panelFx },
-    { key: "qr", btn: tabQr, panel: panelQr },
-  ];
-  tabs.forEach(({ key, btn, panel }) => {
-    const active = key === target;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
-    panel.hidden = !active;
-  });
-}
-
-tabFx.addEventListener("click", () => setDeckTab("fx"));
-tabQr.addEventListener("click", () => setDeckTab("qr"));
-
 function setMobileView(view) {
   document.body.dataset.mobView = view;
   mobTabs.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mobView === view);
   });
-  if (view === "fx") setDeckTab("fx");
 }
 
 mobTabs.forEach((btn) => {
