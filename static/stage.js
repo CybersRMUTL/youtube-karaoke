@@ -346,7 +346,7 @@ async function initAudioGraph() {
   }
 
   // Audio Enhancer Chain (for old/noisy tracks):
-  // 40Hz rumble cut -> 280Hz de-mud (-2.5dB) -> 3.8kHz clarity (+3dB) -> 9kHz air (+2.5dB) -> 14.5kHz hiss cut -> Compressor
+  // 32Hz sub-rumble cut -> 280Hz de-mud (-2.5dB) -> 3.8kHz clarity (+3dB) -> 9kHz air (+2.5dB) -> 14.5kHz hiss cut -> Compressor + Makeup
   enhancerBypassGain = audioCtx.createGain();
   enhancerBypassGain.gain.value = 1;
   enhancerWetGain = audioCtx.createGain();
@@ -354,7 +354,7 @@ async function initAudioGraph() {
 
   const rumbleHp = audioCtx.createBiquadFilter();
   rumbleHp.type = "highpass";
-  rumbleHp.frequency.value = 40;
+  rumbleHp.frequency.value = 32;
 
   const mudCut = audioCtx.createBiquadFilter();
   mudCut.type = "peaking";

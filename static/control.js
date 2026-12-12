@@ -51,7 +51,8 @@ const eqBandInputs = document.querySelectorAll("[data-eq-band]");
 const EQ_PRESETS = {
   flat: [0, 0, 0, 0, 0],
   karaoke: [4, 2, -5, 2, 4],
-  bass: [7, 4, 0, 1, 2],
+  bass: [5, -2, 0, 1, 2],
+  edm: [6, -3, 0, 2, 3],
   clear: [1, 0, 2, 5, 6],
   warm: [3, 4, 1, -1, -2],
 };

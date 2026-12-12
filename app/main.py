@@ -155,7 +155,7 @@ class AudioFxPayload(BaseModel):
     vocal_cut: bool | None = None
     vocal_cut_strength: float | None = Field(default=None, ge=0.0, le=1.0)
     pitch_semitones: int | None = Field(default=None, ge=-10, le=10)
-    eq_preset: Literal["flat", "karaoke", "bass", "clear", "warm", "custom"] | None = None
+    eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "custom"] | None = None
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
     sfx_volume: float | None = Field(default=None, ge=0.0, le=1.5)

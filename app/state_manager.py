@@ -35,7 +35,7 @@ class KaraokeStateManager:
             "vocal_cut_strength": 1.0,
             "pitch_semitones": 0,
             "eq_preset": "bass",
-            "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
+            "eq_bands": [5.0, -2.0, 0.0, 1.0, 2.0],
             "audio_enhance": True,
             "sfx_volume": 1.0,
         }
