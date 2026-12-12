@@ -25,6 +25,7 @@ const transitionTitle = document.getElementById("transition-title");
 const transitionRequester = document.getElementById("transition-requester");
 const scoreOverlay = document.getElementById("score-overlay");
 const scoreEmoji = document.getElementById("score-emoji");
+const scoreGuest = document.getElementById("score-guest");
 const scoreNumber = document.getElementById("score-number");
 const scoreSub = document.getElementById("score-sub");
 const scoreSinger = document.getElementById("score-singer");
@@ -350,9 +351,15 @@ function handleSfxEvent(data) {
       scoreEmoji.textContent = "🌟";
       scoreSub.textContent = "คะแนน • ไพเราะน่าฟัง!";
     }
-    scoreSinger.textContent = data.song_title
-      ? `${data.song_title}${data.requester ? ` • โดย ${data.requester}` : ""}`
-      : "";
+    const hasGuestName = Boolean(data.requester && data.requester !== "Host");
+    if (hasGuestName) {
+      scoreGuest.textContent = `🎤 ${data.requester}`;
+      scoreGuest.hidden = false;
+    } else {
+      scoreGuest.textContent = "";
+      scoreGuest.hidden = true;
+    }
+    scoreSinger.textContent = data.song_title || "";
     scoreOverlay.hidden = false;
     clearTimeout(scoreTimer);
     scoreTimer = setTimeout(() => {
