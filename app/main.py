@@ -96,6 +96,7 @@ class AudioFxPayload(BaseModel):
     pitch_semitones: int | None = Field(default=None, ge=-6, le=6)
     eq_preset: Literal["flat", "karaoke", "bass", "clear", "warm", "custom"] | None = None
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
+    audio_enhance: bool | None = None
 
 
 class LyricsPayload(BaseModel):
@@ -370,6 +371,7 @@ async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
         pitch_semitones=payload.pitch_semitones,
         eq_preset=payload.eq_preset,
         eq_bands=payload.eq_bands,
+        audio_enhance=payload.audio_enhance,
     )
 
 

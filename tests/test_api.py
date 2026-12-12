@@ -26,6 +26,7 @@ def _reset_state():
             "pitch_semitones": 0,
             "eq_preset": "flat",
             "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "audio_enhance": False,
         }
     )
     state.lyrics.update({"mode": "auto", "lang": None, "offset_ms": 0})
@@ -141,6 +142,7 @@ def test_queue_and_audio_fx_flow():
             "pitch_semitones": 2,
             "eq_preset": "karaoke",
             "eq_bands": [4, 2, -5, 2, 4],
+            "audio_enhance": True,
         },
     )
     assert fx.status_code == 200
@@ -148,6 +150,7 @@ def test_queue_and_audio_fx_flow():
     assert fx.json()["audio_fx"]["pitch_semitones"] == 2
     assert fx.json()["audio_fx"]["eq_preset"] == "karaoke"
     assert fx.json()["audio_fx"]["eq_bands"] == [4.0, 2.0, -5.0, 2.0, 4.0]
+    assert fx.json()["audio_fx"]["audio_enhance"] is True
 
     # Next song
     nxt = client.post("/api/queue/next")

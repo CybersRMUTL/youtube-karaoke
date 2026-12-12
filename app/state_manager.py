@@ -31,6 +31,7 @@ class KaraokeStateManager:
             "pitch_semitones": 0,
             "eq_preset": "flat",
             "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "audio_enhance": False,
         }
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
@@ -239,6 +240,7 @@ class KaraokeStateManager:
         pitch_semitones: int | None = None,
         eq_preset: str | None = None,
         eq_bands: list[float] | None = None,
+        audio_enhance: bool | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if vocal_cut is not None:
@@ -253,6 +255,8 @@ class KaraokeStateManager:
                 self.audio_fx["eq_bands"] = [
                     max(-12.0, min(12.0, float(b))) for b in eq_bands
                 ]
+            if audio_enhance is not None:
+                self.audio_fx["audio_enhance"] = bool(audio_enhance)
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap

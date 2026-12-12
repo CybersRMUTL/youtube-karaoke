@@ -40,13 +40,20 @@ let masterGain = null;
 let dryGain = null;
 let vocalCutGain = null;
 let eqNodes = [];
+let enhancerBypassGain = null;
+let enhancerWetGain = null;
 
 let currentSong = null;
 let currentQueue = [];
 let currentLyricsData = null;
 let currentLyricsConfig = { mode: "auto", lang: null, offset_ms: 0, lrc_id: null };
 let lastSeekNonce = -1;
-let lastAudioFx = { vocal_cut: false, vocal_cut_strength: 1.0, pitch_semitones: 0 };
+let lastAudioFx = {
+  vocal_cut: false,
+  vocal_cut_strength: 1.0,
+  pitch_semitones: 0,
+  audio_enhance: false,
+};
 let toastTimer = null;
 let transitionTimer = null;
 let lastProgressSentAt = 0;
@@ -218,7 +225,58 @@ async function initAudioGraph() {
   for (let i = 0; i < eqNodes.length - 1; i++) {
     eqNodes[i].connect(eqNodes[i + 1]);
   }
-  eqNodes[eqNodes.length - 1].connect(masterGain);
+
+  // Audio Enhancer Chain (for old/noisy tracks):
+  // 40Hz rumble cut -> 280Hz de-mud (-2.5dB) -> 3.8kHz clarity (+3dB) -> 9kHz air (+2.5dB) -> 14.5kHz hiss cut -> Compressor
+  enhancerBypassGain = audioCtx.createGain();
+  enhancerBypassGain.gain.value = 1;
+  enhancerWetGain = audioCtx.createGain();
+  enhancerWetGain.gain.value = 0;
+
+  const rumbleHp = audioCtx.createBiquadFilter();
+  rumbleHp.type = "highpass";
+  rumbleHp.frequency.value = 40;
+
+  const mudCut = audioCtx.createBiquadFilter();
+  mudCut.type = "peaking";
+  mudCut.frequency.value = 280;
+  mudCut.Q.value = 1.2;
+  mudCut.gain.value = -2.5;
+
+  const clarityBoost = audioCtx.createBiquadFilter();
+  clarityBoost.type = "peaking";
+  clarityBoost.frequency.value = 3800;
+  clarityBoost.Q.value = 0.9;
+  clarityBoost.gain.value = 3.0;
+
+  const airShelf = audioCtx.createBiquadFilter();
+  airShelf.type = "highshelf";
+  airShelf.frequency.value = 9000;
+  airShelf.gain.value = 2.5;
+
+  const hissLp = audioCtx.createBiquadFilter();
+  hissLp.type = "lowpass";
+  hissLp.frequency.value = 14500;
+
+  const compressor = audioCtx.createDynamicsCompressor();
+  compressor.threshold.value = -18;
+  compressor.knee.value = 12;
+  compressor.ratio.value = 2.5;
+  compressor.attack.value = 0.01;
+  compressor.release.value = 0.18;
+
+  const eqOut = eqNodes[eqNodes.length - 1];
+  eqOut.connect(enhancerBypassGain);
+  enhancerBypassGain.connect(masterGain);
+
+  eqOut.connect(rumbleHp);
+  rumbleHp.connect(mudCut);
+  mudCut.connect(clarityBoost);
+  clarityBoost.connect(airShelf);
+  airShelf.connect(hissLp);
+  hissLp.connect(compressor);
+  compressor.connect(enhancerWetGain);
+  enhancerWetGain.connect(masterGain);
 
   masterGain.connect(audioCtx.destination);
 
@@ -242,6 +300,8 @@ function applyAudioFx(fx, announce = true) {
       showToast(fx.vocal_cut ? "ตัดเสียงร้อง (Vocal Cut ON)" : "เปิดเสียงร้อง (Vocal ON)");
     } else if (prev.pitch_semitones !== fx.pitch_semitones) {
       showToast(`ปรับคีย์: ${keyLabel}`);
+    } else if (prev.audio_enhance !== fx.audio_enhance) {
+      showToast(fx.audio_enhance ? "โหมดเสียงคมชัด & ลด Noise: เปิด" : "โหมดเสียงคมชัด & ลด Noise: ปิด");
     }
   }
 
@@ -265,6 +325,12 @@ function applyAudioFx(fx, announce = true) {
     fx.eq_bands.forEach((db, idx) => {
       eqNodes[idx].gain.setTargetAtTime(Number(db) || 0, now, 0.03);
     });
+  }
+
+  if (enhancerBypassGain && enhancerWetGain) {
+    const enhanced = Boolean(fx.audio_enhance);
+    enhancerBypassGain.gain.setTargetAtTime(enhanced ? 0 : 1, now, 0.03);
+    enhancerWetGain.gain.setTargetAtTime(enhanced ? 1 : 0, now, 0.03);
   }
 }
 
