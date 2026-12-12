@@ -385,6 +385,68 @@ body {
   color: var(--gold);
 }
 
+/* Fun Score Overlay */
+.score-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  background: rgba(7, 8, 13, 0.58);
+  backdrop-filter: blur(8px);
+  z-index: 26;
+  pointer-events: none;
+}
+
+.score-overlay[hidden] {
+  display: none;
+}
+
+@keyframes score-pop {
+  0% { transform: scale(0.7); opacity: 0; }
+  65% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.score-card {
+  text-align: center;
+  padding: 2rem 3rem;
+  border-radius: 28px;
+  background: rgba(18, 22, 34, 0.94);
+  border: 2px solid var(--gold);
+  box-shadow: 0 24px 80px rgba(253, 230, 138, 0.25);
+  animation: score-pop 0.4s ease-out;
+}
+
+.score-emoji {
+  font-size: clamp(2.5rem, 5vw, 4rem);
+  margin-bottom: 0.25rem;
+}
+
+.score-number {
+  font-size: clamp(3.5rem, 8vw, 6rem);
+  font-weight: 900;
+  line-height: 1;
+  background: linear-gradient(135deg, #fde68a, #f9a8d4);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.score-sub {
+  margin-top: 0.5rem;
+  font-size: clamp(1.2rem, 2.4vw, 1.8rem);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.score-singer {
+  margin-top: 0.45rem;
+  font-size: clamp(1rem, 1.8vw, 1.35rem);
+  font-weight: 600;
+  color: var(--accent);
+}
+
 /* Sweeping Karaoke Lyrics Overlay */
 .lyrics-overlay {
   position: absolute;

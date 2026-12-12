@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import secrets
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -72,6 +73,10 @@ class GuestSettingsPayload(BaseModel):
 
 class LoginPayload(BaseModel):
     pin: str = Field(..., min_length=1, max_length=64)
+
+
+class SfxPayload(BaseModel):
+    effect: Literal["applause", "cheer", "drumroll", "score"]
 
 
 class MovePayload(BaseModel):
@@ -389,6 +394,20 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
 @app.post("/api/guest-settings", dependencies=[Depends(require_host)])
 async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
     return await state.set_guest_requests_enabled(payload.enabled)
+
+
+@app.post("/api/sfx", dependencies=[Depends(require_host)])
+async def api_sfx(payload: SfxPayload) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "type": "sfx",
+        "effect": payload.effect,
+        "song_title": state.current_song["title"] if state.current_song else None,
+        "requester": state.current_song.get("requested_by") if state.current_song else None,
+    }
+    if payload.effect == "score":
+        event["score"] = secrets.randbelow(21) + 80  # 80..100 fun karaoke score
+    await state.broadcast(event)
+    return event
 
 
 @app.websocket("/ws")

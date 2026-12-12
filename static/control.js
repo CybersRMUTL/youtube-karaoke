@@ -30,6 +30,7 @@ const btnKeyDown = document.getElementById("btn-key-down");
 const btnKeyUp = document.getElementById("btn-key-up");
 const keyReadout = document.getElementById("key-readout");
 const keyPresetBtns = document.querySelectorAll("[data-key-preset]");
+const sfxBtns = document.querySelectorAll("[data-sfx]");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const offsetReadout = document.getElementById("offset-readout");
@@ -469,6 +470,16 @@ vocalStrength.addEventListener("change", () => {
 keyPresetBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
     postJson("/api/audio-fx", { pitch_semitones: Number(btn.dataset.keyPreset) });
+  });
+});
+
+sfxBtns.forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    await fetch("/api/sfx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ effect: btn.dataset.sfx }),
+    });
   });
 });
 

@@ -658,6 +658,31 @@ input[type="range"] {
   color: var(--accent-text);
 }
 
+/* Party Soundboard Bar */
+.sfx-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.sfx-btn {
+  font-size: 0.78rem;
+  padding: 0.28rem 0.6rem;
+  background: var(--surface);
+  border-color: var(--accent-border);
+}
+
+.sfx-btn.sfx-score {
+  background: var(--peach-soft);
+  color: var(--peach-text);
+  border-color: #fed7aa;
+  margin-left: auto;
+}
+
 /* Deck Tabs */
 .deck-tabs {
   display: grid;

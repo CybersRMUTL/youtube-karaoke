@@ -23,6 +23,11 @@ const transitionOverlay = document.getElementById("transition-overlay");
 const transitionLabel = document.getElementById("transition-label");
 const transitionTitle = document.getElementById("transition-title");
 const transitionRequester = document.getElementById("transition-requester");
+const scoreOverlay = document.getElementById("score-overlay");
+const scoreEmoji = document.getElementById("score-emoji");
+const scoreNumber = document.getElementById("score-number");
+const scoreSub = document.getElementById("score-sub");
+const scoreSinger = document.getElementById("score-singer");
 
 const lyricsOverlay = document.getElementById("lyrics-overlay");
 const lyricCurrentEl = document.getElementById("lyric-current");
@@ -56,6 +61,7 @@ let lastAudioFx = {
 };
 let toastTimer = null;
 let transitionTimer = null;
+let scoreTimer = null;
 let lastProgressSentAt = 0;
 let shouldBePlaying = false;
 let showCornerQr = true;
@@ -80,6 +86,139 @@ function showSongTransition(label, song) {
   transitionTimer = setTimeout(() => {
     transitionOverlay.hidden = true;
   }, 3800);
+}
+
+function playSfx(effect) {
+  const ctx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
+  }
+  const dest = masterGain && ctx === audioCtx ? masterGain : ctx.destination;
+  const now = ctx.currentTime;
+
+  if (effect === "applause") {
+    // Layered filtered noise claps
+    for (let i = 0; i < 14; i++) {
+      const t = now + i * 0.09 + Math.random() * 0.04;
+      const bufSize = Math.floor(ctx.sampleRate * 0.12);
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let j = 0; j < bufSize; j++) {
+        data[j] = (Math.random() * 2 - 1) * Math.exp(-j / (ctx.sampleRate * 0.03));
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 1100 + Math.random() * 900;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.32, t);
+      g.gain.exponentialRampToValueAtTime(0.01, t + 0.11);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      src.start(t);
+    }
+  } else if (effect === "cheer") {
+    // Upbeat party fanfare chord
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.08;
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.56);
+    });
+  } else if (effect === "drumroll") {
+    // Snare buildup + final crash
+    for (let i = 0; i < 16; i++) {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(160 + i * 4, t);
+      osc.frequency.exponentialRampToValueAtTime(60, t + 0.05);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.15 + i * 0.012, t);
+      g.gain.exponentialRampToValueAtTime(0.01, t + 0.055);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    }
+    // Crash hit at end
+    const crashT = now + 1.08;
+    const bufSize = Math.floor(ctx.sampleRate * 0.8);
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let j = 0; j < bufSize; j++) {
+      d[j] = (Math.random() * 2 - 1) * Math.exp(-j / (ctx.sampleRate * 0.25));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 3500;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.35, crashT);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(dest);
+    src.start(crashT);
+  } else if (effect === "score") {
+    // Ascending karaoke score chime
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.09;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.26, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.46);
+    });
+  }
+}
+
+function handleSfxEvent(data) {
+  playSfx(data.effect);
+  if (data.effect === "score") {
+    const sc = Number(data.score || 90);
+    scoreNumber.textContent = String(sc);
+    if (sc >= 95) {
+      scoreEmoji.textContent = "👑";
+      scoreSub.textContent = "คะแนน • เสียงระดับศิลปิน!";
+    } else if (sc >= 88) {
+      scoreEmoji.textContent = "🏆";
+      scoreSub.textContent = "คะแนน • ร้องได้สุดยอดมาก!";
+    } else {
+      scoreEmoji.textContent = "🌟";
+      scoreSub.textContent = "คะแนน • ไพเราะน่าฟัง!";
+    }
+    scoreSinger.textContent = data.song_title
+      ? `${data.song_title}${data.requester ? ` • โดย ${data.requester}` : ""}`
+      : "";
+    scoreOverlay.hidden = false;
+    clearTimeout(scoreTimer);
+    scoreTimer = setTimeout(() => {
+      scoreOverlay.hidden = true;
+    }, 4000);
+  } else if (data.effect === "applause") {
+    showToast("👏 ปรบมือให้ผู้ร้อง!");
+  } else if (data.effect === "cheer") {
+    showToast("🎉 เยี่ยมมาก! เสียงเชียร์สนั่นเวที!");
+  } else if (data.effect === "drumroll") {
+    showToast("🥁 กลองรัวเตรียมลุ้น!");
+  }
 }
 
 async function initAudioGraph() {
@@ -596,6 +735,8 @@ function connectWebSocket() {
     const data = JSON.parse(ev.data);
     if (data.type === "state") {
       applyState(data);
+    } else if (data.type === "sfx") {
+      handleSfxEvent(data);
     }
   };
   ws.onclose = () => {

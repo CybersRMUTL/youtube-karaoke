@@ -242,3 +242,21 @@ def test_queue_drag_reorder_host_and_guest():
     h_move = host_client.post(f"/api/queue/{q1_id}/reorder", json={"new_index": 0})
     assert h_move.status_code == 200
     assert [q["queue_id"] for q in h_move.json()["queue"]] == [q1_id, q2_id]
+
+
+def test_party_soundboard_sfx():
+    _reset_state()
+    host_client = TestClient(app)
+    guest_client = TestClient(app)
+
+    # Guest cannot trigger sfx
+    assert guest_client.post("/api/sfx", json={"effect": "applause"}).status_code == 401
+
+    _login_host(host_client)
+    res_app = host_client.post("/api/sfx", json={"effect": "applause"})
+    assert res_app.status_code == 200
+    assert res_app.json()["effect"] == "applause"
+
+    res_score = host_client.post("/api/sfx", json={"effect": "score"})
+    assert res_score.status_code == 200
+    assert 80 <= res_score.json()["score"] <= 100
