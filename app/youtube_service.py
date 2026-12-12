@@ -316,13 +316,42 @@ def get_available_subtitle_tracks(info: dict[str, Any]) -> list[dict[str, str]]:
     return tracks
 
 
+def _lang_base(lang: str) -> str:
+    """'en-US' -> 'en', 'zh-Hans' -> 'zh', 'en-orig' -> 'en'."""
+    return (lang or "").split("-")[0].lower()
+
+
+def get_original_language(info: dict[str, Any]) -> str | None:
+    """Best guess of the language actually sung/spoken in the video (base code)."""
+    auto = info.get("automatic_captions") or {}
+    # YouTube's own speech recognition track is tagged '<lang>-orig'; the rest are machine translations.
+    for key in auto:
+        if key.endswith("-orig"):
+            return _lang_base(key)
+    lang = info.get("language")
+    return _lang_base(lang) if lang else None
+
+
+def _match_lang(sub_map: dict[str, Any], base: str) -> str | None:
+    """Return the key in sub_map for language `base` (exact code first, then regional variants)."""
+    keys = [k for k, fmts in sub_map.items() if fmts and k != "live_chat" and _lang_base(k) == base]
+    if not keys:
+        return None
+    return min(keys, key=lambda k: (k != base, k.endswith("-orig") is False, len(k), k))
+
+
 def _pick_subtitle_track(
     info: dict[str, Any],
     requested_lang: str | None = None,
     *,
     allow_auto: bool = True,
 ) -> tuple[str, str, list[dict[str, Any]]] | None:
-    """Pick the best subtitle track (lang, source, format_list)."""
+    """Pick the best subtitle track (lang, source, format_list).
+
+    Lyrics must be in the language that is sung: translated tracks (manual translations
+    such as 'ja' on an English song, or YouTube's machine-translated auto captions) are
+    never picked automatically, only when the Host requests that language explicitly.
+    """
     manual = info.get("subtitles") or {}
     auto = (info.get("automatic_captions") or {}) if allow_auto else {}
 
@@ -332,14 +361,35 @@ def _pick_subtitle_track(
         if requested_lang in auto:
             return requested_lang, "auto", auto[requested_lang]
 
-    # Prefer manual subtitles in preferred languages, then any manual, then auto
-    for source_label, sub_map in (("manual", manual), ("auto", auto)):
-        for lang in PREFERRED_LANGS:
-            if lang in sub_map and sub_map[lang]:
-                return lang, source_label, sub_map[lang]
-        for lang, fmts in sub_map.items():
-            if lang != "live_chat" and fmts:
-                return lang, source_label, fmts
+    original = get_original_language(info)
+    if original:
+        key = _match_lang(manual, original)
+        if key:
+            return key, "manual", manual[key]
+        orig_key = f"{original}-orig"
+        if auto.get(orig_key):
+            return orig_key, "auto", auto[orig_key]
+        key = _match_lang(auto, original)
+        if key:
+            return key, "auto", auto[key]
+        # Only translations exist: better to fall back to LRCLIB than show another language.
+        return None
+
+    # Language unknown: prefer manual tracks in common languages, then any manual, then ASR.
+    for lang in PREFERRED_LANGS:
+        key = _match_lang(manual, _lang_base(lang))
+        if key:
+            return key, "manual", manual[key]
+    for lang, fmts in manual.items():
+        if lang != "live_chat" and fmts:
+            return lang, "manual", fmts
+    orig_keys = [k for k in auto if k.endswith("-orig") and auto[k]]
+    if len(orig_keys) == 1:
+        return orig_keys[0], "auto", auto[orig_keys[0]]
+    if len(auto) == 1:
+        (only_key, fmts), = auto.items()
+        if fmts:
+            return only_key, "auto", fmts
     return None
 
 

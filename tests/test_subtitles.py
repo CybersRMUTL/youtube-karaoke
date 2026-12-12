@@ -189,3 +189,53 @@ def test_align_leaves_matching_timing_alone():
 def test_align_rejects_flat_activity():
     lines = _two_verse_lines()
     assert align_lines_to_vocals(lines, [0.5] * 1500, 100) is None
+
+
+# ---------------------------------------------------------------------------
+# Subtitle track language selection
+# ---------------------------------------------------------------------------
+
+from app.youtube_service import _pick_subtitle_track  # noqa: E402
+
+_F = [{"ext": "json3", "url": "x"}]
+
+
+def _auto_with_translations(orig: str) -> dict:
+    auto = {lang: _F for lang in ("ab", "th", "ja", "ko", "en", "fr")}
+    auto[f"{orig}-orig"] = _F
+    return auto
+
+
+def test_pick_prefers_sung_language_over_translations():
+    # Hotel California (Live 1977): manual en-US plus translated fil/ja/pt/es-419.
+    info = {
+        "language": "en",
+        "subtitles": {"en-US": _F, "fil": _F, "ja": _F, "pt": _F, "es-419": _F},
+        "automatic_captions": _auto_with_translations("en"),
+    }
+    assert _pick_subtitle_track(info, allow_auto=False)[:2] == ("en-US", "manual")
+
+
+def test_pick_skips_translation_only_manual_tracks():
+    # Thai song with only an English translation: no manual pick (LRCLIB/ASR instead).
+    info = {
+        "language": "th",
+        "subtitles": {"en": _F},
+        "automatic_captions": _auto_with_translations("th"),
+    }
+    assert _pick_subtitle_track(info, allow_auto=False) is None
+    assert _pick_subtitle_track(info, allow_auto=True)[:2] == ("th-orig", "auto")
+
+
+def test_pick_auto_uses_asr_not_machine_translation():
+    info = {"language": None, "subtitles": {}, "automatic_captions": _auto_with_translations("en")}
+    assert _pick_subtitle_track(info, allow_auto=True)[:2] == ("en-orig", "auto")
+
+
+def test_pick_explicit_request_still_allowed():
+    info = {
+        "language": "en",
+        "subtitles": {"en-US": _F, "ja": _F},
+        "automatic_captions": _auto_with_translations("en"),
+    }
+    assert _pick_subtitle_track(info, "ja", allow_auto=False)[:2] == ("ja", "manual")
