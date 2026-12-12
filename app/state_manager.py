@@ -48,6 +48,7 @@ class KaraokeStateManager:
         self.guest_requests_enabled: bool = True
         self.auto_score_enabled: bool = True
         self.listen_mode: bool = False
+        self.build_id: str | None = None
         self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
 
@@ -71,6 +72,7 @@ class KaraokeStateManager:
             pb["position"] = live_pos
         return {
             "type": "state",
+            "build": self.build_id,
             "current_song": self.current_song,
             "queue": list(self.queue),
             "playback": pb,

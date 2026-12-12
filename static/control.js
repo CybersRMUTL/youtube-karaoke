@@ -1,4 +1,5 @@
 import { enableQueueDragSort } from "/static/drag-sort.js";
+import { handleServerHello } from "/static/update-banner.js";
 
 const connBadge = document.getElementById("conn-badge");
 const searchForm = document.getElementById("search-form");
@@ -818,6 +819,7 @@ function connectWebSocket() {
   };
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
+    if (data.type === "state") handleServerHello(data);
     if (data.type === "state") {
       renderState(data);
     } else if (data.type === "playlists") {

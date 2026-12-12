@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import os
 import random
@@ -69,6 +70,31 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="YouTube Karaoke System", version="1.0.0", lifespan=lifespan)
 state = KaraokeStateManager()
+
+
+def _compute_build_id() -> str:
+    """Fingerprint of the frontend files this server process serves."""
+    digest = hashlib.sha1()
+    for path in sorted(STATIC_DIR.rglob("*")):
+        if path.is_file() and path.suffix in {".html", ".js", ".css"}:
+            digest.update(path.relative_to(STATIC_DIR).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+BUILD_ID = _compute_build_id()
+# Every state snapshot carries it, so pages left open across a server update notice.
+state.build_id = BUILD_ID
+
+
+@app.middleware("http")
+async def _revalidate_static(request: Request, call_next):
+    response = await call_next(request)
+    # Browsers must check with the server (cheap 304 via ETag) before reusing a cached
+    # frontend file, so an updated stage.js / control.js is never silently stale.
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 playlist_service = PlaylistService()
 
 

@@ -637,3 +637,14 @@ def test_ai_next_chunk_follows_playhead():
     assert _next_pending_chunk(chunks, 95.0)["index"] == 1  # past the end: fill the gaps
     chunks[3]["done"] = True
     assert _next_pending_chunk(chunks, 65.0)["index"] == 1
+
+
+def test_static_files_always_revalidate_and_ws_sends_build():
+    client = TestClient(app)
+    res = client.get("/static/stage.js")
+    assert res.status_code == 200
+    assert res.headers["cache-control"] == "no-cache"
+    assert "?v=" not in client.get("/stage").text
+    with client.websocket_connect("/ws") as ws:
+        snap = ws.receive_json()
+        assert snap["type"] == "state" and snap["build"] == app_main.BUILD_ID

@@ -1,3 +1,4 @@
+import { handleServerHello } from "/static/update-banner.js";
 const videoEl = document.getElementById("stage-video");
 const idleScreen = document.getElementById("idle-screen");
 const joinUrlText = document.getElementById("join-url-text");
@@ -1051,6 +1052,7 @@ function connectWebSocket() {
   };
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
+    if (data.type === "state") handleServerHello(data);
     if (data.type === "stage_role") {
       isMasterStage = Boolean(data.is_master);
       if (isMasterStage && videoEl.playbackRate !== 1.0) {
