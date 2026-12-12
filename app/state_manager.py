@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 import uuid
 from typing import Any
@@ -45,6 +46,8 @@ class KaraokeStateManager:
             "lrc_id": None,
         }
         self.guest_requests_enabled: bool = True
+        self.auto_score_enabled: bool = True
+        self._last_auto_scored_queue_id: str | None = None
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the full room state."""
@@ -63,6 +66,7 @@ class KaraokeStateManager:
             "audio_fx": dict(self.audio_fx),
             "lyrics": dict(self.lyrics),
             "guest_requests_enabled": self.guest_requests_enabled,
+            "auto_score_enabled": self.auto_score_enabled,
         }
 
     async def connect(self, ws: WebSocket) -> None:
@@ -345,3 +349,32 @@ class KaraokeStateManager:
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap
+
+    async def set_auto_score_enabled(self, enabled: bool) -> dict[str, Any]:
+        async with self._lock:
+            self.auto_score_enabled = bool(enabled)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def trigger_sfx(self, effect: str) -> dict[str, Any]:
+        event: dict[str, Any] = {
+            "type": "sfx",
+            "effect": effect,
+            "song_title": self.current_song["title"] if self.current_song else None,
+            "requester": self.current_song.get("requested_by") if self.current_song else None,
+        }
+        if effect == "score":
+            event["score"] = secrets.randbelow(21) + 80
+        await self.broadcast(event)
+        return event
+
+    async def trigger_auto_score(self, queue_id: str | None) -> dict[str, Any] | None:
+        if not self.auto_score_enabled or not self.current_song or not queue_id:
+            return None
+        if self.current_song["queue_id"] != queue_id:
+            return None
+        if self._last_auto_scored_queue_id == queue_id:
+            return None
+        self._last_auto_scored_queue_id = queue_id
+        return await self.trigger_sfx("score")

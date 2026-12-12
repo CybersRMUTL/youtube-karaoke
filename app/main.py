@@ -71,6 +71,10 @@ class GuestSettingsPayload(BaseModel):
     enabled: bool
 
 
+class AutoScorePayload(BaseModel):
+    enabled: bool
+
+
 class LoginPayload(BaseModel):
     pin: str = Field(..., min_length=1, max_length=64)
 
@@ -409,18 +413,14 @@ async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
     return await state.set_guest_requests_enabled(payload.enabled)
 
 
+@app.post("/api/auto-score-settings", dependencies=[Depends(require_host)])
+async def api_auto_score_settings(payload: AutoScorePayload) -> dict[str, Any]:
+    return await state.set_auto_score_enabled(payload.enabled)
+
+
 @app.post("/api/sfx", dependencies=[Depends(require_host)])
 async def api_sfx(payload: SfxPayload) -> dict[str, Any]:
-    event: dict[str, Any] = {
-        "type": "sfx",
-        "effect": payload.effect,
-        "song_title": state.current_song["title"] if state.current_song else None,
-        "requester": state.current_song.get("requested_by") if state.current_song else None,
-    }
-    if payload.effect == "score":
-        event["score"] = secrets.randbelow(21) + 80  # 80..100 fun karaoke score
-    await state.broadcast(event)
-    return event
+    return await state.trigger_sfx(payload.effect)
 
 
 @app.websocket("/ws")
@@ -442,6 +442,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             elif msg_type == "ended":
                 if state._master_stage is None or state._master_stage is ws:
                     await state.next_song()
+            elif msg_type == "auto_score":
+                if state._master_stage is None or state._master_stage is ws:
+                    await state.trigger_auto_score(msg.get("queue_id"))
             elif msg_type == "playback" and is_host:
                 await state.update_playback(
                     is_playing=msg.get("is_playing"),

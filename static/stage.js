@@ -70,6 +70,8 @@ let lastProgressSentAt = 0;
 let shouldBePlaying = false;
 let showCornerQr = true;
 let guestRequestsEnabled = true;
+let autoScoreEnabled = true;
+let autoScoredQueueId = null;
 
 function showToast(msg) {
   stageToast.textContent = msg;
@@ -673,6 +675,7 @@ async function applyState(st) {
     hudNextPill.hidden = true;
   }
   guestRequestsEnabled = st.guest_requests_enabled !== false;
+  autoScoreEnabled = st.auto_score_enabled !== false;
   if (idleQrFrame) {
     idleQrFrame.hidden = !guestRequestsEnabled;
   }
@@ -865,6 +868,20 @@ function updateLyricsFrame() {
 // Report playback progress to backend periodically (Master Stage only)
 videoEl.addEventListener("timeupdate", () => {
   if (!isMasterStage) return;
+  if (
+    autoScoreEnabled &&
+    currentSong &&
+    autoScoredQueueId !== currentSong.queue_id &&
+    Number.isFinite(videoEl.duration) &&
+    videoEl.duration > 15 &&
+    videoEl.duration - videoEl.currentTime <= 4.5
+  ) {
+    autoScoredQueueId = currentSong.queue_id;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "auto_score", queue_id: currentSong.queue_id }));
+    }
+  }
+
   const now = performance.now();
   if (now - lastProgressSentAt < 400) return;
   lastProgressSentAt = now;

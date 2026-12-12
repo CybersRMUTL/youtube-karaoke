@@ -32,6 +32,7 @@ const keyReadout = document.getElementById("key-readout");
 const keyPresetBtns = document.querySelectorAll("[data-key-preset]");
 const sfxBtns = document.querySelectorAll("[data-sfx]");
 const sfxVolumeSlider = document.getElementById("sfx-volume-slider");
+const btnToggleAutoScore = document.getElementById("btn-toggle-auto-score");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const offsetReadout = document.getElementById("offset-readout");
@@ -250,6 +251,15 @@ function renderState(st) {
   ctrlQrDesc.textContent = guestEnabled
     ? "ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย"
     : "ปิดรับขอเพลงจากมือถืออยู่ — กดปุ่มด้านบนเพื่อเปิดให้เพื่อนสแกนขอเพลง";
+
+  const autoScoreOn = st.auto_score_enabled !== false;
+  if (btnToggleAutoScore) {
+    btnToggleAutoScore.setAttribute("aria-pressed", String(autoScoreOn));
+    btnToggleAutoScore.classList.toggle("active", autoScoreOn);
+    btnToggleAutoScore.textContent = autoScoreOn
+      ? "🏆 คะแนนอัตโนมัติ: เปิด"
+      : "🏆 คะแนนอัตโนมัติ: ปิด";
+  }
 }
 
 function buildSongRow(
@@ -490,6 +500,11 @@ sfxBtns.forEach((btn) => {
 
 sfxVolumeSlider?.addEventListener("input", () => {
   postJson("/api/audio-fx", { sfx_volume: Number(sfxVolumeSlider.value) });
+});
+
+btnToggleAutoScore?.addEventListener("click", () => {
+  const currentlyOn = roomState?.auto_score_enabled !== false;
+  postJson("/api/auto-score-settings", { enabled: !currentlyOn });
 });
 
 btnKeyDown.addEventListener("click", () => {

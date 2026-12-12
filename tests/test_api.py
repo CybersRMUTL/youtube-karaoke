@@ -31,6 +31,8 @@ def _reset_state():
     )
     state.lyrics.update({"mode": "auto", "lang": None, "offset_ms": 0})
     state.guest_requests_enabled = True
+    state.auto_score_enabled = True
+    state._last_auto_scored_queue_id = None
 
 
 def _login_host(client: TestClient) -> None:
@@ -291,3 +293,39 @@ def test_party_soundboard_sfx():
     res_vol = host_client.post("/api/audio-fx", json={"sfx_volume": 1.35})
     assert res_vol.status_code == 200
     assert res_vol.json()["audio_fx"]["sfx_volume"] == 1.35
+
+
+def test_auto_score_before_song_end():
+    _reset_state()
+    host_client = TestClient(app)
+    guest_client = TestClient(app)
+
+    # Default is enabled
+    assert host_client.get("/api/state").json()["auto_score_enabled"] is True
+    assert guest_client.post("/api/auto-score-settings", json={"enabled": False}).status_code == 401
+
+    _login_host(host_client)
+    res = host_client.post(
+        "/api/queue/add",
+        json={
+            "video_id": "dQw4w9WgXcQ",
+            "title": "Test Song",
+            "requested_by": "เมย์",
+            "play_now": True,
+        },
+    )
+    qid = res.json()["current_song"]["queue_id"]
+
+    with host_client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "state"
+        ws.send_json({"type": "auto_score", "queue_id": qid})
+        sfx = ws.receive_json()
+        assert sfx["type"] == "sfx"
+        assert sfx["effect"] == "score"
+        assert sfx["requester"] == "เมย์"
+        assert 80 <= sfx["score"] <= 100
+
+    # Toggle OFF
+    off_res = host_client.post("/api/auto-score-settings", json={"enabled": False})
+    assert off_res.status_code == 200
+    assert off_res.json()["auto_score_enabled"] is False
