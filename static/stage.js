@@ -983,6 +983,8 @@ async function applyState(st) {
   }
 }
 
+const SWEEP_LEAD_MS = 100;
+
 function computeLineSweepProgress(line, nowMs) {
   // Server-made curve [[ms, fraction], ...] that follows the singer (pauses on breaths).
   const sw = line.sweep;
@@ -1042,7 +1044,9 @@ function updateLyricsFrame() {
       if (activeIdx !== -1) {
         const line = lines[activeIdx];
         const nextLine = lines[activeIdx + 1] || null;
-        const progress = computeLineSweepProgress(line, nowMs);
+        // Light syllables a touch early: the eye needs the cue as the voice starts, and the
+        // frame reaches the screen a little after it is drawn.
+        const progress = computeLineSweepProgress(line, nowMs + (line.sweep ? SWEEP_LEAD_MS : 0));
 
         if (lyricCurrentBase.textContent !== line.text) {
           lyricCurrentBase.textContent = line.text;

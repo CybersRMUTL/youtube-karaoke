@@ -580,6 +580,150 @@ def _voiced_segments(db, frame_ms: int):
     return [(a, b) for a, b in segs if (b - a) * frame_ms >= 100]
 
 
+_TH_CONS = "กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ"
+_TH_LEAD = "เแโใไ"
+_TH_VOWEL = "ะัาำิีึืุู็ๅ"
+_SYL_RISE_DB = 3.0  # a syllable attack: loudness rises at least this much within 100 ms
+_SYL_MIN_GAP_MS = 100
+_SYL_WIPE_MAX_MS = 350  # a syllable lights up over at most this long, then holds
+
+
+def estimate_syllables(text: str) -> int:
+    """Rough sung-syllable count of a lyric line (Thai orthography rules + Latin vowel groups).
+
+    Only needs to be close: it tells the sweep how many vocal attacks to look for.
+    """
+    t = re.sub(r"[่้๊๋]", "", text)
+    t = re.sub(r"[ก-ฮ]ิ?์", "", t)  # silent letters (การันต์)
+    cons, lead, vow = _TH_CONS, _TH_LEAD, _TH_VOWEL
+    n = 0
+    for word in t.split():
+        if not re.search(r"[ก-๙]", word):
+            n += len(re.findall(r"[aeiouy]+", word.lower())) or (1 if re.search(r"\w", word) else 0)
+            continue
+        i, L = 0, len(word)
+        while i < L:
+            ch = word[i]
+            if ch in lead:
+                i += 1
+                if i < L and word[i] in cons:
+                    i += 1
+                if i < L and word[i] in "รลวห" and i + 1 < L and word[i + 1] in vow + "ยอ":
+                    i += 1
+                while i < L and word[i] in vow:
+                    i += 1
+                if i < L and word[i] in "ยอ" and (i + 1 >= L or word[i + 1] not in vow):
+                    i += 1
+                if i < L and word[i] in "าะ":
+                    i += 1
+                if i < L and word[i] in cons and (i + 1 >= L or word[i + 1] not in vow):
+                    i += 1
+                n += 1
+                continue
+            if ch in cons:
+                i += 1
+                if (
+                    i < L and ch in "กขคปพตหผ" and word[i] in "รลวนมยงญ"
+                    and i + 1 < L and word[i + 1] in vow
+                ):
+                    i += 1  # cluster: กร คล หน ...
+                if i < L and word[i] in vow:
+                    while i < L and word[i] in vow:
+                        i += 1
+                    if (
+                        i < L and word[i] in "ยวอ" and word[i - 1] in "ัุูีืิ"
+                        and (i + 1 >= L or word[i + 1] not in vow)
+                    ):
+                        i += 1
+                    elif i < L and word[i] in cons and (i + 1 >= L or word[i + 1] not in vow):
+                        i += 1  # final consonant
+                    n += 1
+                    continue
+                if i < L and word[i] in cons:  # implicit vowel: คน, คอน, ชวน
+                    if word[i] in "อว" and i + 1 < L and word[i + 1] in cons and (
+                        i + 2 >= L or word[i + 2] not in vow
+                    ):
+                        i += 2
+                    elif i + 1 >= L or word[i + 1] not in vow:
+                        i += 1
+                n += 1
+                continue
+            i += 1
+    return n
+
+
+def _syllable_attacks(db, frame_ms: int, floor_db: float) -> list[tuple[int, float]]:
+    """Candidate syllable attacks [(ms, rise_dB)]: sharp loudness rises in the vocal stem."""
+    import numpy as np
+
+    x = np.convolve(db, [0.25, 0.5, 0.25], mode="same")
+    look = max(1, 100 // frame_ms)
+    out: list[tuple[int, float]] = []
+    for i in range(look, len(x)):
+        if x[i] < floor_db:
+            continue
+        lo_idx = i - look + int(np.argmin(x[i - look : i + 1]))
+        rise = float(x[i] - x[lo_idx])
+        if rise < _SYL_RISE_DB:
+            continue
+        t = (lo_idx + 1) * frame_ms  # the rise starts just after the dip
+        if out and t - out[-1][0] < _SYL_MIN_GAP_MS:
+            if rise > out[-1][1]:
+                out[-1] = (out[-1][0], rise)
+            continue
+        out.append((t, rise))
+    return out
+
+
+def _syllable_knots(
+    start: int,
+    own: list[tuple[int, int]],
+    attacks: list[tuple[int, float]],
+    n_syl: int,
+) -> list[list[float]] | None:
+    """Sweep where each estimated syllable gets an equal share of the line and lights up at
+    its vocal attack (then holds through a long vowel), instead of moving at a constant rate."""
+    if n_syl < 2 or not own:
+        return None
+    sung_end = own[-1][1]
+
+    def voiced_at(t: int) -> bool:
+        return any(a - 40 <= t < b for a, b in own)
+
+    cands = [
+        (t, r) for t, r in attacks
+        if start + _SYL_MIN_GAP_MS <= t <= sung_end - 80 and voiced_at(t)
+    ]
+    # Each sung segment's start is an attack too (after a breath).
+    for a, _b in own[1:]:
+        cands.append((a, 99.0))
+    picked: list[int] = [start]
+    for t, _r in sorted(cands, key=lambda c: -c[1]):
+        if len(picked) >= n_syl:
+            break
+        if all(abs(t - p) >= _SYL_MIN_GAP_MS for p in picked):
+            picked.append(t)
+    picked.sort()
+    # Too few attacks found (legato): split the longest sung stretch between attacks.
+    while len(picked) < n_syl:
+        bounds = picked + [sung_end]
+        k = max(range(len(picked)), key=lambda j: bounds[j + 1] - bounds[j])
+        if bounds[k + 1] - bounds[k] < 2 * _SYL_MIN_GAP_MS:
+            break
+        picked.insert(k + 1, (bounds[k] + bounds[k + 1]) // 2)
+    n = len(picked)
+    knots: list[list[float]] = []
+    for k, t in enumerate(picked):
+        nxt = picked[k + 1] if k + 1 < n else sung_end
+        # Light the syllable while it is sung; a long vowel holds it lit.
+        seg_end = next((b for a, b in own if a - 40 <= t < b), t + _SYL_WIPE_MAX_MS)
+        wipe = max(60, min(nxt - t, _SYL_WIPE_MAX_MS, seg_end - t))
+        knots.append([int(t), round(k / n, 4)])
+        knots.append([int(t + wipe), round((k + 1) / n, 4)])
+    knots[-1][1] = 1.0
+    return knots
+
+
 def _sweep_knots(segs_ms: list[tuple[int, int]]) -> list[list[float]] | None:
     """Sweep curve [[ms, fraction], ...]: moves while the singer sings, pauses on breaths."""
     total = sum(b - a for a, b in segs_ms)
@@ -668,6 +812,8 @@ def refine_lines_with_vocals(
     shift = {i: int(offsets[k]) for i, k in zip(refine_idx, path)}
 
     seg_ms = [(a * frame_ms, b * frame_ms) for a, b in segs]
+    ref = float(np.percentile(db, 95))
+    attacks = _syllable_attacks(db, frame_ms, ref - 14.0)
     new_lines: list[dict[str, Any]] = []
     starts = [ln["start_ms"] + shift.get(i, 0) for i, ln in enumerate(lines)]
     snapped = 0
@@ -695,7 +841,9 @@ def refine_lines_with_vocals(
             if own and a - own[-1][1] > _LINE_PAUSE_END_MS:
                 break  # long break: the rest is a solo / the next part
             own.append((a, b))
-        knots = _sweep_knots(own)
+        knots = _syllable_knots(start, own, attacks, estimate_syllables(ln.get("text") or ""))
+        if knots is None:
+            knots = _sweep_knots(own)
         out = {**ln, "start_ms": start, "end_ms": end}
         if knots:
             knots[0][0] = start  # the sweep begins exactly at the line start

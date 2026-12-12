@@ -68,7 +68,14 @@ Two passes, both needing a finished AI separation:
    - Line starts: a Viterbi over per-line offsets (−2.0..+1.5 s) that rewards onsets after longer pauses, with drift cost 0.8/s and prior 0.15/s. Lines with `words` are left alone.
    - Each line gets `sweep: [[ms, fraction], ...]`: it advances only while singing, pauses on breaths, reaches 1.0 when the phrase ends, and stops at the first pause > 2 s. Before a long break, `end_ms` is cut to sung end + 1.5 s so "♪ ... ♪" and the upcoming line show. Lines never overlap, and contiguous lines stay contiguous (no "♪" flash).
    - Response carries `vocal_refined` and `auto_offset_ms: 0` (any auto offset is baked in). Control's badge appends "· ไฮไลท์ตามเสียงร้อง".
-- Do not add a "held note" slowdown: in legato singing a whole phrase is one voiced segment, so it distorted the sweep.
+   - Sweep inside a line is **per syllable** (`_syllable_knots`):
+     - `estimate_syllables(text)` uses Thai orthography rules plus Latin vowel groups, about 5% error.
+     - Pick that many of the strongest attacks (`_syllable_attacks`: a ≥ 3 dB rise within 100 ms). Every sung segment start is also an attack.
+     - If too few attacks are found, split the longest sung stretch.
+     - Each syllable gets an equal share of the line, lights over ≤ 350 ms from its attack, and holds through long vowels.
+     - Falls back to voiced-time knots (`_sweep_knots`) when the estimate is < 2 syllables.
+   - Stage applies `SWEEP_LEAD_MS = 100` to lines that have a `sweep`.
+- A constant-rate sweep (time-based, even inside sung segments) looked late: Thai singers rush the words and hold the last vowel, e.g. "มา" in "ดูคอนเสิร์ตมา" lit ~1 s late.
 
 ### Static Files & Updates
 - `/static` is served with `Cache-Control: no-cache`; do not use `?v=` cache busting. The state snapshot carries `build` (SHA-1 of static html/js/css). `static/update-banner.js` (`handleServerHello`) shows a yellow "🔄 มีการอัปเดตระบบ" reload button on open tabs when the build changes. A stale `stage.js` once made a fixed bug look unfixed.
@@ -88,7 +95,7 @@ Two passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 44 tests as of the lyric-highlight change):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 51 tests as of the per-syllable highlight change):
    ```bash
    .venv/bin/pytest -q
    ```

@@ -326,3 +326,42 @@ def test_refine_keeps_word_timed_lines():
 def test_refine_needs_vocal_evidence():
     lines = [{"start_ms": 1000 * i, "end_ms": 1000 * i + 900, "text": "t", "words": []} for i in range(5)]
     assert refine_lines_with_vocals(lines, [-20.0] * 3000, 20) is None
+
+
+from app.lyrics_service import estimate_syllables  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "text,count",
+    [
+        ("ดูคอนเสิร์ตมา", 4),
+        ("กลับมาที่บ้าน ดูตัวเราหนา", 8),
+        ("เฮ้อดุ๊กก็ดูเท่ยังไม่พอ", 8),
+        ("ก็ดำเหลือเกินถ้าเทียบกับเรา", 8),
+        ("เห็นแล้วยังไม่หล่อเท่าเรา", 7),
+        ("หัวใจฉันแทบบ้า", 5),
+    ],
+)
+def test_estimate_thai_syllables(text, count):
+    assert estimate_syllables(text) == count
+
+
+def test_refine_lights_each_syllable_at_its_attack():
+    # One legato phrase 5.0-9.0 s with 4 syllable attacks (dips then rises), the last held.
+    db = _phrase_db([(5000, 9000), (12000, 16000), (17000, 21000)])
+    for dip in (5480, 5980, 6480):  # short dips before attacks at ~5.5, 6.0, 6.5 s
+        for i in range(dip // 20, dip // 20 + 3):
+            db[i] = -12.0
+    lines = [
+        {"start_ms": 5000, "end_ms": 12000, "text": "ดูคอนเสิร์ตมา", "words": []},
+        {"start_ms": 12000, "end_ms": 17000, "text": "b", "words": []},
+        {"start_ms": 17000, "end_ms": 22000, "text": "c", "words": []},
+    ]
+    new, _info = refine_lines_with_vocals(lines, db, 20)
+    sweep = new[0]["sweep"]
+    lit_at = [t for t, f in sweep[::2]]
+    assert len(lit_at) == 4
+    for got, want in zip(lit_at, (5000, 5540, 6040, 6540)):
+        assert abs(got - want) <= 60
+    # The held last syllable is fully lit long before the note ends (9 s).
+    assert sweep[-1][1] == 1.0 and sweep[-1][0] <= 6540 + 400
