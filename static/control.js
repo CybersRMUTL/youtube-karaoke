@@ -23,6 +23,7 @@ const btnNext = document.getElementById("btn-next");
 const volumeSlider = document.getElementById("volume-slider");
 
 const btnVocalCut = document.getElementById("btn-vocal-cut");
+const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const vocalStrength = document.getElementById("vocal-strength");
 const btnKeyDown = document.getElementById("btn-key-down");
 const btnKeyUp = document.getElementById("btn-key-up");
@@ -221,6 +222,10 @@ function renderState(st) {
   if (lyr.mode) {
     lyricsMode.value = lyr.mode;
   }
+  const subsOn = lyr.mode !== "off";
+  btnToggleSubs.setAttribute("aria-pressed", String(subsOn));
+  btnToggleSubs.classList.toggle("active", subsOn);
+  btnToggleSubs.textContent = subsOn ? "ซับ: เปิด" : "ซับ: ปิด";
   const offsetSec = ((lyr.offset_ms || 0) / 1000).toFixed(1);
   offsetReadout.textContent = `${Number(offsetSec) > 0 ? "+" : ""}${offsetSec}s`;
 
@@ -453,6 +458,12 @@ volumeSlider.addEventListener("input", () => {
 btnVocalCut.addEventListener("click", () => {
   const current = Boolean(roomState?.audio_fx?.vocal_cut);
   postJson("/api/audio-fx", { vocal_cut: !current });
+});
+
+btnToggleSubs.addEventListener("click", () => {
+  const curMode = roomState?.lyrics?.mode || "auto";
+  const nextMode = curMode === "off" ? "auto" : "off";
+  postJson("/api/lyrics", { mode: nextMode });
 });
 
 vocalStrength.addEventListener("change", () => {
