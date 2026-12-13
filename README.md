@@ -11,120 +11,196 @@
 
 ## วิธีติดตั้ง
 
-ต้องมี 4 อย่างในเครื่อง: **Git**, **Python 3.11 ขึ้นไป**, **ffmpeg** (ใช้รวมภาพกับเสียงและแยกเสียงร้อง) และ **Node.js** (yt-dlp ใช้ถอดรหัสวิดีโอ YouTube) ครั้งแรกที่ใช้ระบบจะดาวน์โหลดโมเดล AI อีกราว 1.5–3 GB ควรมีที่ว่างในดิสก์อย่างน้อย 25 GB (แคชเพลงเริ่มต้น 20 GB)
+ทำตามขั้นที่ 1–4 ด้านล่างตามลำดับ ใช้เวลาครั้งแรกราว 15–30 นาที ส่วนใหญ่คือรอดาวน์โหลด
 
-### ติดตั้งด้วยคำสั่งเดียว (แนะนำ)
+### ก่อนเริ่ม: สิ่งที่ต้องมี
 
-สคริปต์ติดตั้งโปรแกรมที่ขาดให้เอง (Git, Python, ffmpeg, Node.js) ดาวน์โหลดโปรเจกต์ไปที่โฟลเดอร์ `youtube-karaoke` ในโฟลเดอร์ผู้ใช้ ติดตั้งไลบรารี (เจอการ์ดจอ Nvidia จะใช้ชุดสำหรับ Nvidia ให้) และตั้งคำสั่ง `karaoke` ให้ใช้ได้จากทุกที่ สั่งซ้ำเมื่อไรก็เป็นการอัปเดต
+| | |
+|---|---|
+| **เครื่องที่รันระบบ** | Mac (Apple Silicon M1 ขึ้นไปแนะนำ), Windows 10/11 หรือ Linux ถ้ามีการ์ดจอ Nvidia จะเร็วขึ้น (ดู [เครื่องที่ใช้](#เครื่องที่ใช้-mac-nvidia-หรือ-cpu-อย่างเดียว)) |
+| **พื้นที่ดิสก์** | ว่างอย่างน้อย 25 GB (โปรแกรมและโมเดล AI ราว 5 GB, เก็บเพลงเริ่มต้น 20 GB) |
+| **อินเทอร์เน็ต** | ใช้ดาวน์โหลดตอนติดตั้ง และดึงเพลงจาก YouTube |
+| **Wi-Fi วงเดียวกัน** | เครื่องที่รันระบบ จอเวที และมือถือของทุกคนต้องอยู่ Wi-Fi / เครือข่ายเดียวกัน |
+| **เบราว์เซอร์** | Google Chrome (ทดสอบกับ Chrome) |
 
-**macOS / Linux** (Terminal):
+### ขั้นที่ 1: ติดตั้ง (คำสั่งเดียว)
+
+สคริปต์ติดตั้งจะทำทุกอย่างให้: ติดตั้งโปรแกรมที่ขาด (Git, Python, ffmpeg, Node.js), ดาวน์โหลดโปรเจกต์ไปไว้ที่โฟลเดอร์ `youtube-karaoke` ในโฟลเดอร์ผู้ใช้, ติดตั้งไลบรารี (เจอการ์ดจอ Nvidia จะเลือกชุดสำหรับ Nvidia ให้) และตั้งคำสั่ง `karaoke`
+
+<details open>
+<summary><b>macOS</b></summary>
+
+1. เปิดแอป **Terminal** (กด `⌘ + Space` พิมพ์ `Terminal` แล้วกด Enter)
+2. คัดลอกคำสั่งนี้ไปวางใน Terminal แล้วกด Enter:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh | bash
+   ```
+
+3. ถ้าถามรหัสผ่าน ให้พิมพ์รหัสผ่านที่ใช้เข้าเครื่อง Mac แล้วกด Enter (ขณะพิมพ์จะไม่เห็นตัวอักษร เป็นเรื่องปกติ) เครื่องที่ยังไม่มี Homebrew จะถูกติดตั้งให้ก่อน และอาจมีหน้าต่างให้ติดตั้ง Command Line Tools ให้กด **Install**
+4. รอจนขึ้น **==> เสร็จแล้ว**
+
+</details>
+
+<details>
+<summary><b>Windows 10 / 11</b></summary>
+
+1. คลิกขวาที่ปุ่ม Start เลือก **Terminal** หรือ **Windows PowerShell** (ไม่ต้องเลือกแบบ Admin)
+2. คัดลอกคำสั่งนี้ไปวางแล้วกด Enter:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.ps1 | iex
+   ```
+
+3. ถ้ามีหน้าต่าง **"Do you want to allow this app to make changes?"** ขึ้นระหว่างติดตั้งโปรแกรม ให้กด **Yes**
+4. รอจนขึ้น **==> เสร็จแล้ว**
+
+</details>
+
+<details>
+<summary><b>Linux</b> (Ubuntu, Debian, Fedora, Arch)</summary>
+
+1. เปิด Terminal (Ubuntu: `Ctrl + Alt + T`)
+2. วางคำสั่งนี้แล้วกด Enter:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh | bash
+   ```
+
+   ถ้ายังไม่มี `curl` ให้ติดตั้งก่อนด้วย `sudo apt install curl`
+3. ใส่รหัสผ่านเครื่องเมื่อถาม (ใช้ติดตั้งโปรแกรมผ่าน `sudo`)
+4. รอจนขึ้น **==> เสร็จแล้ว**
+
+</details>
+
+> **สำคัญ:** เมื่อติดตั้งเสร็จ ให้ **ปิด Terminal / PowerShell แล้วเปิดใหม่ 1 ครั้ง** เครื่องถึงจะรู้จักคำสั่ง `karaoke`
+
+### ขั้นที่ 2: เปิดระบบ
+
+พิมพ์ในหน้าต่าง Terminal / PowerShell ใหม่:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh | bash
+karaoke
 ```
 
-**Windows 10 / 11** (PowerShell):
+อยากตั้งรหัส PIN ของหน้าควบคุมเอง (ถ้าไม่ตั้ง ระบบสุ่มให้ใหม่ทุกครั้งที่เปิด):
+
+| ระบบ | คำสั่ง |
+|---|---|
+| macOS / Linux | `KARAOKE_ADMIN_PIN=123456 karaoke` |
+| Windows | `$env:KARAOKE_ADMIN_PIN = "123456"; karaoke` |
+
+เปิดแล้วจะเห็นข้อความแบบนี้ จดลิงก์และ PIN ไว้ใช้ขั้นถัดไป:
+
+```text
+======================================================
+  [HOST CONTROL PIN] : 123456
+  หน้าแรก   : http://192.168.1.203:8000/
+  ควบคุม    : http://192.168.1.203:8000/control
+  ขอเพลง    : http://192.168.1.203:8000/join
+  เวที(เครื่องนี้, ปรับคีย์ได้): http://localhost:8000/stage
+  เวที(เครื่องอื่น)         : https://192.168.1.203:8443/stage
+======================================================
+```
+
+(`192.168.1.203` คือ IP ของเครื่องคุณ จะเป็นเลขอื่น)
+
+**ครั้งแรกที่เปิด** เครื่องจะถามสิทธิ์เครือข่าย ต้องอนุญาต ไม่อย่างนั้นมือถือจะเข้าไม่ได้:
+- **Mac:** "ให้ Python รับการเชื่อมต่อจากเครือข่ายไหม" → กด **Allow / อนุญาต**
+- **Windows:** หน้าต่าง Windows Firewall → ติ๊ก **Private networks** → กด **Allow access**
+
+เปิดทิ้งหน้าต่างนี้ไว้ตลอดที่ใช้งาน ปิดหน้าต่างเมื่อไรระบบก็ปิดด้วย
+
+### ขั้นที่ 3: ต่อจอเวที หน้าควบคุม และแขก
+
+| ใคร | ทำอะไร |
+|---|---|
+| **จอเวที** (เครื่องที่ต่อโปรเจกเตอร์/ทีวีและลำโพง) | เปิดลิงก์ "เวที" ใน Chrome ถ้าเป็นเครื่องเดียวกับที่รันระบบ ใช้ `http://localhost:8000/stage` ถ้าเป็นเครื่องอื่น ใช้ `https://<IP>:8443/stage` (เบราว์เซอร์จะเตือนครั้งแรก กด **ขั้นสูง / Advanced** → **ไปยัง… / Proceed** ดู[รายละเอียด](#https-และการใช้เครื่องอื่นเป็นจอเวที)) จากนั้นกดปุ่ม **เริ่มระบบภาพและเสียง** แล้วกด `F11` ให้เต็มจอ |
+| **คนคุมเพลง** (มือถือ แท็บเล็ต หรือคอม) | เปิดลิงก์ "ควบคุม" แล้วใส่ PIN |
+| **แขก** | สแกน QR Code บนจอเวทีหรือในหน้าแรก ใส่ชื่อ แล้วขอเพลงได้เลย |
+
+### ขั้นที่ 4: ร้องเพลงแรก
+
+1. ในหน้าควบคุม พิมพ์ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube ในช่องค้นหา
+2. กด **+ คิว** ที่เพลงที่ต้องการ
+3. เพลงจะเริ่มเล่นบนจอเวทีเอง ปรับคีย์ ตัดเสียงร้อง และเสียงได้จากหน้าควบคุม
+
+เพลงแรกของการติดตั้งใหม่จะรอนานกว่าปกติ (ราว 1–5 นาที) เพราะระบบดาวน์โหลดโมเดล AI ราว 1.5–3 GB ครั้งเดียว หลังจากนั้นเพลงเริ่มเล่นได้ในไม่กี่วินาที
+
+### ใช้งานครั้งต่อไป
+
+| ต้องการ | คำสั่ง |
+|---|---|
+| เปิดระบบ (ถ้าเปิดอยู่แล้ว จะปิดตัวเดิมแล้วเปิดใหม่) | `karaoke` |
+| ปิดระบบ | `karaoke stop` หรือกด `Ctrl + C` ในหน้าต่างที่รันอยู่ |
+| ใช้พอร์ตอื่น (เช่น 8000 ไม่ว่าง) | `karaoke --port 8080` และปิดด้วย `karaoke stop --port 8080` |
+| ไม่เปิด HTTPS พอร์ต 8443 | `karaoke --https-port 0` |
+| อัปเดตเป็นเวอร์ชันใหม่ | สั่งคำสั่งติดตั้งในขั้นที่ 1 อีกครั้ง (เพลงและการตั้งค่าเดิมอยู่ครบ) |
+
+ย้ายไป Wi-Fi อื่นหรือ IP เครื่องเปลี่ยน ให้สั่ง `karaoke` ใหม่ ลิงก์และ QR Code จะเปลี่ยนตาม `karaoke stop` จะปิดเฉพาะระบบคาราโอเกะ ถ้าพอร์ตเป็นของโปรแกรมอื่นจะแจ้งแล้วไม่แตะ
+
+### แก้ปัญหาที่พบบ่อย
+
+| อาการ | วิธีแก้ |
+|---|---|
+| พิมพ์ `karaoke` แล้วขึ้น `command not found` / `not recognized` | ปิดแล้วเปิด Terminal / PowerShell ใหม่ ถ้ายังไม่ได้ ให้สั่งคำสั่งติดตั้งอีกครั้ง |
+| มือถือเปิดลิงก์ไม่ได้ | ดูว่ามือถืออยู่ Wi-Fi เดียวกับเครื่องที่รันระบบ (ไม่ใช่ 4G/5G หรือ Wi-Fi แขก) และอนุญาตสิทธิ์เครือข่ายแล้ว (ขั้นที่ 2) ถ้าเคยกดไม่อนุญาต: Mac ไปที่ System Settings → Network → Firewall → Options, Windows ค้นหา "Allow an app through Windows Firewall" แล้วอนุญาต Python |
+| `port 8000 is used by another program` | มีโปรแกรมอื่นใช้พอร์ตนั้นอยู่ ใช้ `karaoke --port 8080` |
+| จอเวทีปรับคีย์ไม่ได้ | จอเวทีที่เป็นเครื่องอื่นต้องเปิดผ่าน `https://<IP>:8443/stage` ไม่ใช่ `http://` |
+| จอเวทีไม่มีเสียง | กดปุ่ม **เริ่มระบบภาพและเสียง** บนจอเวที (เบราว์เซอร์ไม่ให้เปิดเสียงเองจนกว่าจะคลิก 1 ครั้ง) |
+| ลืม PIN | ดูในหน้าต่างที่รันระบบ บรรทัด `[HOST CONTROL PIN]` |
+| Windows: `ไม่พบ winget` | เปิด Microsoft Store ติดตั้ง/อัปเดต **App Installer** แล้วสั่งติดตั้งอีกครั้ง |
+| Windows: สั่ง `python` แล้วเด้งไป Microsoft Store | ปิด App execution aliases ของ Python ที่ Settings → Apps → Advanced app settings → App execution aliases แล้วสั่งติดตั้งอีกครั้ง |
+| อัปเดตแล้วขึ้น `อัปเดตไม่ได้ ในโฟลเดอร์มีไฟล์ที่แก้ไว้` | มีไฟล์ในโฟลเดอร์ `youtube-karaoke` ถูกแก้ไข ดูด้วย `git -C ~/youtube-karaoke status` แล้วย้อนไฟล์นั้น หรือถามผู้ดูแล |
+| ค้นหาหรือดาวน์โหลดเพลงไม่ได้ | ลองเพลงอื่น ถ้าไม่ได้ทุกเพลง ให้อัปเดต (สั่งคำสั่งติดตั้งอีกครั้ง) เพราะ YouTube เปลี่ยนระบบบ่อย |
+
+### ติดตั้งเองทีละขั้น (ไม่ใช้สคริปต์)
+
+สำหรับผู้ที่อยากควบคุมเอง ต้องมี **Git**, **Python 3.11 ขึ้นไป**, **ffmpeg** (รวมภาพกับเสียงและแยกเสียงร้อง) และ **Node.js** (yt-dlp ใช้ถอดรหัสวิดีโอ YouTube)
+
+<details>
+<summary><b>macOS / Linux</b></summary>
+
+```bash
+brew install git python@3.13 ffmpeg node        # Linux ใช้ apt / dnf / pacman แทน
+git clone https://github.com/CybersRMUTL/youtube-karaoke.git
+cd youtube-karaoke
+python3.13 -m venv .venv
+.venv/bin/pip install -r requirements.txt       # Nvidia บน Linux ใช้ requirements-nvidia.txt
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # bash ใช้ ~/.bashrc
+```
+
+เปิด Terminal ใหม่ แล้วใช้ `karaoke` / `karaoke stop` ได้เหมือนขั้นที่ 2 อัปเดตด้วย `git pull` แล้ว `.venv/bin/pip install -r requirements.txt`
+
+</details>
+
+<details>
+<summary><b>Windows</b> (PowerShell)</summary>
 
 ```powershell
-irm https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.ps1 | iex
+winget install --id Git.Git -e
+winget install --id Python.Python.3.13 -e
+winget install --id Gyan.FFmpeg -e
+winget install --id OpenJS.NodeJS.LTS -e
 ```
 
-เสร็จแล้วเปิด Terminal / PowerShell ใหม่ 1 ครั้ง แล้วใช้คำสั่งเดียวกันทุกระบบ:
+ปิดแล้วเปิด PowerShell ใหม่ จากนั้น:
 
-- `karaoke` — เปิดระบบ (ถ้าเปิดอยู่แล้วจะปิดตัวเดิมแล้วเปิดใหม่)
-- `karaoke stop` — ปิดระบบ
-- ตั้ง PIN: Mac/Linux `KARAOKE_ADMIN_PIN=123456 karaoke` · Windows `$env:KARAOKE_ADMIN_PIN = "123456"; karaoke`
+```powershell
+git clone https://github.com/CybersRMUTL/youtube-karaoke.git
+cd youtube-karaoke
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt   # Nvidia ใช้ requirements-nvidia.txt
+scripts\karaoke.cmd
+```
 
-เลือกโฟลเดอร์อื่นได้ด้วยตัวแปร `KARAOKE_DIR` ก่อนสั่งติดตั้ง ถ้าอยากติดตั้งเองทีละขั้น ดูหัวข้อด้านล่าง
+`scripts\karaoke.cmd` ใช้แทนคำสั่ง `karaoke` ได้ทุกแบบ เช่น `scripts\karaoke.cmd stop` อัปเดตด้วย `git pull` แล้วติดตั้งไลบรารีอีกครั้ง
 
-### macOS (Apple Silicon M1 ขึ้นไป)
+</details>
 
-1. ติดตั้ง [Homebrew](https://brew.sh) (ถ้ายังไม่มี) แล้วติดตั้งโปรแกรมที่ต้องใช้:
-
-   ```bash
-   brew install git python@3.13 ffmpeg node
-   ```
-
-2. ดาวน์โหลดโปรเจกต์และติดตั้งไลบรารี:
-
-   ```bash
-   git clone https://github.com/CybersRMUTL/youtube-karaoke.git
-   cd youtube-karaoke
-   python3.13 -m venv .venv
-   .venv/bin/pip install -r requirements.txt
-   ```
-
-3. ติดตั้งคำสั่ง `karaoke` ให้ใช้ได้จากทุกโฟลเดอร์ (ทำครั้งเดียว):
-
-   ```bash
-   mkdir -p ~/.local/bin
-   ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke
-   ```
-
-   ถ้าพิมพ์ `karaoke` แล้วขึ้น `command not found` ให้เพิ่ม `~/.local/bin` เข้า `PATH` แล้วเปิด Terminal ใหม่:
-
-   ```bash
-   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-   ```
-
-4. เปิดระบบ (ตั้งรหัส PIN ของหน้า `/control` เองได้ ถ้าไม่ตั้ง ระบบสุ่มให้และแสดงใน Terminal):
-
-   ```bash
-   KARAOKE_ADMIN_PIN=123456 karaoke
-   ```
-
-   ครั้งแรกถ้า macOS ถามว่าจะให้ Python รับการเชื่อมต่อจากเครือข่ายไหม ให้กด **อนุญาต** ไม่อย่างนั้นมือถือจะเข้าไม่ได้
-
-#### คำสั่ง `karaoke`
-
-- `karaoke` — หยุดเซิร์ฟเวอร์คาราโอเกะตัวเดิมบนพอร์ตเดียวกัน (ถ้ามี) แล้วเปิดตัวใหม่ที่ IP หลักของเครื่อง (IP ที่ใช้ออกอินเทอร์เน็ต เช่น `192.168.1.203:8000`) ลิงก์และ QR Code ทุกอันชี้ไปที่ IP นี้ และเปิด `localhost` ไว้ด้วยเพื่อให้หน้า Stage บนเครื่องนี้ปรับคีย์ได้ พร้อมเปิด HTTPS ที่พอร์ต `8443` สำหรับหน้า Stage บนเครื่องอื่น (ปิดได้ด้วย `--https-port 0`)
-- `karaoke stop` — หยุดอย่างเดียว (ถ้าเปิดไว้พอร์ตอื่น ใช้ `karaoke stop --port 8080`) หรือกด `Ctrl+C` ใน Terminal ที่รันอยู่
-
-จะหยุดเฉพาะโปรเซสที่เป็นเซิร์ฟเวอร์นี้ ถ้าพอร์ตถูกโปรแกรมอื่นใช้อยู่จะแจ้งแล้วไม่ทำอะไร อาร์กิวเมนต์เพิ่มเติมส่งต่อให้ uvicorn เช่น `karaoke --port 8080` หรือ `karaoke --reload` และใช้ตัวแปร `KARAOKE_HOST` (กำหนด IP เอง เช่น `0.0.0.0` ให้ฟังทุก interface) / `KARAOKE_PORT` ได้ ถ้าเปลี่ยน Wi-Fi หรือ IP เปลี่ยน ให้สั่ง `karaoke` ใหม่ (Linux ใช้ขั้นตอนเดียวกัน แค่ติดตั้งโปรแกรมด้วยตัวจัดการแพ็กเกจของระบบ)
-
-### Windows 10 / 11
-
-ทุกคำสั่งด้านล่างพิมพ์ใน **PowerShell** (ติดตั้งด้วย `install.ps1` ข้างบนจะได้คำสั่ง `karaoke` / `karaoke stop` ด้วย ถ้าติดตั้งเองทีละขั้น ใช้ `scripts\karaoke.cmd` จากในโฟลเดอร์โปรเจกต์ได้เหมือนกัน)
-
-1. ติดตั้งโปรแกรมที่ต้องใช้ด้วย `winget` (มีมากับ Windows) แล้ว **ปิดและเปิด PowerShell ใหม่** ให้รู้จักคำสั่งใหม่:
-
-   ```powershell
-   winget install --id Git.Git -e
-   winget install --id Python.Python.3.13 -e
-   winget install --id Gyan.FFmpeg -e
-   winget install --id OpenJS.NodeJS.LTS -e
-   ```
-
-   ตรวจว่าครบด้วย `python --version`, `ffmpeg -version` และ `node --version`
-
-2. ดาวน์โหลดโปรเจกต์และติดตั้งไลบรารี:
-
-   ```powershell
-   git clone https://github.com/CybersRMUTL/youtube-karaoke.git
-   cd youtube-karaoke
-   python -m venv .venv
-   .venv\Scripts\python -m pip install -r requirements.txt
-   ```
-
-   ถ้าเครื่องมีการ์ดจอ Nvidia ใช้ `requirements-nvidia.txt` แทน `requirements.txt` (ดูหัวข้อ "เครื่องที่ใช้" ด้านล่าง)
-
-3. เปิดระบบ (ต้องอยู่ในโฟลเดอร์ `youtube-karaoke`):
-
-   ```powershell
-   $env:KARAOKE_ADMIN_PIN = "123456"
-   .venv\Scripts\python -m app.serve
-   ```
-
-   ระบบเปิดที่ IP หลักของเครื่องและที่ `localhost` และเปิด HTTPS ที่พอร์ต `8443` เหมือนบน Mac ปิดด้วย `Ctrl+C` เปลี่ยนพอร์ตด้วย `--port 8080`
-
-   ครั้งแรก Windows Firewall จะถามว่าจะให้ Python ใช้เครือข่ายไหม ให้ติ๊ก **Private networks** แล้วกด Allow ไม่อย่างนั้นมือถือจะเข้าไม่ได้
-
-### เปิดใช้งาน
-
-เมื่อเปิดระบบแล้ว ใน Terminal จะแสดงลิงก์และรหัส PIN:
-- เครื่องที่ต่อจอและลำโพง ถ้าเป็นเครื่องเดียวกับที่รันระบบ เปิด `http://localhost:8000/stage` ถ้าเป็นเครื่องอื่น เปิด `https://<IP ของเครื่อง>:8443/stage` (ดูหัวข้อถัดไป)
-- host เปิด `http://<IP ของเครื่อง>:8000/control` แล้วใส่ PIN
-- แขกสแกน QR Code จากหน้าแรก `http://<IP ของเครื่อง>:8000/` เพื่อขอเพลง (มือถือต้องอยู่ Wi-Fi เดียวกัน)
+ตัวแปรที่ใช้ได้: `KARAOKE_ADMIN_PIN` (PIN), `KARAOKE_PORT` (พอร์ต), `KARAOKE_HOST` (IP ที่จะเปิด เช่น `0.0.0.0` ให้ฟังทุก interface), `KARAOKE_DIR` (โฟลเดอร์ที่สคริปต์ติดตั้งจะใช้) ตัวเลือกอื่นของคำสั่ง `karaoke` เช่น `--reload` ส่งต่อให้ uvicorn
 
 ### HTTPS และการใช้เครื่องอื่นเป็นจอเวที
 
@@ -159,17 +235,6 @@ irm https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.p
 
 บน Docker ใบรับรองสร้างตาม IP ภายใน container ไม่ใช่ IP ของเครื่อง เบราว์เซอร์จึงเตือนเสมอ ให้ใช้วิธีกด "ขั้นสูง" แทน
 
-### อัปเดตเป็นเวอร์ชันใหม่
-
-ถ้าติดตั้งด้วยคำสั่งเดียว ให้สั่งคำสั่งติดตั้งเดิมอีกครั้ง ถ้าติดตั้งเอง:
-
-```bash
-git pull
-.venv/bin/pip install -r requirements.txt
-```
-
-บน Windows ใช้ `.venv\Scripts\python -m pip install -r requirements.txt` แล้วเปิดระบบใหม่
-
 ---
 
 ## ติดตั้งด้วย Docker (Linux / server)
@@ -189,6 +254,7 @@ KARAOKE_ADMIN_PIN=123456 AUTO_UPDATE_YTDLP=true docker compose up -d
 docker compose logs -f karaoke
 ```
 
+## ตั้งค่าในหน้าควบคุม
 
 **สีและโหมดมืด (หน้าควบคุม):** จุดสีมุมขวาบนเลือกสีพาสเทล 4 แบบ ปุ่มถัดไปสลับโหมดสี 🌓 ตามเครื่อง → ☀️ สว่าง → 🌙 มืด (จำไว้ในเบราว์เซอร์แต่ละเครื่อง) ตัวเลือกที่เลือกอยู่ (ปุ่ม EQ, คีย์, ซับ เปิด/ปิด, แท็บ) เป็นสีเข้มเต็มปุ่ม และปุ่ม preset มี ✓ นำหน้า
 
