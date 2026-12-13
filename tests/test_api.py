@@ -188,10 +188,13 @@ def test_websocket_sync():
         assert prog["position"] == 12.5
 
 
-def test_multi_stage_master_follower_sync():
+def test_multi_stage_master_follower_sync(monkeypatch):
     _reset_state()
-    client = TestClient(app)
-    with client.websocket_connect("/ws") as ws1:
+    monkeypatch.setenv("KARAOKE_SKIP_AI_WARMUP", "1")
+    # One event loop for both sockets (the context manager shares it): the server sends
+    # from one connection's handler to the other, which across two test loops can be
+    # lost and leave the test waiting forever.
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws1:
         assert ws1.receive_json()["type"] == "state"
         ws1.send_json({"type": "register_stage"})
         role1 = ws1.receive_json()
@@ -304,9 +307,30 @@ def test_party_soundboard_sfx():
     assert res_horn.status_code == 200
     assert res_horn.json()["effect"] == "horn"
 
+    for crowd in ("whistle", "roar", "scream", "ovation"):
+        res_crowd = host_client.post("/api/sfx", json={"effect": crowd})
+        assert res_crowd.status_code == 200
+        assert res_crowd.json()["effect"] == crowd
+
+    assert host_client.post("/api/sfx", json={"effect": "fireworks"}).status_code == 422
+
     res_vol = host_client.post("/api/audio-fx", json={"sfx_volume": 1.35})
     assert res_vol.status_code == 200
     assert res_vol.json()["audio_fx"]["sfx_volume"] == 1.35
+
+
+def test_every_soundboard_button_is_a_known_effect():
+    import re
+    from pathlib import Path
+
+    _reset_state()
+    host_client = TestClient(app)
+    _login_host(host_client)
+    html = (Path(__file__).resolve().parents[1] / "static" / "control.html").read_text(encoding="utf-8")
+    effects = set(re.findall(r'data-sfx="([a-z_]+)"', html))
+    assert {"applause", "whistle", "roar", "scream", "ovation"} <= effects
+    for effect in sorted(effects):
+        assert host_client.post("/api/sfx", json={"effect": effect}).status_code == 200, effect
 
 
 def test_auto_score_before_song_end():

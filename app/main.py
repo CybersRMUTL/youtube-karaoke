@@ -199,6 +199,10 @@ class SfxPayload(BaseModel):
         "laugh",
         "wow",
         "countdown",
+        "whistle",
+        "roar",
+        "scream",
+        "ovation",
     ]
 
 

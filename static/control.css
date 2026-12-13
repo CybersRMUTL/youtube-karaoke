@@ -938,6 +938,11 @@ input[type="range"] {
   line-height: 1;
 }
 
+.sfx-big-btn.sfx-crowd {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .sfx-big-btn.sfx-score {
   background: var(--peach-soft);
   color: var(--peach-text);

@@ -1,4 +1,5 @@
 import { handleServerHello } from "/static/update-banner.js";
+import { isCrowdEffect, render as renderCrowd, toWav, CROWD_EFFECTS } from "/static/crowd-sfx.js";
 const videoEl = document.getElementById("stage-video");
 const idleScreen = document.getElementById("idle-screen");
 const joinUrlText = document.getElementById("join-url-text");
@@ -125,7 +126,114 @@ function showSongTransition(label, song) {
 
 const sfxBufferCache = new Map();
 
+// ---- Synthesised concert crowd (applause, whistles, roar, screams, ovation) ----
+// Each play uses a fresh take rendered in a worker, with a different crowd
+// every time; the next take is rendered in the background as soon as one is used.
+const CROWD_RATE = 48000;
+const crowdReady = new Map(); // effect -> rendered take waiting to be played
+const crowdPending = new Map(); // effect -> Promise of a take being rendered
+let crowdWorker = null;
+let crowdWorkerFailed = false;
+let crowdJobId = 0;
+const crowdJobs = new Map();
+
+function getCrowdWorker() {
+  if (crowdWorker || crowdWorkerFailed) return crowdWorker;
+  try {
+    crowdWorker = new Worker("/static/crowd-sfx-worker.js", { type: "module" });
+    crowdWorker.onmessage = (event) => {
+      const job = crowdJobs.get(event.data.id);
+      if (!job) return;
+      crowdJobs.delete(event.data.id);
+      if (event.data.ok) job.resolve(event.data);
+      else job.reject(new Error(event.data.error));
+    };
+    crowdWorker.onerror = () => {
+      crowdWorkerFailed = true;
+      crowdWorker = null;
+      crowdJobs.forEach((job) => job.reject(new Error("crowd worker failed")));
+      crowdJobs.clear();
+    };
+  } catch {
+    crowdWorkerFailed = true;
+    crowdWorker = null;
+  }
+  return crowdWorker;
+}
+
+function renderCrowdTake(effect) {
+  if (crowdPending.has(effect)) return crowdPending.get(effect);
+  const worker = getCrowdWorker();
+  const promise = (
+    worker
+      ? new Promise((resolve, reject) => {
+          const id = ++crowdJobId;
+          crowdJobs.set(id, { resolve, reject });
+          worker.postMessage({ id, effect, sampleRate: CROWD_RATE });
+        }).catch(() => renderCrowd(effect, CROWD_RATE))
+      : Promise.resolve().then(() => renderCrowd(effect, CROWD_RATE))
+  ).finally(() => crowdPending.delete(effect));
+  crowdPending.set(effect, promise);
+  return promise;
+}
+
+function prepareCrowdTake(effect) {
+  if (crowdReady.has(effect) || crowdPending.has(effect)) return;
+  renderCrowdTake(effect)
+    .then((take) => crowdReady.set(effect, take))
+    .catch(() => {});
+}
+
+async function takeCrowd(effect) {
+  let take = crowdReady.get(effect);
+  if (take) {
+    crowdReady.delete(effect);
+  } else {
+    take = await (crowdPending.get(effect) || renderCrowdTake(effect));
+    crowdReady.delete(effect);
+  }
+  prepareCrowdTake(effect);
+  return take;
+}
+
+// Have one take of every crowd effect ready so the first press plays at once.
+setTimeout(() => CROWD_EFFECTS.forEach(prepareCrowdTake), 1500);
+
+async function playCrowdSfx(effect, vol) {
+  const take = await takeCrowd(effect);
+  if (!audioCtx) {
+    const url = URL.createObjectURL(new Blob([toWav(take)], { type: "audio/wav" }));
+    const audio = new Audio(url);
+    audio.volume = Math.min(1.0, Math.max(0.0, vol));
+    audio.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
+    await audio.play().catch(() => URL.revokeObjectURL(url));
+    return;
+  }
+  if (audioCtx.state === "suspended") {
+    await audioCtx.resume().catch(() => {});
+  }
+  const buffer = audioCtx.createBuffer(2, take.left.length, take.sampleRate);
+  buffer.copyToChannel(take.left, 0);
+  buffer.copyToChannel(take.right, 1);
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  const gainNode = audioCtx.createGain();
+  gainNode.gain.value = vol;
+  src.connect(gainNode);
+  gainNode.connect(masterGain || audioCtx.destination);
+  src.start(0);
+}
+
 async function playSfx(effect) {
+  if (isCrowdEffect(effect)) {
+    const vol = typeof lastAudioFx.sfx_volume === "number" ? lastAudioFx.sfx_volume : 1.0;
+    try {
+      await playCrowdSfx(effect, vol);
+    } catch {
+      // ignore render/playback errors
+    }
+    return;
+  }
   const sfxUrl = `/static/sfx/${encodeURIComponent(effect)}.mp3`;
   const vol = typeof lastAudioFx.sfx_volume === "number" ? lastAudioFx.sfx_volume : 1.0;
 
@@ -198,6 +306,10 @@ function handleSfxEvent(data) {
   } else {
     const toastMap = {
       applause: "👏 ปรบมือให้ผู้ร้อง!",
+      whistle: "😗 ผิวปากแซวกันทั้งฮอลล์!",
+      roar: "🙌 ผู้ชมโห่ร้องสนั่น!",
+      scream: "😍 แฟนคลับกรี๊ดลั่น!",
+      ovation: "🏟️ ทั้งฮอลล์ลุกขึ้นปรบมือ!",
       cheer: "🎉 เยี่ยมมาก! เสียงเชียร์สนั่นเวที!",
       drumroll: "🥁 กลองรัวเตรียมลุ้น!",
       horn: "📯 แตรปาร์ตี้!",
