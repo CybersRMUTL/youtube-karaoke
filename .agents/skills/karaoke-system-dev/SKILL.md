@@ -134,7 +134,9 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Settings dialog: cards for sound, EQ, picture, subtitles, lyrics search, ระบบ (yt-dlp version, update button, dot on ⚙ when old or waiting for restart). Rows are label left, control right in an equal-width column; one column on phones.
 - Crowd SFX (`static/crowd-sfx.js` + worker): applause synthesised per press as a few hundred clappers in hall reverb; whistle, roar, scream, ovation buttons with on-screen captions.
 - Guide vocal defaults to 50%.
-- Home page (`static/index.html`): three balanced cards, each ending with its link on the main address; card 3 is the guest `/join` QR.
+- Search box (Control and Join) takes a pasted YouTube link: `video_id_from_link` reads the id locally (exact host match: youtube.com, www., m., music., youtube-nocookie, youtu.be; watch?v=, shorts/, embed/, live/); title/channel from YouTube oEmbed via httpx, picture from i.ytimg.com, no yt-dlp call; result has `from_link: true` and duration 0 (row hides the empty length). Playlist links (`playlist?list=`) are not taken.
+- Search results are kept 10 minutes per (lowercased, space-squeezed query, mode), max 200, in `_search_cache`; empty results are not kept (may be YouTube refusing). Cached answers carry `cached: true`.
+- Home page (`static/index.html`): three balanced cards, each ending with its link on the main address; card 3 is the guest `/join` QR. One note row below: Chrome recommended (always), plus the Stage cert download and install steps (only when HTTPS is on).
 
 ### Static Files & Updates
 - `/static` is served with `Cache-Control: no-cache`; do not use `?v=` cache busting. The state snapshot carries `build` (SHA-1 of static html/js/css). `static/update-banner.js` (`handleServerHello`) shows a yellow "🔄 มีการอัปเดตระบบ" reload button on open tabs when the build changes. A stale `stage.js` once made a fixed bug look unfixed.
@@ -173,7 +175,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 112 tests as of 2026-12-13):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 130 tests as of 2026-12-13):
    ```bash
    .venv/bin/pytest -q
    ```

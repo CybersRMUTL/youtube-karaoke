@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from typing import Any, Callable
 
 import httpx
@@ -141,18 +142,115 @@ def _yt_search_sync(search_query: str, limit: int = 8) -> list[dict[str, Any]]:
     return items
 
 
-async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
-    """Search YouTube for songs.
+# A YouTube link pasted into the search box: the video's id is read from the link here,
+# without asking YouTube. Hosts are matched exactly, so "youtube.com.evil" is not one.
+_YT_HOSTS = {
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtube-nocookie.com", "www.youtube-nocookie.com",
+}
+_YT_PATH_ID = re.compile(r"^/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})(?:[/?#]|$)")
 
-    In 'auto' mode:
+
+def video_id_from_link(text: str) -> str | None:
+    """The video id in a YouTube link (watch?v=, youtu.be/, shorts/, embed/, live/, the
+    m. and music. sites, with &t= or &list= after it), or None if text isn't one."""
+    t = text.strip()
+    if not t or any(c.isspace() for c in t):
+        return None
+    if "://" not in t:
+        t = "https://" + t
+    try:
+        parts = urlsplit(t)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    vid: str | None = None
+    if host == "youtu.be":
+        vid = parts.path.lstrip("/").split("/")[0]
+    elif host in _YT_HOSTS:
+        if parts.path.rstrip("/") == "/watch":
+            vid = (parse_qs(parts.query).get("v") or [""])[0]
+        else:
+            m = _YT_PATH_ID.match(parts.path)
+            vid = m.group(1) if m else None
+    return vid if vid and VIDEO_ID_RE.match(vid) else None
+
+
+async def _song_from_link(video_id: str) -> dict[str, Any]:
+    """A search result for a pasted link. Title and channel come from YouTube's oEmbed
+    (a small page request, not the player that yt-dlp asks for); the picture from
+    i.ytimg.com. The length is known once the song is downloaded."""
+    title, channel = f"YouTube {video_id}", "YouTube"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(
+                "https://www.youtube.com/oembed",
+                params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            title = str(data.get("title") or title)
+            channel = str(data.get("author_name") or channel)
+    except (httpx.HTTPError, ValueError):
+        pass  # still offer the video: the link alone is enough to play it
+    return {
+        "video_id": video_id,
+        "title": title,
+        "channel": channel,
+        "duration": 0,
+        "duration_text": "",
+        "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        "is_karaoke": is_karaoke_video(title, channel),
+    }
+
+
+# Search results kept for a while: the same song is often searched again at a party,
+# and each search is one or two requests to YouTube.
+_SEARCH_CACHE_TTL_S = 600
+_SEARCH_CACHE_MAX = 200
+_search_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
+    """Search YouTube for songs, or take a pasted YouTube link as the one result.
+    Search results are kept for 10 minutes per (query, mode)."""
+    clean_query = query.strip()
+    if not clean_query:
+        return {"query": "", "mode": mode, "has_karaoke_match": False, "results": []}
+
+    linked = video_id_from_link(clean_query)
+    if linked:
+        song = await _song_from_link(linked)
+        return {
+            "query": clean_query,
+            "mode": mode,
+            "from_link": True,
+            "has_karaoke_match": song["is_karaoke"],
+            "results": [song],
+        }
+
+    key = (" ".join(clean_query.lower().split()), mode)
+    now = time.monotonic()
+    hit = _search_cache.get(key)
+    if hit and now - hit[0] < _SEARCH_CACHE_TTL_S:
+        return {**hit[1], "cached": True}
+    result = await _search_youtube(clean_query, mode)
+    if result["results"]:  # an empty answer may be YouTube refusing: ask again next time
+        for k in [k for k, (t, _r) in _search_cache.items() if now - t >= _SEARCH_CACHE_TTL_S]:
+            del _search_cache[k]
+        if len(_search_cache) >= _SEARCH_CACHE_MAX:
+            del _search_cache[min(_search_cache, key=lambda k: _search_cache[k][0])]
+        _search_cache[key] = (now, result)
+    return result
+
+
+async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
+    """In 'auto' mode:
       1. Searches '<query> karaoke' first.
       2. If karaoke-tagged results exist, returns them first, plus original results for fallback.
       3. If no karaoke-tagged results are found, falls back to '<query>' (original/MV)
          so the player can use sweeping subtitle lyrics.
     """
-    clean_query = query.strip()
-    if not clean_query:
-        return {"query": "", "mode": mode, "has_karaoke_match": False, "results": []}
 
     if mode == "karaoke":
         items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 10)

@@ -423,7 +423,7 @@ function buildSongRow(
   const title = document.createElement("div");
   title.className = "song-title";
   title.textContent = `${titlePrefix}${song.title}`;
-  title.title = `${song.title}\n${song.channel} • ${song.duration_text}`;
+  title.title = [song.title, [song.channel, song.duration_text].filter(Boolean).join(" • ")].join("\n");
 
   // Queue rows are tight: who asked for the song sits at the end of the title line and
   // the length on the thumbnail, so neither hides behind the row's buttons.
@@ -478,7 +478,7 @@ function buildSongRow(
   if (!showRequester) {
     const subText = document.createElement("span");
     subText.className = "song-subtext";
-    subText.textContent = `${song.channel} • ${song.duration_text}`;
+    subText.textContent = [song.channel, song.duration_text].filter(Boolean).join(" • ");
     meta.appendChild(subText);
   }
 
@@ -714,7 +714,9 @@ function renderSearchResults(data, { recheck = true } = {}) {
     return;
   }
 
-  searchStatus.textContent = data.has_karaoke_match
+  searchStatus.textContent = data.from_link
+    ? "คลิปจากลิงก์ที่วาง"
+    : data.has_karaoke_match
     ? `พบคลิปคาราโอเกะและตัวเลือกทั้งหมด ${results.length} รายการ`
     : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`;
 

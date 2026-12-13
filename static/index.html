@@ -144,6 +144,8 @@
       color: var(--text);
     }
     .cert-note[hidden] { display: none; }
+    .cert-note [hidden] { display: none; }
+    .cert-note > span + span:not([hidden])::before { content: "·"; margin-inline-end: 1rem; color: var(--muted); }
     .cert-dl {
       padding: 0.4rem 0.9rem;
       border-radius: 999px;
@@ -243,10 +245,11 @@
       </a>
     </div>
 
-    <section class="cert-note" id="cert-note" hidden>
-      <span><strong>เครื่องที่เป็นจอเวที (Stage) ต้องติดตั้งใบรับรองก่อนใช้งาน</strong></span>
-      <a class="cert-dl" id="cert-dl" href="/ca.crt" download>ดาวน์โหลดใบรับรอง (ca.crt)</a>
-      <details>
+    <section class="cert-note">
+      <span>แนะนำ <strong>Google Chrome</strong> (ระบบทดสอบกับ Chrome)</span>
+      <span class="cert-part" hidden><strong>เครื่องจอเวที (Stage) ต้องติดตั้งใบรับรองก่อนใช้งาน</strong></span>
+      <a class="cert-dl cert-part" id="cert-dl" href="/ca.crt" download hidden>ดาวน์โหลดใบรับรอง (ca.crt)</a>
+      <details class="cert-part" hidden>
         <summary>วิธีติดตั้ง</summary>
         <ol>
           <li><strong>Mac:</strong> ดับเบิลคลิกไฟล์ → Keychain "System" → เปิด Keychain Access ดับเบิลคลิก "YouTube Karaoke Local CA" → Trust → Always Trust</li>
@@ -269,7 +272,7 @@
         // HTTPS on: how to stop the browser's certificate warning on a device.
         if (d.https_port && d.ca_url) {
           document.getElementById("cert-dl").href = d.ca_url;
-          document.getElementById("cert-note").hidden = false;
+          document.querySelectorAll(".cert-part").forEach((el) => { el.hidden = false; });
         }
         document.getElementById("lan-control-url").textContent = d.control_url;
         document.getElementById("lan-join-url").textContent = d.join_url;
