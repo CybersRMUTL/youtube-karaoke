@@ -23,7 +23,7 @@
         🎉 เอฟเฟกต์
       </button>
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-settings">
-        ⚙ ตั้งค่าเสียง &amp; ซับ
+        ⚙ ตั้งค่า
       </button>
       <a href="/stage" target="_blank" rel="noopener" class="stage-link">เปิดหน้าจอ Stage ↗</a>
       <button type="button" class="btn-ghost danger" id="btn-logout">ออกจากระบบ</button>
@@ -253,56 +253,55 @@
     </div>
   </main>
 
-  <!-- Wide 2-Column Settings Dialog -->
+  <!-- Settings dialog: sound on the left; picture, subtitles and lyrics search on the right -->
   <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
     <div class="dialog-header">
-      <h2 id="settings-dialog-title">⚙ ตั้งค่าเสียง, Equalizer &amp; ซับไตเติล</h2>
+      <h2 id="settings-dialog-title">⚙ ตั้งค่า</h2>
       <form method="dialog">
         <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่างตั้งค่า">✕ ปิด</button>
       </form>
     </div>
 
     <div class="settings-modal-grid">
-      <!-- Left: Audio & EQ -->
-      <section class="modal-col" aria-label="ระบบเสียงและ EQ">
-        <h3>ระบบเสียง &amp; Equalizer</h3>
-        <div class="settings-stack">
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="volume-slider">ระดับเสียงหน้าเวที</label>
-            </div>
-            <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1">
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>
-              <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
-            </div>
-            <input type="range" id="vocal-strength" min="0.2" max="1" step="0.05" value="1">
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <span>เพิ่มความคมชัด &amp; ลด Noise</span>
-              <span class="setting-sub">ตัดเสียงฮัม/ซ่า และดันความใสสำหรับเพลงเก่า</span>
-            </div>
-            <button type="button" class="btn-toggle" id="btn-audio-enhance" aria-pressed="false">
-              ปิดอยู่
-            </button>
-          </div>
-
-          <div class="eq-panel">
-            <div class="eq-header">
-              <span>Equalizer (EQ)</span>
-              <div class="eq-presets" role="group" aria-label="EQ Templates">
-                <button type="button" class="preset-btn active" data-eq-preset="flat">ปกติ</button>
-                <button type="button" class="preset-btn" data-eq-preset="karaoke">คาราโอเกะ</button>
-                <button type="button" class="preset-btn" data-eq-preset="bass">เบสแน่น</button>
-                <button type="button" class="preset-btn" data-eq-preset="edm">เบสกระแทก (EDM)</button>
-                <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
-                <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
+      <div class="modal-col">
+        <section class="set-group" aria-labelledby="set-sound-title">
+          <h3 id="set-sound-title">เสียง</h3>
+          <div class="set-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="volume-slider">ระดับเสียงหน้าเวที</label>
               </div>
+              <input type="range" id="volume-slider" class="set-control" min="0" max="1" step="0.05" value="1">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>
+                <span class="setting-sub">ใช้เมื่อเปิด "ตัดเสียงร้อง"</span>
+              </div>
+              <input type="range" id="vocal-strength" class="set-control" min="0.2" max="1" step="0.05" value="1">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>เพิ่มความคมชัด &amp; ลด Noise</span>
+                <span class="setting-sub">ตัดเสียงฮัม/ซ่า ดันความใสให้เพลงเก่า</span>
+              </div>
+              <button type="button" class="btn-toggle set-control" id="btn-audio-enhance" aria-pressed="false">
+                ปิดอยู่
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-group" aria-labelledby="set-eq-title">
+          <h3 id="set-eq-title">Equalizer</h3>
+          <div class="set-card eq-panel">
+            <div class="eq-presets" role="group" aria-label="รูปแบบ EQ">
+              <button type="button" class="preset-btn active" data-eq-preset="flat">ปกติ</button>
+              <button type="button" class="preset-btn" data-eq-preset="karaoke">คาราโอเกะ</button>
+              <button type="button" class="preset-btn" data-eq-preset="bass">เบสแน่น</button>
+              <button type="button" class="preset-btn" data-eq-preset="edm">เบส EDM</button>
+              <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
+              <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
             </div>
             <div class="eq-bands">
               <div class="eq-band">
@@ -332,78 +331,84 @@
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <!-- Right: Subtitles & LRCLIB -->
-      <section class="modal-col" aria-label="ซับไตเติลและ LRCLIB">
-        <h3>ซับไตเติล &amp; เนื้อเพลง (LRCLIB)</h3>
-        <div class="settings-stack">
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="lyrics-mode">โหมดเนื้อเพลงวิ่ง (Subtitle)</label>
+      <div class="modal-col">
+        <section class="set-group" aria-labelledby="set-picture-title">
+          <h3 id="set-picture-title">ภาพ</h3>
+          <div class="set-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="video-quality">ความละเอียดภาพ</label>
+                <span class="setting-sub">เพลงในคิวที่ต่ำกว่านี้จะได้ภาพใหม่ระหว่างรอ · 2K/4K เครื่องหน้าเวทีต้องเล่น VP9 ได้</span>
+              </div>
+              <select id="video-quality" class="set-control">
+                <option value="720">720p</option>
+                <option value="1080">1080p Full HD</option>
+                <option value="1440">1440p 2K</option>
+                <option value="2160">2160p 4K</option>
+              </select>
             </div>
-            <select id="lyrics-mode">
-              <option value="auto">อัตโนมัติ (เปิดเมื่อไม่ใช่คลิปคาราโอเกะ)</option>
-              <option value="always">เปิดตลอด (ถ้ามีซับ)</option>
-              <option value="off">ปิด</option>
-            </select>
           </div>
+        </section>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="video-quality">ความละเอียดภาพ</label>
-              <small>เพลงที่โหลดไว้ต่ำกว่านี้จะได้ภาพใหม่ระหว่างรอคิว · 2K/4K ไฟล์ใหญ่ และเครื่องที่เปิดหน้าเวทีต้องเล่น VP9 ได้ลื่น</small>
+        <section class="set-group" aria-labelledby="set-subs-title">
+          <h3 id="set-subs-title">ซับไตเติล</h3>
+          <div class="set-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="lyrics-mode">แสดงเนื้อเพลงวิ่ง</label>
+                <span class="setting-sub">อัตโนมัติ = เปิดเมื่อไม่ใช่คลิปคาราโอเกะ</span>
+              </div>
+              <select id="lyrics-mode" class="set-control">
+                <option value="auto">อัตโนมัติ</option>
+                <option value="always">เปิดตลอด (ถ้ามีซับ)</option>
+                <option value="off">ปิด</option>
+              </select>
             </div>
-            <select id="video-quality">
-              <option value="720">720p</option>
-              <option value="1080">1080p (Full HD)</option>
-              <option value="1440">1440p (2K)</option>
-              <option value="2160">2160p (4K)</option>
-            </select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="foreign-lyrics">ภาษาซับของเพลงต่างชาติ</label>
-              <small>เพลงไทยแสดงซับภาษาไทยเสมอ</small>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="foreign-lyrics">ภาษาซับเพลงต่างชาติ</label>
+                <span class="setting-sub">เพลงไทยแสดงซับไทยเสมอ</span>
+              </div>
+              <select id="foreign-lyrics" class="set-control">
+                <option value="en">ภาษาอังกฤษ</option>
+                <option value="original">ภาษาต้นฉบับ</option>
+              </select>
             </div>
-            <select id="foreign-lyrics">
-              <option value="en">ภาษาอังกฤษ</option>
-              <option value="original">ภาษาต้นฉบับของเพลง</option>
-            </select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label for="duet-colors">แยกสีผู้ร้องในเพลงคู่</label>
-              <small>ชาย = ฟ้า, หญิง = ชมพู, ร้องพร้อมกัน = ม่วง (เมื่อเนื้อเพลงระบุ (ช) (ญ) (พร้อม))</small>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="duet-colors">แยกสีผู้ร้องเพลงคู่</label>
+                <span class="setting-sub">ชาย ฟ้า · หญิง ชมพู · พร้อมกัน ม่วง (เมื่อเนื้อเพลงระบุ)</span>
+              </div>
+              <select id="duet-colors" class="set-control">
+                <option value="on">เปิด</option>
+                <option value="off">ปิด</option>
+              </select>
             </div>
-            <select id="duet-colors">
-              <option value="on">เปิด</option>
-              <option value="off">ปิด</option>
-            </select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <span>จูนเวลาซับไตเติล</span>
-              <strong id="offset-readout" class="offset-val">0.0s</strong>
-            </div>
-            <div class="btn-group">
-              <button type="button" class="btn-secondary" id="btn-offset-minus">-0.5s</button>
-              <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
-              <button type="button" class="btn-primary" id="btn-tap-sync" title="กดเมื่อนักร้องเริ่มร้องคำแรกของเพลง">
+            <div class="setting-row offset-row">
+              <div class="setting-info">
+                <span>จูนเวลาซับ <strong id="offset-readout" class="offset-val">0.0s</strong></span>
+                <span class="setting-sub">ซับช้าหรือเร็วกว่าเสียงร้อง</span>
+              </div>
+              <div class="btn-group set-control">
+                <button type="button" class="btn-secondary" id="btn-offset-minus">−0.5s</button>
+                <button type="button" class="btn-secondary" id="btn-offset-plus">+0.5s</button>
+              </div>
+              <button type="button" class="btn-primary tap-sync" id="btn-tap-sync" title="กดเมื่อนักร้องเริ่มร้องคำแรกของเพลง">
                 ท่อนแรกเริ่มตรงนี้
               </button>
             </div>
           </div>
+        </section>
 
-          <div class="lrc-search-panel">
-            <div class="lrc-head">
-              <span>ค้นหาเนื้อเพลงตรงจังหวะ (LRCLIB)</span>
-              <span class="badge" id="lrc-source-badge">อัตโนมัติ</span>
-            </div>
+        <section class="set-group" aria-labelledby="set-lrc-title">
+          <div class="lrc-head">
+            <h3 id="set-lrc-title">ค้นหาเนื้อเพลง (LRCLIB)</h3>
+            <span class="badge" id="lrc-source-badge">อัตโนมัติ</span>
+          </div>
+          <div class="set-card lrc-search-panel">
             <div class="lrc-form">
               <label class="visually-hidden" for="lrc-search-input">ชื่อเพลงสำหรับค้นหา LRC</label>
               <input type="search" id="lrc-search-input" placeholder="พิมพ์ชื่อเพลง / ศิลปิน...">
@@ -411,8 +416,8 @@
             </div>
             <ul class="lrc-results" id="lrc-results" hidden></ul>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   </dialog>
 

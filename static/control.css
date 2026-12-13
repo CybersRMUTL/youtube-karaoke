@@ -1069,31 +1069,50 @@ input[type="range"] {
   color: var(--muted);
 }
 
-/* Settings Stack */
-.settings-stack {
+/* Settings dialog: groups of rows in one card each, like a settings app */
+.modal-col {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 1.1rem;
+  min-width: 0;
+}
+
+.set-group h3 {
+  margin: 0 0 0.45rem 0.2rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.set-card {
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .setting-row {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10.5rem;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.5rem 0.7rem;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  column-gap: 0.9rem;
+  row-gap: 0.55rem;
+  padding: 0.7rem 0.9rem;
+  min-height: 3.1rem;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--border);
 }
 
 .setting-info {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  font-size: 0.84rem;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.86rem;
   font-weight: 600;
+  line-height: 1.35;
 }
 
 .setting-sub {
@@ -1102,13 +1121,18 @@ input[type="range"] {
   color: var(--muted);
 }
 
+.set-control {
+  inline-size: 100%;
+  justify-self: end;
+}
+
 .offset-val {
+  margin-inline-start: 0.3rem;
   color: var(--accent-text);
-  font-size: 0.82rem;
 }
 
 .setting-row select {
-  padding: 0.3rem 0.55rem;
+  padding: 0.4rem 0.6rem;
   border-radius: 10px;
   border: 1px solid var(--accent-border);
   background: #ffffff;
@@ -1117,49 +1141,45 @@ input[type="range"] {
 }
 
 .btn-group {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 0.4rem;
+}
+
+.offset-row .tap-sync {
+  grid-column: 1 / -1;
+  inline-size: 100%;
 }
 
 /* Equalizer */
 .eq-panel {
-  padding: 0.65rem 0.7rem;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  padding: 0.8rem 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-}
-
-.eq-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--accent-text);
+  gap: 0.8rem;
 }
 
 .eq-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.28rem;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+}
+
+.eq-presets .preset-btn {
+  padding: 0.4rem 0.3rem;
 }
 
 .eq-bands {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.45rem;
 }
 
 .eq-band {
   display: grid;
   grid-template-columns: 46px 1fr 42px;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.6rem;
   font-size: 0.76rem;
   color: var(--muted);
 }
@@ -1167,28 +1187,35 @@ input[type="range"] {
 .eq-db {
   text-align: right;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--accent-text);
 }
 
 /* LRCLIB Search Panel */
 .lrc-search-panel {
-  padding: 0.65rem 0.7rem;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  padding: 0.8rem 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.55rem;
 }
 
 .lrc-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--accent-text);
+  gap: 0.3rem 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.lrc-head h3 {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+
+.lrc-head .badge {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 
 .lrc-form {
@@ -1303,7 +1330,7 @@ input[type="range"] {
 }
 
 .settings-dialog {
-  inline-size: min(94vw, 940px);
+  inline-size: min(94vw, 960px);
   max-block-size: 90dvh;
   margin: auto;
   padding: 0;
@@ -1348,14 +1375,11 @@ input[type="range"] {
   .settings-modal-grid {
     grid-template-columns: 1fr 1fr;
     align-items: start;
+    column-gap: 1.6rem;
   }
 }
 
-.modal-col h3 {
-  margin: 0 0 0.75rem;
-  font-size: 0.95rem;
-  color: var(--accent-text);
-}
+
 
 /* Playlists & Picker */
 .tabpanel {
@@ -1556,4 +1580,13 @@ input[type="range"] {
 .picker-row-meta {
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+@media (max-width: 460px) {
+  .setting-row {
+    grid-template-columns: 1fr;
+  }
+  .set-control {
+    justify-self: stretch;
+  }
 }
