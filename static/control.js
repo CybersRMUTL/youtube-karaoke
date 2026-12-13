@@ -140,6 +140,35 @@ themePickBtns.forEach((btn) => {
 });
 applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
 
+// Light / dark / follow the device. Remembered on this device only.
+const COLOR_MODES = {
+  auto: { icon: "🌓", label: "โหมดสี: ตามเครื่อง (กดเพื่อเปลี่ยนเป็นสว่าง)" },
+  light: { icon: "☀️", label: "โหมดสี: สว่าง (กดเพื่อเปลี่ยนเป็นมืด)" },
+  dark: { icon: "🌙", label: "โหมดสี: มืด (กดเพื่อให้ตามเครื่อง)" },
+};
+const colorModeBtn = document.getElementById("btn-color-mode");
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+let colorMode = localStorage.getItem("karaoke_color_mode") || "auto";
+
+function applyColorMode() {
+  if (!COLOR_MODES[colorMode]) colorMode = "auto";
+  const dark = colorMode === "dark" || (colorMode === "auto" && darkQuery.matches);
+  document.documentElement.dataset.dark = String(dark);
+  if (colorModeBtn) {
+    colorModeBtn.textContent = COLOR_MODES[colorMode].icon;
+    colorModeBtn.title = COLOR_MODES[colorMode].label;
+    colorModeBtn.setAttribute("aria-label", COLOR_MODES[colorMode].label);
+  }
+}
+
+colorModeBtn?.addEventListener("click", () => {
+  colorMode = { auto: "light", light: "dark", dark: "auto" }[colorMode] || "auto";
+  localStorage.setItem("karaoke_color_mode", colorMode);
+  applyColorMode();
+});
+darkQuery.addEventListener("change", applyColorMode);
+applyColorMode();
+
 const settingsDialog = document.getElementById("settings-dialog");
 const btnOpenSettings = document.getElementById("btn-open-settings");
 const btnOpenSettingsMob = document.getElementById("btn-open-settings-mob");

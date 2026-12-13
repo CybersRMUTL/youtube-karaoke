@@ -22,6 +22,14 @@
   --pink-text: #be185d;
   --danger: #e11d48;
   --target-size: 32px;
+  /* A chosen option is filled with the theme's deep colour, white text: unmistakable. */
+  --selected-bg: var(--accent-text);
+  --on-selected: #ffffff;
+  --field: #ffffff;
+  --glass: rgba(255, 255, 255, 0.92);
+  --sky-soft: #e0f2fe;
+  --sky-text: #0369a1;
+  --shadow: rgba(0, 0, 0, 0.06);
 }
 
 :root[data-theme="sky"] {
@@ -69,6 +77,36 @@
   --btn-grad: linear-gradient(135deg, #fb923c, #f472b6);
 }
 
+/* Dark mode: works with every colour theme above (it reads that theme's --accent).
+   data-dark is set by control.js from the ☀/☾ switch, or from the device when "auto". */
+:root[data-dark="true"] {
+  color-scheme: dark;
+  --bg-grad: linear-gradient(160deg, #15111a 0%, #1b1522 55%, #120f16 100%);
+  --panel: #1f1a25;
+  --surface: #2a2331;
+  --surface-hover: #362d3f;
+  --field: #17131c;
+  --glass: rgba(24, 19, 29, 0.9);
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #f3ecf2;
+  --muted: #b3a3b1;
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 45%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 55%, #ffffff);
+  --selected-bg: var(--accent);
+  --on-selected: #1a1020;
+  --mint-soft: rgba(16, 185, 129, 0.18);
+  --mint-text: #6ee7b7;
+  --peach-soft: rgba(249, 115, 22, 0.18);
+  --peach-text: #fdba74;
+  --pink-soft: rgba(236, 72, 153, 0.18);
+  --pink-text: #f9a8d4;
+  --sky-soft: rgba(14, 165, 233, 0.2);
+  --sky-text: #7dd3fc;
+  --danger: #fb7185;
+  --shadow: rgba(0, 0, 0, 0.35);
+}
+
 @media (pointer: coarse) {
   :root {
     --target-size: 44px;
@@ -110,7 +148,7 @@ body {
   flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--glass);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
 }
@@ -164,7 +202,7 @@ body {
   block-size: 20px;
   padding: 0;
   border-radius: 50%;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--panel);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
   cursor: pointer;
 }
@@ -175,8 +213,17 @@ body {
 .theme-dot[data-theme-pick="peach"] { background: #fdba74; }
 
 .theme-dot.active {
-  box-shadow: 0 0 0 2px var(--accent-strong);
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text);
   transform: scale(1.12);
+}
+
+.mode-btn {
+  min-block-size: 28px;
+  inline-size: 28px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 0.95rem;
+  line-height: 1;
 }
 
 .nav-link,
@@ -194,8 +241,8 @@ body {
 }
 
 .stage-link {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--sky-soft);
+  color: var(--sky-text);
 }
 
 /* Mobile View Switcher */
@@ -204,7 +251,7 @@ body {
   grid-template-columns: repeat(3, 1fr);
   gap: 0.35rem;
   padding: 0.5rem 1rem;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--glass);
   border-bottom: 1px solid var(--border);
 }
 
@@ -218,9 +265,10 @@ body {
 }
 
 .mob-tab.active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  border-color: var(--accent-border);
+  background: var(--selected-bg);
+  color: var(--on-selected);
+  border-color: var(--selected-bg);
+  font-weight: 800;
 }
 
 /* Main Layout */
@@ -335,7 +383,7 @@ body {
   padding: 0.45rem 0.85rem;
   border-radius: 12px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
 }
 
@@ -427,10 +475,24 @@ button.is-popped {
   color: var(--danger);
 }
 
-.btn-toggle.active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
+/* Chosen options: solid theme colour + white text (dark text in dark mode), and a check
+   mark on preset buttons, so what is selected is clear at a glance and without colour. */
+.btn-toggle.active,
+.preset-btn.active,
+.eq-profile.active .eq-profile-use,
+.btn-toggle.active:hover:not(:disabled),
+.preset-btn.active:hover:not(:disabled) {
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+  color: var(--on-selected);
+  font-weight: 800;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--selected-bg) 35%, transparent);
+}
+.preset-btn.active::before {
+  content: "✓ ";
+}
+.eq-profile.active .eq-profile-del {
+  border-color: var(--selected-bg);
 }
 
 .icon-btn {
@@ -963,11 +1025,7 @@ input[type="range"] {
   padding: 0.28rem 0.65rem;
 }
 
-.preset-btn.active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
-}
+
 
 .key-fine {
   display: inline-flex;
@@ -1088,10 +1146,11 @@ input[type="range"] {
 }
 
 .deck-tab.active {
-  background: #ffffff;
-  color: var(--accent-text);
-  border-color: var(--accent-border);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  background: var(--selected-bg);
+  color: var(--on-selected);
+  border-color: var(--selected-bg);
+  font-weight: 800;
+  box-shadow: 0 2px 6px var(--shadow);
 }
 
 .tabpanel[hidden] {
@@ -1137,7 +1196,7 @@ input[type="range"] {
   margin-bottom: 0.6rem;
   border-radius: 12px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
   font-size: 0.86rem;
   flex-shrink: 0;
@@ -1232,7 +1291,7 @@ input[type="range"] {
   padding: 0.4rem 0.6rem;
   border-radius: 10px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
   font-size: 0.82rem;
 }
@@ -1378,7 +1437,7 @@ input[type="range"] {
   padding: 0.35rem 0.7rem;
   border-radius: 10px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
   font-size: 0.84rem;
 }
@@ -1405,7 +1464,7 @@ input[type="range"] {
   gap: 0.5rem;
   padding: 0.4rem 0.55rem;
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--field);
   border: 1px solid var(--border);
   font-size: 0.8rem;
 }
@@ -1707,7 +1766,7 @@ input[type="range"] {
   padding: 0.4rem 0.6rem;
   border-radius: 10px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
   font-size: 0.86rem;
   text-align: end;
@@ -1743,7 +1802,7 @@ input[type="range"] {
   padding: 0.45rem 0.6rem;
   border-radius: 12px;
   border: 1px solid var(--accent-border);
-  background: #ffffff;
+  background: var(--field);
   color: var(--text);
   font-size: 0.82rem;
 }
