@@ -56,6 +56,8 @@ from app.youtube_service import (
     get_video_height,
     is_upgrading,
     set_video_height,
+    set_picture_upgrades,
+    get_picture_upgrades,
     upgrade_picture,
     wants_sharper_picture,
     downloads_backing_off,
@@ -169,7 +171,8 @@ class ForeignLyricsPayload(BaseModel):
 
 
 class VideoQualityPayload(BaseModel):
-    height: int
+    height: int | None = None
+    upgrades: bool | None = None  # sharper picture for songs already downloaded lower
 
 
 class ListenModePayload(BaseModel):
@@ -1051,11 +1054,15 @@ async def api_auto_score_settings(payload: AutoScorePayload) -> dict[str, Any]:
 @app.post("/api/video-quality", dependencies=[Depends(require_host)])
 async def api_video_quality(payload: VideoQualityPayload) -> dict[str, Any]:
     """Picture quality for downloads: 720, 1080, 1440 (2K) or 2160 (4K). Songs in line
-    already downloaded lower get a sharper picture in the background."""
-    if payload.height not in VIDEO_HEIGHTS:
-        raise HTTPException(status_code=400, detail=f"height must be one of {list(VIDEO_HEIGHTS)}")
-    if payload.height != get_video_height():
-        set_video_height(payload.height)
+    already downloaded lower get a sharper picture in the background, unless the host
+    turned that off (upgrades=false)."""
+    if payload.height is not None:
+        if payload.height not in VIDEO_HEIGHTS:
+            raise HTTPException(status_code=400, detail=f"height must be one of {list(VIDEO_HEIGHTS)}")
+        if payload.height != get_video_height():
+            set_video_height(payload.height)
+    if payload.upgrades is not None and payload.upgrades != get_picture_upgrades():
+        set_picture_upgrades(payload.upgrades)
     snap = state.snapshot()
     await state.broadcast(snap)
     return snap

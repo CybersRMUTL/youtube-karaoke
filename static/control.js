@@ -46,6 +46,7 @@ const btnToggleAutoScore = document.getElementById("btn-toggle-auto-score");
 const lyricsMode = document.getElementById("lyrics-mode");
 const foreignLyrics = document.getElementById("foreign-lyrics");
 const videoQuality = document.getElementById("video-quality");
+const pictureUpgrades = document.getElementById("picture-upgrades");
 const duetColors = document.getElementById("duet-colors");
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
@@ -351,6 +352,9 @@ function renderState(st) {
 
   if (videoQuality && st.video_height && document.activeElement !== videoQuality) {
     videoQuality.value = String(st.video_height);
+  }
+  if (pictureUpgrades && typeof st.picture_upgrades === "boolean" && document.activeElement !== pictureUpgrades) {
+    pictureUpgrades.value = st.picture_upgrades ? "on" : "off";
   }
   if (foreignLyrics && st.foreign_lyrics && document.activeElement !== foreignLyrics) {
     foreignLyrics.value = st.foreign_lyrics;
@@ -899,6 +903,10 @@ duetColors?.addEventListener("change", () => {
 
 videoQuality?.addEventListener("change", () => {
   postJson("/api/video-quality", { height: Number(videoQuality.value) });
+});
+
+pictureUpgrades?.addEventListener("change", () => {
+  postJson("/api/video-quality", { upgrades: pictureUpgrades.value === "on" });
 });
 
 foreignLyrics?.addEventListener("change", () => {

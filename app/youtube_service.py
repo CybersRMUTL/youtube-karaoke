@@ -307,15 +307,34 @@ def set_video_height(height: int) -> None:
     if height not in VIDEO_HEIGHTS:
         raise ValueError(f"video height must be one of {VIDEO_HEIGHTS}")
     _video_height = height
+    _save_setting("video_height", height)
+
+
+def _save_setting(key: str, value: Any) -> None:
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         data = _read_settings()
-        data["video_height"] = height
+        data[key] = value
         tmp = _SETTINGS_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, _SETTINGS_PATH)
     except OSError as exc:
-        print(f"[Settings] could not save the video quality: {exc}", flush=True)
+        print(f"[Settings] could not save {key}: {exc}", flush=True)
+
+
+# Songs already downloaded below the chosen quality get a sharper picture in the
+# background. The host can turn this off: every upgrade is another YouTube download.
+_picture_upgrades = _read_settings().get("picture_upgrades", True) is not False
+
+
+def get_picture_upgrades() -> bool:
+    return _picture_upgrades
+
+
+def set_picture_upgrades(enabled: bool) -> None:
+    global _picture_upgrades
+    _picture_upgrades = bool(enabled)
+    _save_setting("picture_upgrades", _picture_upgrades)
 
 
 def _video_only_format(h: int) -> str:
@@ -426,7 +445,7 @@ def is_upgrading(video_id: str | None = None) -> bool:
 def wants_sharper_picture(video_id: str) -> bool:
     """Downloaded below the chosen quality, and YouTube may have better (not yet found
     to have nothing better at this quality)."""
-    if video_id in _upgrading or not is_media_cached(video_id):
+    if not _picture_upgrades or video_id in _upgrading or not is_media_cached(video_id):
         return False
     if time.monotonic() < _upgrade_retry_at.get(video_id, 0.0):
         return False

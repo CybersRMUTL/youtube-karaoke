@@ -1,3 +1,4 @@
+import json
 """Integration tests for FastAPI routes, Host auth, queue, audio FX, and WebSocket sync."""
 
 import pytest
@@ -1124,3 +1125,23 @@ def test_host_sees_whether_ytdlp_is_the_newest(monkeypatch):
     monkeypatch.setattr(yv, "installed_version", lambda: "2099.1.1")  # updated on disk
     st = host.get("/api/system/ytdlp").json()
     assert not st["outdated"] and st["restart_needed"]
+
+
+def test_host_turns_off_sharper_pictures_for_songs_already_downloaded(tmp_path, monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ys, "_picture_upgrades", True)
+    monkeypatch.setattr(ys, "_video_height", 1080)
+    monkeypatch.setattr(ys, "is_media_cached", lambda _v: True)
+    monkeypatch.setattr(ys, "cached_video_height", lambda _v: 360)
+    monkeypatch.setattr(ys, "_read_sidecar", lambda _v: {})
+    assert ys.wants_sharper_picture("oldsong0001")
+    assert TestClient(app).post("/api/video-quality", json={"upgrades": False}).status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    snap = host.post("/api/video-quality", json={"upgrades": False}).json()
+    assert snap["picture_upgrades"] is False and snap["video_height"] == 1080
+    assert not ys.wants_sharper_picture("oldsong0001")
+    assert json.loads((tmp_path / "settings.json").read_text())["picture_upgrades"] is False
+    assert host.post("/api/video-quality", json={"upgrades": True}).json()["picture_upgrades"] is True
