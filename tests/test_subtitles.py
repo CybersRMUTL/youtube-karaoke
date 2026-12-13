@@ -815,3 +815,15 @@ def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypa
     r = asyncio.run(ys._fetch_subtitles_uncached("fullchorus1"))
     assert len(r["lines"]) == 25
     assert checked == [20, 25]  # the 15-line one could not have beaten the first
+
+
+def test_videos_are_downloaded_sharp_not_as_youtubes_360p_single_file(monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.delenv("KARAOKE_VIDEO_HEIGHT", raising=False)
+    fmt = ys._video_format()
+    first = fmt.split("/")[0]
+    assert first == "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
+    assert fmt.index("best[ext=mp4][vcodec!=none][acodec!=none]") > fmt.index("bestvideo[height<=1080]+bestaudio")
+    monkeypatch.setenv("KARAOKE_VIDEO_HEIGHT", "720")
+    assert ys._video_format().startswith("bestvideo[height<=720]")

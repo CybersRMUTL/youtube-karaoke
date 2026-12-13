@@ -302,6 +302,7 @@ function renderState(st) {
   }
 
   subtitleStatus = st.subtitle_status || {};
+  prepStatus = st.prep_status || {};
   renderQueue(st.queue || []);
   if (lastSearchData) {
     renderSearchResults(lastSearchData);
@@ -433,7 +434,7 @@ function buildSongRow(
   }
   meta.appendChild(badge);
 
-  const sb = showRequester ? subtitleBadge(song) : lyricsBadge ? searchLyricsBadge(song) : null;
+  const sb = lyricsBadge ? searchLyricsBadge(song) : null;
   if (sb) meta.appendChild(sb);
 
   if (!showRequester) {
@@ -452,6 +453,7 @@ function buildSongRow(
   bottom.append(meta, actionBox);
 
   info.append(titleLine, bottom);
+  if (showRequester) info.appendChild(prepLine(song));
 
   li.append(thumb, info);
   return li;
@@ -473,13 +475,6 @@ function makeButton({ text, className = "", ariaLabel = "", disabled = false, on
 
 // video_id -> what subtitles the server found ("synced" | "lrc" | "yt" | "auto" | "none").
 let subtitleStatus = {};
-const SUBTITLE_BADGES = {
-  synced: { text: "ซับ ✓ ตรงเสียง", cls: "badge" },
-  lrc: { text: "มีซับ", cls: "badge" },
-  yt: { text: "มีซับ (YouTube)", cls: "badge" },
-  auto: { text: "ซับอัตโนมัติ", cls: "badge sub" },
-  none: { text: "ไม่มีซับ", cls: "badge nosub" },
-};
 
 // Search results: video_id -> lyric status from /api/lyrics/check.
 const searchLyrics = {};
@@ -522,14 +517,88 @@ function searchLyricsBadge(song) {
   return el;
 }
 
-function subtitleBadge(song) {
-  // Karaoke-version videos carry their own lyrics on screen.
-  if (song.is_karaoke) return null;
-  const info = SUBTITLE_BADGES[subtitleStatus[song.video_id]];
-  const el = document.createElement("span");
-  el.className = info ? info.cls : "badge pending";
-  el.textContent = info ? info.text : "เช็กซับ…";
-  return el;
+// video_id -> what the server is doing to get the song ready (app/main.py _prep_step).
+let prepStatus = {};
+const SUB_READY_TEXT = {
+  synced: "ซับตรงเสียง",
+  lrc: "มีซับ (ยังไม่ตรงเสียง)",
+  yt: "ซับจาก YouTube",
+  auto: "ซับอัตโนมัติ",
+  none: "ไม่มีซับ",
+};
+const PREP_STEPS = ["ดาวน์โหลด", "แยกเสียง", "ฟังเสียงร้อง", "หาเนื้อเพลง"];
+
+function waitText(sec) {
+  return sec >= 90 ? `${Math.round(sec / 60)} นาที` : `${Math.max(1, sec)} วินาที`;
+}
+
+// One line under a queue row: the step in progress (with chunks done while separating),
+// or, once everything is ready, what lyrics the song has.
+function prepLine(song) {
+  const p = prepStatus[song.video_id];
+  const line = document.createElement("div");
+  line.className = "song-prep";
+  const text = document.createElement("span");
+  text.className = "prep-text";
+  let step = -1;
+  let pct = null;
+  let cls = "";
+  if (!p) {
+    text.textContent = "รอสถานะ…";
+  } else if (p.step === "later") {
+    text.textContent = "รอเตรียม (เริ่มเมื่อใกล้ถึงคิว)";
+  } else if (p.step === "download") {
+    step = 0;
+    text.textContent = "กำลังดาวน์โหลดคลิป…";
+  } else if (p.step === "retry") {
+    step = 0;
+    cls = "warn";
+    text.textContent = `YouTube ยังไม่ให้โหลด จะลองใหม่ในอีก ${waitText(p.wait || 0)}`;
+  } else if (p.step === "separate") {
+    step = 1;
+    if (p.total) {
+      pct = Math.round((100 * p.done) / p.total);
+      text.textContent = `กำลังแยกเสียงร้อง/ดนตรี ${p.done}/${p.total} ช่วง`;
+    } else {
+      text.textContent = "รอแยกเสียงร้อง/ดนตรี…";
+    }
+  } else if (p.step === "listen") {
+    step = 2;
+    text.textContent = "กำลังฟังเสียงร้องเพื่อจับเวลาซับ…";
+  } else if (p.step === "lyrics") {
+    step = 3;
+    text.textContent = "กำลังหาและตรวจเนื้อเพลง…";
+  } else {
+    cls = "done";
+    const sub = song.is_karaoke ? "" : SUB_READY_TEXT[subtitleStatus[song.video_id]];
+    text.textContent = sub ? `✓ พร้อมร้อง · ${sub}` : "✓ พร้อมร้อง";
+    if (subtitleStatus[song.video_id] === "none") cls = "done nosub";
+  }
+  if (cls) line.className += ` ${cls}`;
+  if (step >= 0) {
+    const dots = document.createElement("span");
+    dots.className = "prep-steps";
+    dots.setAttribute("aria-hidden", "true");
+    const steps = song.is_karaoke ? PREP_STEPS.slice(0, 1) : PREP_STEPS;
+    steps.forEach((name, i) => {
+      const d = document.createElement("i");
+      d.className = i < step ? "past" : i === step ? "now" : "";
+      d.title = name;
+      dots.appendChild(d);
+    });
+    line.appendChild(dots);
+    text.title = `ขั้นที่ ${step + 1} จาก ${steps.length}: ${PREP_STEPS[step]}`;
+  }
+  line.appendChild(text);
+  if (pct !== null) {
+    const bar = document.createElement("span");
+    bar.className = "prep-bar";
+    const fill = document.createElement("span");
+    fill.style.width = `${pct}%`;
+    bar.appendChild(fill);
+    line.appendChild(bar);
+  }
+  return line;
 }
 
 function renderQueue(queue) {

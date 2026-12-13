@@ -85,6 +85,8 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build
 
 **CPU อย่างเดียว:** ใช้ได้ทุกฟีเจอร์แต่ช้ากว่า การแยกเสียงบน CPU ช้ากว่า CoreML ราว 2.6 เท่า (วัดบน M4) เพลงยังเริ่มเล่นได้เร็วเพราะช่วงแรกสั้น แต่การเตรียมเพลงถัดไปในคิวนานขึ้น
 
+**ความคมชัดของภาพ:** ระบบดาวน์โหลดภาพสูงสุด 1080p (H.264) แยกกับเสียง แล้วรวมเป็น MP4 ไฟล์ใหญ่ขึ้นราว 3–4 เท่าจาก 360p แคช 10 GB จึงเก็บได้ราว 150 เพลง ลดเหลือ 720p ได้ด้วย `KARAOKE_VIDEO_HEIGHT=720` หรือเพิ่มพื้นที่แคชด้วย `KARAOKE_CACHE_GB`
+
 ปรับเองได้ด้วย `KARAOKE_AI_WORKERS` (จำนวนช่วงที่แยกเสียงพร้อมกัน 1–4) และ `KARAOKE_ALIGN_DEVICE=cpu|cuda|mps`
 
 **Windows:** สคริปต์ `scripts/karaoke` ใช้ได้เฉพาะ Mac/Linux บน Windows ให้สั่ง `.venv\Scripts\uvicorn app.main:app --host 0.0.0.0 --port 8000` เอง และต้องมี `ffmpeg` กับ `node` ใน `PATH`

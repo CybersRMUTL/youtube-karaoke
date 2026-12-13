@@ -46,6 +46,7 @@ from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
+    download_state,
     downloads_backing_off,
     ensure_media_cached,
     is_downloading,
@@ -586,6 +587,57 @@ def _prepare_playlist_song() -> None:
         return
 
 
+def _prep_step(song: dict[str, Any], position: int) -> dict[str, Any]:
+    """What is being done to get a room song ready, for its queue row: download,
+    separate vocals (chunks done of all), listen to the singing, check its lyrics, ready.
+    position: 0 for the song playing (or first in line), 1 for the next, ..."""
+    vid = song["video_id"]
+    karaoke = bool(song.get("is_karaoke"))
+    dl = download_state(vid)
+    if dl is not None:
+        kind, wait = dl
+        if kind == "waiting" and position > _READY_AHEAD:
+            return {"step": "later"}  # prepared when it comes within the next few
+        return {"step": "download" if kind != "retry" else "retry", "wait": wait}
+    if karaoke:
+        return {"step": "ready"}
+    if not state.listen_mode and is_ai_available():
+        manifest = load_manifest(vid)
+        if not (manifest and manifest.get("complete")):
+            chunks = (manifest or {}).get("chunks") or []
+            if not chunks and position > _READY_AHEAD:
+                return {"step": "later"}
+            return {
+                "step": "separate",
+                "done": sum(1 for c in chunks if c.get("done")),
+                "total": len(chunks),
+            }
+        if lyric_align_service.is_available() and not lyric_align_service.get_emissions_path(vid).exists():
+            return {"step": "listen"}
+    if vid not in state.subtitle_status:
+        return {"step": "lyrics"}
+    return {"step": "ready"}
+
+
+def _room_prep() -> dict[str, dict[str, Any]]:
+    songs = ([state.current_song] if state.current_song else []) + list(state.queue)
+    out: dict[str, dict[str, Any]] = {}
+    for i, song in enumerate(songs):
+        if song["video_id"] not in out:
+            try:
+                out[song["video_id"]] = _prep_step(song, i)
+            except Exception:
+                pass
+    return out
+
+
+async def _update_room_prep() -> None:
+    prep = _room_prep()
+    if prep != state.prep_status:
+        state.prep_status = prep
+        await state.broadcast()
+
+
 async def _keep_room_ready() -> None:
     """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
     whether each song in the room has subtitles, so the queue can show it."""
@@ -596,6 +648,10 @@ async def _keep_room_ready() -> None:
             _prepare_upcoming()
         except Exception as exc:
             print(f"[Queue] preparing upcoming songs failed: {exc}", flush=True)
+        try:
+            await _update_room_prep()
+        except Exception as exc:
+            print(f"[Queue] preparation status failed: {exc}", flush=True)
         todo = [
             v
             for v in state.room_video_ids()

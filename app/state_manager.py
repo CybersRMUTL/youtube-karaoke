@@ -56,6 +56,8 @@ class KaraokeStateManager:
         self.listen_mode: bool = False
         # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
         self.subtitle_status: dict[str, str] = {}
+        # video_id -> what is being done to get it ready (main._prep_step), for the queue.
+        self.prep_status: dict[str, dict[str, Any]] = {}
         # video_id -> "lrc" | "none" from the quick search-result check: shown until the
         # full check (subtitle_status) has an answer, so an added song doesn't go blank.
         self.subtitle_hint: dict[str, str] = {}
@@ -94,6 +96,7 @@ class KaraokeStateManager:
             "foreign_lyrics": get_foreign_lyrics_mode(),
             "listen_mode": self.listen_mode,
             "subtitle_status": self._subtitle_status_for_room(),
+            "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},
         }
 
     def room_video_ids(self) -> list[str]:

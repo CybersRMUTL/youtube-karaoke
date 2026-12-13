@@ -260,18 +260,33 @@ def _remember_song_language(video_id: str, info: dict[str, Any]) -> None:
     la.set_video_language(video_id, "th" if song_is_thai(info) else "en")
 
 
+def _video_format() -> str:
+    """yt-dlp format: picture and sound as separate streams, merged into one MP4.
+
+    The single-file formats YouTube still offers stop at 360p, so asking for one first
+    gave every song a 360p picture. H.264 (avc1) comes first because every browser plays
+    it; KARAOKE_VIDEO_HEIGHT caps the height (default 1080, e.g. 720 to save disk).
+    """
+    try:
+        h = int(os.environ.get("KARAOKE_VIDEO_HEIGHT", "") or 1080)
+    except ValueError:
+        h = 1080
+    h = max(360, min(h, 2160))
+    return (
+        f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={h}]+bestaudio/"
+        "best[ext=mp4][vcodec!=none][acodec!=none]/"
+        "best"
+    )
+
+
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp_tpl = str(CACHE_DIR / f"{video_id}.part.%(ext)s")
     ydl_opts = {
         **_base_ydl_opts(),
-        "format": (
-            "best[ext=mp4][vcodec!=none][acodec!=none]/"
-            "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
-            "bestvideo[height<=720]+bestaudio/"
-            "bestvideo+bestaudio/"
-            "best"
-        ),
+        "format": _video_format(),
         "merge_output_format": "mp4",
         "outtmpl": tmp_tpl,
         "overwrites": True,
@@ -281,11 +296,13 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
         ydl.download([url])
 
     # Move downloaded file to final .mp4 path
-    candidates = list(CACHE_DIR.glob(f"{video_id}.part.*"))
+    merged = CACHE_DIR / f"{video_id}.part.mp4"
+    candidates = [merged] if merged.exists() else list(CACHE_DIR.glob(f"{video_id}.part.*"))
     if not candidates:
         raise RuntimeError(f"Download produced no file for {video_id}")
-    downloaded = candidates[0]
-    downloaded.replace(dest_path)
+    candidates[0].replace(dest_path)
+    for leftover in CACHE_DIR.glob(f"{video_id}.part.*"):  # a separate stream left behind
+        leftover.unlink(missing_ok=True)
 
     prune_cache(keep_also={video_id})
 
@@ -372,6 +389,21 @@ def downloads_backing_off() -> bool:
     whether we are a bot, so this is no time to fetch more."""
     now = time.monotonic()
     return any(retry_at > now for _n, retry_at in _prefetch_failures.values())
+
+
+def download_state(video_id: str) -> tuple[str, int] | None:
+    """Where a song's download stands, for the queue: None once it is downloaded;
+    ("downloading", 0); ("retry", seconds) after a failed try (YouTube may be asking
+    whether we are a bot); ("waiting", 0) when no download has started."""
+    if is_media_cached(video_id):
+        return None
+    lock = _download_locks.get(video_id)
+    if video_id in _prefetching or (lock is not None and lock.locked()):
+        return ("downloading", 0)
+    failed = _prefetch_failures.get(video_id)
+    if failed:
+        return ("retry", max(0, int(failed[1] - time.monotonic())))
+    return ("waiting", 0)
 
 
 def is_media_cached(video_id: str) -> bool:

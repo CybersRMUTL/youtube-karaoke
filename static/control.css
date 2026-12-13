@@ -595,6 +595,83 @@ button.is-popped {
   line-height: 1.1;
 }
 
+/* Queue row: what is being done to get the song ready. */
+.song-prep {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-inline-size: 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.song-prep .prep-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}
+
+.song-prep.done {
+  color: var(--mint-text);
+  font-weight: 700;
+}
+
+.song-prep.done.nosub,
+.song-prep.warn {
+  color: var(--danger);
+}
+
+.prep-steps {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.prep-steps i {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0.45;
+}
+
+.prep-steps i.past {
+  background: currentColor;
+}
+
+.prep-steps i.now {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  opacity: 1;
+  animation: prep-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes prep-pulse {
+  50% { opacity: 0.35; }
+}
+
+.prep-bar {
+  flex: 0 1 90px;
+  min-inline-size: 40px;
+  block-size: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.prep-bar span {
+  display: block;
+  block-size: 100%;
+  background: var(--accent-strong);
+  transition: width 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prep-steps i.now { animation: none; }
+  .prep-bar span { transition: none; }
+}
+
 .badge {
   display: inline-block;
   white-space: nowrap;

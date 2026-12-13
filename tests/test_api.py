@@ -945,3 +945,44 @@ def test_two_workers_separate_different_chunks_and_finish_once(monkeypatch, tmp_
     assert sorted(i for i, _s in seen) == [0, 1, 2, 3, 4]  # each chunk exactly once
     assert {s for _i, s in seen} == {0, 1} and running["max"] == 2  # really two at once
     assert ready == ["songsong001"]  # finished once
+
+
+def test_queue_rows_say_what_is_being_done_to_get_each_song_ready(monkeypatch, tmp_path):
+    """Download, separate (chunks done of all), listen, check lyrics, ready: one step per
+    room song in the state the pages get. Songs far down wait until they come near."""
+    downloads = {"dl000000001": ("downloading", 0), "retry000001": ("retry", 170)}
+    manifests = {
+        "sep00000001": {"complete": False, "chunks": [{"done": True}, {"done": False}, {"done": False}]},
+        "lis00000001": {"complete": True, "chunks": []},
+        "lyr00000001": {"complete": True, "chunks": []},
+        "rdy00000001": {"complete": True, "chunks": []},
+    }
+    heard = {"lyr00000001", "rdy00000001"}
+    monkeypatch.setattr(app_main, "download_state", lambda v: downloads.get(v, None if v in manifests or v == "kar00000001" else ("waiting", 0)))
+    monkeypatch.setattr(app_main, "load_manifest", lambda v: manifests.get(v))
+    monkeypatch.setattr(app_main, "is_ai_available", lambda: True)
+    monkeypatch.setattr(app_main.lyric_align_service, "is_available", lambda: True)
+    monkeypatch.setattr(
+        app_main.lyric_align_service, "get_emissions_path",
+        lambda v: type("P", (), {"exists": lambda self, v=v: v in heard})(),
+    )
+    _reset_state()
+    state.listen_mode = False
+    ids = ["dl000000001", "retry000001", "sep00000001", "lis00000001", "lyr00000001",
+           "rdy00000001", "kar00000001", "far00000001"]
+    state.queue = [{"video_id": v, "title": v, "is_karaoke": v == "kar00000001"} for v in ids]
+    state.subtitle_status["rdy00000001"] = "synced"
+    prep = app_main._room_prep()
+    assert prep["dl000000001"] == {"step": "download", "wait": 0}
+    assert prep["retry000001"] == {"step": "retry", "wait": 170}
+    assert prep["sep00000001"] == {"step": "separate", "done": 1, "total": 3}
+    assert prep["lis00000001"] == {"step": "listen"}
+    assert prep["lyr00000001"] == {"step": "lyrics"}
+    assert prep["rdy00000001"] == {"step": "ready"}
+    assert prep["kar00000001"] == {"step": "ready"}  # karaoke clips: downloaded is ready
+    assert prep["far00000001"] == {"step": "later"}
+    state.prep_status = prep
+    assert state.snapshot()["prep_status"]["sep00000001"]["done"] == 1
+    state.subtitle_status.pop("rdy00000001", None)
+    state.prep_status = {}
+    _reset_state()
