@@ -312,16 +312,30 @@ def is_media_cached(video_id: str) -> bool:
     return p.exists() and p.stat().st_size > 0
 
 
+_PREFETCH_RETRY_S = (15, 60, 180, 600)  # wait before retrying a failed download
+_prefetch_failures: dict[str, tuple[int, float]] = {}  # video_id -> (failures, retry at)
+
+
 def prefetch_media(video_id: str) -> None:
-    """Fire-and-forget background prefetch for queued songs (once at a time per song)."""
+    """Fire-and-forget background prefetch for queued songs (once at a time per song).
+    After a failure (YouTube's "confirm you're not a bot", a network error) the song waits
+    longer each time before the next try: retrying every couple of seconds is exactly
+    what gets the room flagged as a bot."""
     if video_id in _prefetching:
+        return
+    failed = _prefetch_failures.get(video_id)
+    if failed and time.monotonic() < failed[1]:
         return
 
     async def _run() -> None:
         try:
             await ensure_media_cached(video_id)
+            _prefetch_failures.pop(video_id, None)
         except Exception as exc:
-            print(f"[Prefetch] {video_id} failed: {exc}", flush=True)
+            n = (_prefetch_failures.get(video_id, (0, 0.0))[0]) + 1
+            wait = _PREFETCH_RETRY_S[min(n, len(_PREFETCH_RETRY_S)) - 1]
+            _prefetch_failures[video_id] = (n, time.monotonic() + wait)
+            print(f"[Prefetch] {video_id} failed (try {n}, next in {wait}s): {exc}", flush=True)
         finally:
             _prefetching.discard(video_id)
 

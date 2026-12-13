@@ -569,3 +569,28 @@ def test_song_language_decides_lyrics_script():
         assert ys.lyrics_script_for({"title": "ใจ - ศิลปิน"}) == "thai"
     finally:
         ys.set_foreign_lyrics_mode("en")
+
+
+def test_failed_prefetch_waits_before_retrying(monkeypatch):
+    from app import youtube_service as ys
+
+    calls = []
+
+    async def failing(video_id):
+        calls.append(video_id)
+        raise RuntimeError("Sign in to confirm you're not a bot")
+
+    monkeypatch.setattr(ys, "ensure_media_cached", failing)
+    ys._prefetch_failures.clear()
+
+    async def run():
+        ys.prefetch_media("botcheck001")
+        await asyncio.sleep(0.05)
+        for _ in range(5):  # the room watcher asks again every couple of seconds
+            ys.prefetch_media("botcheck001")
+            await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    assert calls == ["botcheck001"]
+    assert ys._prefetch_failures["botcheck001"][0] == 1
+    ys._prefetch_failures.clear()
