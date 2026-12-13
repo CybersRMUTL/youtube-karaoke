@@ -106,7 +106,8 @@ def remove_ai_cache(video_id: str) -> None:
     shutil.rmtree(get_ai_dir(video_id), ignore_errors=True)
     get_vocal_map_path(video_id).unlink(missing_ok=True)
     get_fine_vocal_path(video_id).unlink(missing_ok=True)
-    (CACHE_DIR / f"{video_id}.ctc.npy").unlink(missing_ok=True)  # lyric alignment emissions
+    for p in CACHE_DIR.glob(f"{video_id}.ctc*.npy"):  # lyric alignment emissions (per language)
+        p.unlink(missing_ok=True)
     (CACHE_DIR / f"{video_id}.inst.mp3").unlink(missing_ok=True)  # legacy whole-song output
 
 

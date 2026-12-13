@@ -14,7 +14,7 @@ BLANK = VOCAB["[PAD]"]
 
 @pytest.fixture(autouse=True)
 def _small_vocab(monkeypatch):
-    monkeypatch.setattr(la, "get_vocab", lambda: VOCAB)
+    monkeypatch.setattr(la, "get_vocab", lambda lang="th": VOCAB)
 
 
 def _emissions(total_frames, sung):

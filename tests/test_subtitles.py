@@ -700,3 +700,17 @@ def test_hard_songs_keep_only_found_lines_that_agree_and_use_the_nearest_repeat(
         (40500, 0), (43500, 1), (46400, 2), (92100, 4), (95000, 5), (100800, 7),
     ]
 
+
+
+def test_lyrics_that_cant_be_checked_by_ear_need_the_videos_artist():
+    from app.youtube_service import _lrc_artist_confirmed
+
+    topic = {"title": "Ding Dong", "channel": "Anan Anwar - Topic", "artist": "Anan Anwar",
+             "tags": ["Anan Anwar", "อนัน อันวา", "Ding Dong"]}
+    assert not _lrc_artist_confirmed({"artist_name": "Amarion", "artist_score": 0}, topic)
+    assert _lrc_artist_confirmed({"artist_name": "อนัน อันวา", "artist_score": 0}, topic)
+    # Artist only in the title ("Song : Artist") or in the tags, under another spelling.
+    mv = {"title": "SHA-LA-LA-LA : Pookie [Official MV]", "channel": "RSMUSIC-X",
+          "tags": ["Pookie", "ปุ๊กกี้"]}
+    assert _lrc_artist_confirmed({"artist_name": "ปุ๊กกี้ ปริศนา พรายแสง", "artist_score": 0}, mv)
+    assert _lrc_artist_confirmed({"artist_name": "Pookie", "artist_score": 0}, {"title": "X : Pookie"})

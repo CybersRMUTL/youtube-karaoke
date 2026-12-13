@@ -15,6 +15,7 @@ import httpx
 import yt_dlp
 
 from app.lyrics_service import (
+    _artist_match_score,
     align_lines_to_vocals,
     compute_auto_offset_ms,
     get_lrclib_by_id,
@@ -247,7 +248,15 @@ async def get_video_info(video_id: str) -> dict[str, Any]:
 
     info = await asyncio.to_thread(_extract_info_sync, video_id)
     _info_cache[video_id] = (now, info)
+    _remember_song_language(video_id, info)
     return info
+
+
+def _remember_song_language(video_id: str, info: dict[str, Any]) -> None:
+    """Thai songs are listened to with the Thai model, every other song the English one."""
+    from app import lyric_align_service as la
+
+    la.set_video_language(video_id, "th" if song_is_thai(info) else "en")
 
 
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
@@ -466,6 +475,22 @@ def song_is_thai(info: dict[str, Any]) -> bool:
     if get_original_language(info) == "th":
         return True
     return len(description_lyric_lines(info.get("description") or "")) >= 6
+
+
+def _artist_hints(info: dict[str, Any]) -> list[str]:
+    """Who this video could be by: channel, YouTube Music's artist fields, tags, and the
+    pieces of the title ("Song : Artist", "Artist - Song")."""
+    hints = [info.get(k) or "" for k in ("channel", "uploader", "artist", "creator")]
+    hints += list(info.get("artists") or [])
+    hints += [t for t in (info.get("tags") or [])[:20] if isinstance(t, str)]
+    hints += re.split(r"\s*[-–—:|]\s+|\s+[-–—:|]\s*", info.get("title") or "")
+    return [h for h in hints if h and h.strip()]
+
+
+def _lrc_artist_confirmed(candidate: dict[str, Any], info: dict[str, Any]) -> bool:
+    if candidate.get("artist_score", 0) >= 0.75:
+        return True
+    return _artist_match_score(_artist_hints(info), "", candidate.get("artist_name") or "") >= 0.75
 
 
 def lyrics_script_for(info: dict[str, Any]) -> str | None:
@@ -1101,6 +1126,12 @@ async def _fetch_subtitles_uncached(
                 if status == "no_match":
                     rejected.append(f"{best['track_name']} — {best['artist_name']}")
                     continue
+            if status in ("not_thai", "unverified") and not _lrc_artist_confirmed(best, info):
+                # Can't listen to check these lyrics (not Thai, or no audio yet), so the
+                # artist must be this video's: a bare title like "Ding Dong" also finds
+                # other artists' songs of that name.
+                rejected.append(f"{best['track_name']} — {best['artist_name']} (artist)")
+                continue
             r = rank.get(status, 4)
             if lrc_pick is None or r < lrc_pick[0]:
                 lrc_pick = (r, best, lines)

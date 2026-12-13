@@ -23,6 +23,9 @@ from typing import Any
 from app.youtube_service import CACHE_DIR, validate_video_id
 
 MODEL_NAME = "airesearch/wav2vec2-large-xlsr-53-th"
+# One listening model per language the room sings in. Thai songs use the Thai model; any
+# other song the English one (both are wav2vec2-large-xlsr-53, so they hear alike).
+MODELS = {"th": MODEL_NAME, "en": "jonatasgrosman/wav2vec2-large-xlsr-53-english"}
 MODEL_SR = 16000
 FRAME_MS = 20  # wav2vec2 output hop (320 samples at 16 kHz)
 _WINDOW_S = 30
@@ -60,9 +63,20 @@ _model_lock = threading.Lock()
 # transformers' lazy imports break when two threads import it for the first time at once
 # (e.g. Stage and Control asking for subtitles together), so all imports go through this.
 _import_lock = threading.Lock()
-_model: Any = None
-_vocab: dict[str, int] | None = None
+_models: dict[str, Any] = {}
+_vocabs: dict[str, dict[str, int]] = {}
 _device = "cpu"
+_video_lang: dict[str, str] = {}  # video_id -> "th" / "en", from the song's language
+
+
+def set_video_language(video_id: str, lang: str) -> None:
+    """Which model listens to this song (set when its info is read)."""
+    if lang in MODELS:
+        _video_lang[video_id] = lang
+
+
+def language_of(video_id: str) -> str:
+    return _video_lang.get(video_id, "th")
 
 
 def is_available() -> bool:
@@ -71,48 +85,53 @@ def is_available() -> bool:
     return all(importlib.util.find_spec(m) for m in ("torch", "transformers", "scipy"))
 
 
-def get_emissions_path(video_id: str) -> Path:
+def get_emissions_path(video_id: str, lang: str | None = None) -> Path:
     validate_video_id(video_id)
-    return CACHE_DIR / f"{video_id}.ctc.npy"
+    lang = lang or language_of(video_id)
+    return CACHE_DIR / (f"{video_id}.ctc.npy" if lang == "th" else f"{video_id}.ctc-{lang}.npy")
 
 
 def remove_alignment_cache(video_id: str) -> None:
-    get_emissions_path(video_id).unlink(missing_ok=True)
-    _partial.pop(video_id, None)
+    for lang in MODELS:
+        get_emissions_path(video_id, lang).unlink(missing_ok=True)
+        _partial.pop((video_id, lang), None)
 
 
-def _load_model() -> tuple[Any, dict[str, int]]:
-    global _model, _vocab, _device
+def _load_model(lang: str = "th") -> tuple[Any, dict[str, int]]:
+    global _device
     with _model_lock:
-        if _model is None:
+        if lang not in _models:
             with _import_lock:
                 import torch
                 from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2ForCTC
 
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
             _device = "mps" if torch.backends.mps.is_available() else "cpu"
-            model = Wav2Vec2ForCTC.from_pretrained(MODEL_NAME).eval()
+            model = Wav2Vec2ForCTC.from_pretrained(MODELS[lang]).eval()
             if _device == "mps":
                 model = model.half()
-            _model = model.to(_device)
-            _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
-        return _model, _vocab  # type: ignore[return-value]
+            _models[lang] = model.to(_device)
+            _vocabs[lang] = Wav2Vec2CTCTokenizer.from_pretrained(MODELS[lang]).get_vocab()
+        return _models[lang], _vocabs[lang]
 
 
-def get_vocab() -> dict[str, int]:
+def get_vocab(lang: str = "th") -> dict[str, int]:
     """Model vocabulary (character -> index), from the tokenizer files only."""
-    global _vocab
-    if _vocab is None:
+    if lang not in _vocabs:
         with _import_lock:
-            if _vocab is None:
+            if lang not in _vocabs:
                 from transformers import Wav2Vec2CTCTokenizer
 
-                _vocab = Wav2Vec2CTCTokenizer.from_pretrained(MODEL_NAME).get_vocab()
-    return _vocab
+                _vocabs[lang] = Wav2Vec2CTCTokenizer.from_pretrained(MODELS[lang]).get_vocab()
+    return _vocabs[lang]
+
+
+def _blank_of(vocab: dict[str, int]) -> int | None:
+    return vocab.get("[PAD]", vocab.get("<pad>"))
 
 
 _RESAMPLE_MARGIN_S = 1  # resampling a partial vocal differs from the full one near its end
-_partial: dict[str, dict[str, Any]] = {}  # video_id -> emissions computed so far
+_partial: dict[tuple[str, str], dict[str, Any]] = {}  # (video_id, lang) -> emissions so far
 _partial_lock = threading.Lock()
 
 
@@ -122,7 +141,7 @@ def warm_up() -> None:
         _load_model()
 
 
-def compute_emissions(video_id: str) -> bool:
+def compute_emissions(video_id: str, lang: str | None = None) -> bool:
     """Run the CTC model over the song's vocal stem and cache log-probs. Blocking (thread).
     True once the whole song's emissions are saved; while the song is still being
     separated it listens to the part that is ready and returns False (call again)."""
@@ -132,7 +151,8 @@ def compute_emissions(video_id: str) -> bool:
 
     from app.ai_vocal_service import SAMPLE_RATE, load_vocal_prefix
 
-    path = get_emissions_path(video_id)
+    lang = lang or language_of(video_id)
+    path = get_emissions_path(video_id, lang)
     if path.exists():
         return True
     mono, complete = load_vocal_prefix(video_id)
@@ -140,15 +160,15 @@ def compute_emissions(video_id: str) -> bool:
         return False
     with _partial_lock:
         started = time.monotonic()
-        model, _vocab_map = _load_model()
+        model, _vocab_map = _load_model(lang)
         x = resample_poly(mono, MODEL_SR // 100, SAMPLE_RATE // 100).astype(np.float32)
         hop = MODEL_SR * FRAME_MS // 1000
         win, ctx = _WINDOW_S * MODEL_SR, _CONTEXT_S * MODEL_SR
         # Windows already listened to are kept, so each call only does the new part. The
         # windows are the same as for the finished song, and so are the results.
-        st = _partial.get(video_id)
+        st = _partial.get((video_id, lang))
         if st is None or (complete and st["seen"] > len(x)):
-            st = _partial[video_id] = {"pos": 0, "parts": [], "seen": 0, "secs": 0.0}
+            st = _partial[(video_id, lang)] = {"pos": 0, "parts": [], "seen": 0, "secs": 0.0}
         usable = len(x) if complete else len(x) - _RESAMPLE_MARGIN_S * MODEL_SR
         dtype = next(model.parameters()).dtype
         with torch.inference_mode():
@@ -174,9 +194,9 @@ def compute_emissions(video_id: str) -> bool:
         tmp = path.with_suffix(".tmp.npy")
         np.save(tmp, emissions)
         os.replace(tmp, path)
-        _partial.pop(video_id, None)
+        _partial.pop((video_id, lang), None)
         print(
-            f"[Lyric Align] {video_id}: {len(emissions)} frames, "
+            f"[Lyric Align] {video_id} ({lang}): {len(emissions)} frames, "
             f"{time.monotonic() - started:.1f}s after separation "
             f"({st['secs']:.1f}s listening in all) on {_device}",
             flush=True,
@@ -184,10 +204,10 @@ def compute_emissions(video_id: str) -> bool:
         return True
 
 
-def load_emissions(video_id: str):
+def load_emissions(video_id: str, lang: str | None = None):
     import numpy as np
 
-    path = get_emissions_path(video_id)
+    path = get_emissions_path(video_id, lang)
     if not path.exists():
         return None
     try:
@@ -252,8 +272,8 @@ def _line_tokens(text: str, vocab: dict[str, int]) -> tuple[list[int], list[int]
             depth += 1
         elif ch in ")]":
             depth = max(0, depth - 1)
-        elif depth == 0 and ch in vocab and ch not in ("|", " "):
-            toks.append(vocab[ch])
+        elif depth == 0 and ch.lower() in vocab and ch not in ("|", " "):
+            toks.append(vocab[ch.lower()])  # the English model's letters are lowercase
             pos.append(ci)
     return toks, pos
 
@@ -373,27 +393,31 @@ def _split_joined_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def align_lines_ctc(
-    lines: list[dict[str, Any]], emissions
+    lines: list[dict[str, Any]], emissions, lang: str = "th"
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
-    result, _status = align_with_status(lines, emissions)
+    result, _status = align_with_status(lines, emissions, lang)
     return result
 
 
 _align_cache: dict[tuple, tuple[Any, str]] = {}
 
 
-def align_for_video(video_id: str, lines: list[dict[str, Any]], emissions=None):
+def align_for_video(
+    video_id: str, lines: list[dict[str, Any]], emissions=None, lang: str | None = None
+):
     """align_with_status, cached per (video, lyric lines): subtitle building may ask twice
-    (lyric verification, then timing)."""
-    key = (video_id, tuple((ln.get("text") or "", ln.get("start_ms")) for ln in lines))
+    (lyric verification, then timing). lang: the model that listened (default: the
+    song's language)."""
+    lang = lang or language_of(video_id)
+    key = (video_id, lang, tuple((ln.get("text") or "", ln.get("start_ms")) for ln in lines))
     if key not in _align_cache:
         if emissions is None:
-            emissions = load_emissions(video_id)
+            emissions = load_emissions(video_id, lang)
         if emissions is None:
             return None, "no_audio"
         if len(_align_cache) > 64:
             _align_cache.clear()
-        _align_cache[key] = align_with_status(lines, emissions)
+        _align_cache[key] = align_with_status(lines, emissions, lang)
     return _align_cache[key]
 
 
@@ -417,7 +441,7 @@ def _no_fit_status(E, blank: int, vocab: dict[str, int], chains, found: int, tha
 
 
 def align_with_status(
-    lines: list[dict[str, Any]], emissions
+    lines: list[dict[str, Any]], emissions, lang: str = "th"
 ) -> tuple[tuple[list[dict[str, Any]], dict[str, Any]] | None, str]:
     """Like align_lines_ctc, plus why: "ok"; "partial" (timed from fewer lines that agree
     with each other); "not_thai" (can't judge these lyrics); "weak"
@@ -436,8 +460,8 @@ def align_with_status(
     """
     import numpy as np
 
-    vocab = get_vocab()
-    blank = vocab.get("[PAD]")
+    vocab = get_vocab(lang)
+    blank = _blank_of(vocab)
     if blank is None or not lines or emissions is None or len(emissions) < 50:
         return None, "not_thai"
     lines = _split_joined_lines(lines)
@@ -643,6 +667,15 @@ def align_with_status(
     def shift_of(ln: dict[str, Any]) -> int:
         return ln["start_ms"] - lines[ln["lrc_index"]]["start_ms"]
 
+    # A first match that comes later in the file than the line found after it, at a very
+    # different offset, is a word that fit by chance (a spoken intro, a skit): it must not
+    # pull the lines before it into the intro.
+    while (
+        len(out) >= 2
+        and out[0]["lrc_index"] > out[1]["lrc_index"]
+        and abs(shift_of(out[0]) - shift_of(out[1])) > ANCHOR_SHIFT_TOL_MS
+    ):
+        out.pop(0)
     if out:
         for li in range(0, out[0]["lrc_index"]):  # before the first found line
             if lines[li]["start_ms"] + shift_of(out[0]) < 0:
