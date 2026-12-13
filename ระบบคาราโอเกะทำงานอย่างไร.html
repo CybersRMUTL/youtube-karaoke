@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ระบบคาราโอเกะทำงานอย่างไร</title>
+<meta name="claude:search" content="Explainer of a YouTube karaoke system: architecture diagram, flowcharts of a song request and of how lyrics are chosen and timed, written in Thai. Shows phones, host control and stage screen talking to a server that downloads videos up to 4K, separates vocals with AI and times lyrics by listening, what the host control page offers, how built-in HTTPS lets a stage screen on another machine shift the key, and which machines it runs on (Mac, Nvidia GPU, CPU only). White page with pink accents, like a technical overview or system walkthrough.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root,:root[data-theme=light],:root[data-theme=dark]{color-scheme:light;--bg:#ffffff;--ink:#1b1216;--mute:#6b5a62;--hot:#d6246e;--soft:#f7f6f6;--line:#e6e1e3;--panel:#ffffff;--ok:#0f7a55}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.65 Anuphan,"Noto Sans Thai",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:var(--bg);color:var(--ink);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(32px,5vw,50px);line-height:1.1;margin:0 0 10px;font-weight:700}
+header p{max-width:62ch;margin:0;font-size:18px;color:var(--mute)}
+header h1 span{color:var(--hot)}
+nav{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:18px}
+nav a{color:var(--hot);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.15;margin:0 0 8px}
+h3{font-size:19px;margin:0 0 4px}
+p{max-width:68ch}
+.lead{color:var(--mute);margin-top:0}
+figure{margin:22px 0 0}
+.fig{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+svg{display:block;width:100%;height:auto;min-width:640px;color:var(--ink);font-family:Anuphan,"Noto Sans Thai",sans-serif}
+figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:80ch}
+.alt{background:var(--soft)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:20px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card p{margin:6px 0 0;color:var(--mute);font-size:15.5px}
+ol.steps{list-style:none;padding:0;margin:22px 0 0;counter-reset:s;display:grid;gap:12px}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;align-items:start;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+ol.steps li::before{content:counter(s);width:44px;height:44px;border-radius:50%;background:var(--hot);color:#fff;display:grid;place-items:center;font-weight:700;font-size:18px}
+ol.steps p{margin:4px 0 0;color:var(--mute);font-size:15.5px}
+.who{display:inline-block;font-size:13px;font-weight:600;color:var(--hot);margin-left:6px}
+.bars{display:grid;gap:10px;margin-top:20px;max-width:900px}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:12px;align-items:center}
+.bar span{font-size:15px}
+.track{background:var(--line);border-radius:6px;height:30px;position:relative}
+.fill{height:100%;border-radius:6px;background:var(--hot);display:flex;align-items:center;padding-inline:8px;color:#fff;font-size:14px;font-weight:600;white-space:nowrap}
+.fill.lite{background:var(--mute)}
+.note{font-size:14px;color:var(--mute);margin-top:10px}
+table{border-collapse:collapse;width:100%;margin-top:18px;font-size:15.5px}
+th,td{text-align:start;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700}
+.scroll{overflow-x:auto}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;font-weight:600}.bar{grid-template-columns:minmax(0,1fr)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap">
+  <h1>ระบบคาราโอเกะของเราทำงานอย่างไร</h1>
+  <p>ใครก็ขอเพลงจาก YouTube ได้ด้วยมือถือ เครื่อง server ดาวน์โหลดคลิป ใช้ AI ตัดเสียงร้องออกให้เหลือแต่ดนตรี แล้วฟังเสียงนักร้องเพื่อวางเนื้อเพลงให้ขึ้นตรงจังหวะทีละตัวอักษร ทั้งหมดเตรียมไว้ล่วงหน้าก่อนถึงคิว</p>
+  <nav class="scroll">
+   <a href="#overview">ภาพรวม</a><a href="#song">เส้นทางของหนึ่งเพลง</a><a href="#lyrics">เลือกเนื้อเพลง</a><a href="#timing">จับเวลาเนื้อเพลง</a><a href="#stage">บนจอเวที</a><a href="#control">หน้า Control</a><a href="#https">HTTPS</a><a href="#prep">เตรียมล่วงหน้า</a><a href="#speed">ใช้เวลาเท่าไร</a><a href="#hw">เครื่องที่ใช้ได้</a>
+  </nav>
+ </div>
+</header>
+
+<section class="band" id="overview">
+ <div class="wrap">
+  <h2>สามหน้าจอ คุยกับ server ตัวเดียว</h2>
+  <p class="lead">server อยู่ตรงกลาง เก็บคิวและทำงานหนักทั้งหมด หน้าจอทุกจอแค่ส่งคำสั่งและแสดงผล</p>
+  <figure>
+   <div class="fig">
+   <svg viewBox="0 0 980 470" role="img" aria-label="แผนภาพภาพรวม: มือถือแขก หน้า Control และหน้า Stage เชื่อมกับ server ซึ่งเชื่อมต่อ YouTube และ LRCLIB">
+    <defs>
+     <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+     <marker id="a1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#d6246e"/></marker>
+    </defs>
+    <g font-size="14" fill="currentColor">
+     <!-- devices -->
+     <rect x="20" y="40" width="190" height="78" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="72" text-anchor="middle" font-weight="700" font-size="15">มือถือแขก</text>
+     <text x="115" y="96" text-anchor="middle" opacity=".7">สแกน QR → หน้า /join</text>
+
+     <rect x="20" y="186" width="190" height="78" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="218" text-anchor="middle" font-weight="700" font-size="15">หน้า Control</text>
+     <text x="115" y="242" text-anchor="middle" opacity=".7">ของ host ต้องใส่ PIN</text>
+
+     <rect x="20" y="332" width="190" height="96" rx="12" fill="none" stroke="#d6246e" stroke-width="2.5"/>
+     <text x="115" y="364" text-anchor="middle" font-weight="700" font-size="15">หน้า Stage</text>
+     <text x="115" y="388" text-anchor="middle" opacity=".7">จอใหญ่ + ลำโพง</text>
+     <text x="115" y="410" text-anchor="middle" opacity=".7">localhost หรือ HTTPS :8443</text>
+
+     <!-- server -->
+     <rect x="330" y="20" width="400" height="430" rx="16" fill="none" stroke="currentColor" stroke-width="2"/>
+     <text x="530" y="50" text-anchor="middle" font-weight="700" font-size="16">Server บนเครื่องนี้ · HTTP :8000 + HTTPS :8443</text>
+     <g>
+      <rect x="352" y="68" width="356" height="52" rx="9" fill="#d6246e" fill-opacity=".12" stroke="#d6246e"/>
+      <text x="530" y="91" text-anchor="middle">คิวเพลงและสถานะห้อง (ในหน่วยความจำ)</text>
+      <text x="530" y="110" text-anchor="middle" font-size="13" opacity=".7">การตั้งค่า เพลย์ลิสต์ และเพลงที่เคยเล่น เก็บบนดิสก์</text>
+      <rect x="352" y="134" width="170" height="60" rx="9" fill="none" stroke="currentColor"/>
+      <text x="437" y="160" text-anchor="middle" font-weight="600">ดาวน์โหลดภาพ+เสียง</text>
+      <text x="437" y="180" text-anchor="middle" opacity=".7">yt-dlp ภาพถึง 4K</text>
+      <rect x="538" y="134" width="170" height="60" rx="9" fill="none" stroke="currentColor"/>
+      <text x="623" y="160" text-anchor="middle" font-weight="600">แยกเสียงร้อง/ดนตรี</text>
+      <text x="623" y="180" text-anchor="middle" opacity=".7">AI บน GPU หรือ CPU</text>
+      <rect x="352" y="208" width="170" height="60" rx="9" fill="none" stroke="currentColor"/>
+      <text x="437" y="234" text-anchor="middle" font-weight="600">ฟังเสียงร้อง</text>
+      <text x="437" y="254" text-anchor="middle" opacity=".7">โมเดลไทย / อังกฤษ</text>
+      <rect x="538" y="208" width="170" height="60" rx="9" fill="none" stroke="currentColor"/>
+      <text x="623" y="234" text-anchor="middle" font-weight="600">เลือก+จับเวลาเนื้อเพลง</text>
+      <text x="623" y="254" text-anchor="middle" opacity=".7">ทีละตัวอักษร</text>
+      <rect x="352" y="282" width="356" height="52" rx="9" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+      <text x="530" y="313" text-anchor="middle">แคชบนดิสก์ เริ่มต้น 20 GB ปรับได้ (ราว 130 เพลงที่ 1080p)</text>
+      <rect x="352" y="348" width="356" height="84" rx="9" fill="none" stroke="currentColor"/>
+      <text x="530" y="376" text-anchor="middle" font-weight="600">ผู้ดูแลเบื้องหลัง (ทุก 2 วินาที)</text>
+      <text x="530" y="398" text-anchor="middle" opacity=".7">เตรียม 3 เพลงถัดไป · ภาพคมขึ้นให้ 6 เพลงในคิว</text>
+      <text x="530" y="418" text-anchor="middle" opacity=".7">ว่างเมื่อไร เตรียมเพลงในเพลย์ลิสต์</text>
+     </g>
+
+     <!-- external -->
+     <rect x="820" y="110" width="140" height="70" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="890" y="140" text-anchor="middle" font-weight="700" font-size="15">YouTube</text>
+     <text x="890" y="162" text-anchor="middle" opacity=".7">คลิป + ข้อมูล</text>
+     <rect x="820" y="240" width="140" height="70" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="890" y="270" text-anchor="middle" font-weight="700" font-size="15">LRCLIB</text>
+     <text x="890" y="292" text-anchor="middle" opacity=".7">คลังเนื้อเพลง</text>
+
+     <!-- arrows -->
+     <line x1="210" y1="79" x2="328" y2="92" stroke="currentColor" stroke-width="1.5" marker-end="url(#a1)"/>
+     <text x="262" y="72" text-anchor="middle" font-size="13">ขอเพลง</text>
+     <line x1="210" y1="225" x2="328" y2="110" stroke="currentColor" stroke-width="1.5" marker-end="url(#a1)"/>
+     <text x="250" y="178" text-anchor="middle" font-size="13">สั่งเล่น / จัดคิว</text>
+     <line x1="328" y1="370" x2="212" y2="370" stroke="#d6246e" stroke-width="2" marker-end="url(#a1h)"/>
+     <text x="270" y="360" text-anchor="middle" font-size="13">สถานะสด</text>
+     <text x="270" y="390" text-anchor="middle" font-size="12" opacity=".7">(WebSocket)</text>
+     <line x1="212" y1="414" x2="328" y2="414" stroke="currentColor" stroke-width="1.5" marker-end="url(#a1)"/>
+     <text x="270" y="438" text-anchor="middle" font-size="12" opacity=".7">ขอวิดีโอ ดนตรี ซับ</text>
+     <line x1="732" y1="160" x2="818" y2="148" stroke="currentColor" stroke-width="1.5" marker-end="url(#a1)"/>
+     <text x="775" y="140" text-anchor="middle" font-size="13">ดาวน์โหลด</text>
+     <line x1="732" y1="238" x2="818" y2="268" stroke="currentColor" stroke-width="1.5" marker-end="url(#a1)"/>
+     <text x="772" y="236" text-anchor="middle" font-size="13">ค้นเนื้อ</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>มือถือแขกและหน้า Control ส่งคำสั่งเข้า server ส่วนหน้า Stage รับสถานะสดทาง WebSocket แล้วดึงวิดีโอ ดนตรี และซับจาก server มาเล่นเอง มีแค่ server เท่านั้นที่ติดต่อ YouTube และ LRCLIB</figcaption>
+  </figure>
+
+  <div class="grid">
+   <div class="card"><h3>มือถือแขก</h3><p>สแกน QR บนจอหรือหน้าแรก ค้นเพลง แล้วกดขอ เพลงจะต่อท้ายคิวพร้อมชื่อคนขอ host ปิดการขอเพลงของแขกได้</p></div>
+   <div class="card"><h3>หน้า Control</h3><p>ของ host ใช้ PIN เข้า จัดลำดับคิว เล่นหรือข้าม ปรับคีย์ เปิดปิดเสียงร้องนำ กดเอฟเฟกต์เสียง เห็นว่าแต่ละเพลงเตรียมถึงขั้นไหน แจ้งเนื้อเพลงผิด เลือกความคมชัดภาพ และจัดการพื้นที่เก็บเพลง มีทั้งโหมดสว่างและโหมดมืด</p></div>
+   <div class="card"><h3>หน้า Stage</h3><p>เปิดบนเครื่องที่ต่อจอและลำโพง เล่นวิดีโอพร้อมดนตรีที่ตัดเสียงร้องแล้ว และแสดงเนื้อเพลงที่ไฮไลท์ตามจังหวะ เครื่องเดียวกับ server เปิดผ่าน localhost เครื่องอื่นเปิดผ่าน HTTPS พอร์ต 8443 จึงจะปรับคีย์ได้</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="song">
+ <div class="wrap">
+  <h2>จากกดขอเพลง ถึงร้องบนเวที</h2>
+  <p class="lead">ทุกขั้นหลังกดขอทำอัตโนมัติในเบื้องหลัง ขณะที่เพลงอื่นกำลังเล่นอยู่</p>
+  <ol class="steps">
+   <li><div><h3>ค้นและขอเพลง <span class="who">แขกหรือ host</span></h3><p>ค้นจาก YouTube แล้วระบบเช็คล่วงหน้าว่ามีเนื้อเพลงไหม ในผลค้นหาจึงเห็นป้าย "มีเนื้อเพลง" ตั้งแต่ก่อนกดขอ</p></div></li>
+   <li><div><h3>ดาวน์โหลดคลิป <span class="who">server</span></h3><p>ใช้ yt-dlp โหลดภาพกับเสียงแยกกันแล้วรวมเป็น MP4 ไฟล์เดียว ได้ภาพตามที่เลือก (720p, 1080p, 2K หรือ 4K ค่าเริ่มต้น 1080p) หน้า Stage จึงเล่นลื่นและไม่ติดลิงก์หมดอายุ งานเบื้องหลังโหลดทีละเพลง เว้นระยะแบบสุ่มเพื่อไม่ให้ดูเป็นบอท: ห่างกัน 4–9 วินาที ถ้าชั่วโมงที่ผ่านมาโหลดไปแล้ว 25 เพลงขึ้นไป เว้นเป็น 1–2.5 นาที และในการโหลดแต่ละครั้งพักระหว่างคำขอ 0.5–1.5 วินาที เพลงที่ต้องเล่นทันทีไม่ต้องรอ ถ้า YouTube ถามว่าเป็นบอทไหม ระบบรอนานขึ้นทีละขั้น (ราว 15 วินาที, 1, 3, 10 นาที สุ่มบวกลบ 30%) ก่อนลองใหม่</p></div></li>
+   <li><div><h3>แยกเสียงร้องออกจากดนตรี <span class="who">AI</span></h3><p>ตัดเพลงเป็นช่วงสั้น (10, 20 แล้ว 30 วินาที) ช่วงแรกเสร็จเร็วจึงเริ่มเล่นได้ทันที บนเครื่องที่มี GPU (Mac หรือ Nvidia) ทำ 2 ช่วงพร้อมกัน บนเครื่องที่มีแค่ CPU ทำทีละช่วง ได้ไฟล์ดนตรีไว้ร้อง และไฟล์เสียงร้องไว้ให้โมเดลฟัง แม้เปิดโหมดฟังเพลงก็ยังแยก เพื่อให้เนื้อเพลงตรงจังหวะ (ห้องยังได้ยินเพลงต้นฉบับ)</p></div></li>
+   <li><div><h3>ฟังเสียงร้อง <span class="who">AI</span></h3><p>โมเดลฟังเสียงร้องที่แยกแล้ว และบอกว่าตัวอักษรไหนน่าจะกำลังถูกร้องทุก 20 มิลลิวินาที เพลงไทยใช้โมเดลไทย เพลงอื่นใช้โมเดลอังกฤษ ฟังไปพร้อมกับขั้นแยกเสียง ทีละช่วงที่เสร็จ</p></div></li>
+   <li><div><h3>เลือกและจับเวลาเนื้อเพลง <span class="who">server</span></h3><p>หาเนื้อเพลงจากหลายแหล่ง เช็คด้วยการฟังว่าถูกเพลงจริงไหม แล้ววางทุกบรรทัดให้ตรงจุดที่นักร้องร้องจริง ดูรายละเอียดในสองหัวข้อถัดไป</p></div></li>
+   <li><div><h3>พร้อมร้อง <span class="who">หน้า Control</span></h3><p>แต่ละแถวในคิวบอกขั้นที่กำลังทำ: รอคิว กำลังโหลด YouTube ปฏิเสธ (ลองใหม่ในกี่นาที) กำลังแยกเสียง (มีแถบความคืบหน้า) กำลังฟัง กำลังหาเนื้อ จนขึ้นว่าพร้อม พร้อมบอกว่าได้เนื้อเพลงแบบไหน</p></div></li>
+   <li><div><h3>ขึ้นเวที <span class="who">หน้า Stage</span></h3><p>เล่นวิดีโอคู่กับดนตรีที่ไม่มีเสียงร้อง ปรับคีย์ได้ และไฮไลท์เนื้อเพลงไล่ไปทีละตัวอักษรตามเสียงร้องเดิม</p></div></li>
+  </ol>
+ </div>
+</section>
+
+<section class="band" id="lyrics">
+ <div class="wrap">
+  <h2>เนื้อเพลงมาจากไหน: ลองทีละแหล่ง เอาอันที่ฟังแล้วตรง</h2>
+  <p class="lead">เพลงไทยต้องได้เนื้อภาษาไทย เพลงต่างชาติได้เนื้อภาษาอังกฤษ (host เปลี่ยนเป็นภาษาต้นฉบับได้) ไม่มีเนื้อดีกว่าได้เนื้อผิดภาษา แหล่งไหนผ่านก่อนก็ใช้แหล่งนั้น ถ้า host เลือกเนื้อจาก LRCLIB เอง จะใช้อันนั้นก่อนทุกแหล่ง</p>
+  <figure>
+   <div class="fig">
+   <svg viewBox="0 0 980 585" role="img" aria-label="ผังการเลือกเนื้อเพลง: ซับที่ช่องใส่เอง, LRCLIB ที่ฟังแล้วตรง, เนื้อในคำอธิบายคลิปทางการ, LRCLIB ที่ตรงบางส่วน, ซับอัตโนมัติของ YouTube ตามลำดับ">
+    <defs>
+     <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+    </defs>
+    <g font-size="14" fill="currentColor">
+     <rect x="20" y="14" width="190" height="46" rx="23" fill="#d6246e"/>
+     <text x="115" y="43" text-anchor="middle" fill="#fff" font-weight="700">เริ่มหาเนื้อเพลง</text>
+
+     <!-- decision 1 -->
+     <polygon points="115,86 230,136 115,186 0,136" transform="translate(0,0)" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="132" text-anchor="middle">ช่องใส่ซับเอง</text>
+     <text x="115" y="150" text-anchor="middle">ภาษาตรงไหม?</text>
+     <line x1="115" y1="60" x2="115" y2="84" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+
+     <!-- decision 2 -->
+     <polygon points="115,214 230,264 115,314 0,264" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="258" text-anchor="middle">LRCLIB (5 อันแรก)</text>
+     <text x="115" y="278" text-anchor="middle">ฟังแล้วตรงไหม?</text>
+     <line x1="115" y1="186" x2="115" y2="212" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+     <text x="125" y="204" font-size="12" opacity=".7">ไม่</text>
+
+     <!-- decision 3 -->
+     <polygon points="115,342 230,392 115,442 0,392" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="386" text-anchor="middle">คำอธิบายคลิป</text>
+     <text x="115" y="406" text-anchor="middle">ทางการ ฟังแล้วตรง?</text>
+     <line x1="115" y1="314" x2="115" y2="340" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+     <text x="125" y="332" font-size="12" opacity=".7">ไม่</text>
+
+     <!-- decision 4 -->
+     <polygon points="115,452 230,496 115,540 0,496" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="115" y="490" text-anchor="middle">LRCLIB ที่เหลือ</text>
+     <text x="115" y="510" text-anchor="middle">มีตัวเลือกไหม?</text>
+     <line x1="115" y1="442" x2="115" y2="450" stroke="currentColor" stroke-width="1.5"/>
+
+     <!-- outcomes -->
+     <g>
+      <line x1="230" y1="136" x2="398" y2="136" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+      <text x="252" y="128" font-size="12" opacity=".7">ใช่</text>
+      <rect x="400" y="110" width="250" height="52" rx="10" fill="none" stroke="currentColor"/>
+      <text x="525" y="134" text-anchor="middle" font-weight="600">ใช้ซับของช่อง</text>
+      <text x="525" y="153" text-anchor="middle" font-size="13" opacity=".7">แล้วจับเวลาด้วยการฟังซ้ำ</text>
+
+      <line x1="230" y1="264" x2="398" y2="264" stroke="#d6246e" stroke-width="2.5" marker-end="url(#a2)"/>
+      <text x="252" y="256" font-size="12" opacity=".7">ใช่</text>
+      <rect x="400" y="238" width="250" height="52" rx="10" fill="#d6246e" fill-opacity=".12" stroke="#d6246e" stroke-width="2"/>
+      <text x="525" y="262" text-anchor="middle" font-weight="700">ใช้ LRCLIB ที่ตรงที่สุด</text>
+      <text x="525" y="281" text-anchor="middle" font-size="13" opacity=".7">ทางที่เพลงส่วนใหญ่ได้ใช้</text>
+
+      <line x1="230" y1="392" x2="398" y2="392" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+      <text x="252" y="384" font-size="12" opacity=".7">ใช่</text>
+      <rect x="400" y="366" width="250" height="52" rx="10" fill="none" stroke="currentColor"/>
+      <text x="525" y="390" text-anchor="middle" font-weight="600">ใช้เนื้อจากช่องทางการ</text>
+      <text x="525" y="409" text-anchor="middle" font-size="13" opacity=".7">เฉพาะย่อหน้าที่ได้ยินร้องจริง</text>
+
+      <line x1="230" y1="496" x2="398" y2="496" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+      <text x="252" y="488" font-size="12" opacity=".7">มี</text>
+      <rect x="400" y="470" width="250" height="52" rx="10" fill="none" stroke="currentColor"/>
+      <text x="525" y="494" text-anchor="middle" font-weight="600">ใช้ LRCLIB ที่ดีที่สุด</text>
+      <text x="525" y="513" text-anchor="middle" font-size="13" opacity=".7">ตรงบางส่วน หรือฟังตรวจไม่ได้</text>
+
+      <line x1="115" y1="540" x2="115" y2="562" stroke="currentColor" stroke-width="1.5"/>
+      <line x1="115" y1="562" x2="398" y2="562" stroke="currentColor" stroke-width="1.5" marker-end="url(#a2)"/>
+      <text x="130" y="556" font-size="12" opacity=".7">ไม่มี</text>
+      <text x="410" y="567" font-size="14">ซับอัตโนมัติของ YouTube หรือไม่มีซับ</text>
+     </g>
+
+     <!-- side panel: verdicts -->
+     <rect x="690" y="110" width="270" height="310" rx="12" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+     <text x="825" y="140" text-anchor="middle" font-weight="700">ผลการฟังตรวจ LRCLIB</text>
+     <circle cx="712" cy="172" r="7" fill="#d6246e"/><text x="728" y="177">ตรง: ได้ยินร้องส่วนใหญ่</text>
+     <circle cx="712" cy="206" r="7" fill="none" stroke="#d6246e" stroke-width="2"/><text x="728" y="211">บางส่วน: ได้ยินน้อย</text>
+     <text x="728" y="229" font-size="12" opacity=".7">แต่บรรทัดที่ได้ยินสอดคล้องกัน</text>
+     <circle cx="712" cy="258" r="7" fill="none" stroke="currentColor"/><text x="728" y="263">ไม่ชัด: ฟังแยกไม่ออก</text>
+     <circle cx="712" cy="292" r="7" fill="none" stroke="currentColor" stroke-dasharray="2 2"/><text x="728" y="297">ตรวจไม่ได้: ภาษาอื่น</text>
+     <text x="728" y="315" font-size="12" opacity=".7">ต้องมีชื่อศิลปินตรงกับคลิป</text>
+     <line x1="704" y1="334" x2="720" y2="350" stroke="currentColor" stroke-width="2"/><line x1="720" y1="334" x2="704" y2="350" stroke="currentColor" stroke-width="2"/>
+     <text x="728" y="347">ไม่ใช่เพลงนี้: ทิ้งเลย</text>
+     <text x="728" y="365" font-size="12" opacity=".7">ได้ยินร้องชัด แต่ไม่ใช่คำพวกนี้</text>
+     <text x="825" y="400" text-anchor="middle" font-size="12" opacity=".7">ตรง &gt; บางส่วน &gt; ไม่ชัด &gt; ตรวจไม่ได้</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>ระบบลองแหล่งเนื้อเพลงจากบนลงล่าง และฟังตรวจทุกตัวเลือกจาก LRCLIB ถ้าได้ยินร้องชัดแต่ไม่ใช่คำในเนื้อเพลงนั้น ระบบทิ้งทันที เพราะคือเนื้อของเพลงอื่นที่ชื่อเหมือนกัน</figcaption>
+  </figure>
+  <div class="grid">
+   <div class="card"><h3>ค้นด้วยชื่อที่ถูก</h3><p>ค้นจากชื่อเพลงและศิลปินที่ YouTube ระบุไว้ก่อนชื่อคลิป ตัดคำอย่าง Cover, M/V, performance video, stage ver. ออก และจับคู่ศิลปินตามชื่อเต็ม "LISA" จึงไม่ไปเจอศิลปินอื่นที่ชื่อมีคำว่า Lisa</p></div>
+   <div class="card"><h3>ตรงสองอัน เอาอันที่ครบกว่า</h3><p>ถ้า LRCLIB ฟังแล้วตรงทั้งสองอัน ใช้อันที่ได้ยินร้องจริงหลายบรรทัดกว่า เช่น อันที่เขียนคอรัสครบทุกรอบ</p></div>
+   <div class="card"><h3>host แจ้งเนื้อเพลงผิด</h3><p>กด "⚠ เนื้อเพลงผิด หาใหม่" แล้วระบบจะไม่ใช้แหล่งนั้นกับเพลงนี้อีก และหาแหล่งถัดไปทันที กด "↺ ล้างที่แจ้ง" เพื่อยกเลิก ถ้าเนื้อถูกแต่ขึ้นเร็วหรือช้าไป ให้เลื่อนเวลาซับแทน</p></div>
+   <div class="card"><h3>YouTube จำกัดการใช้งาน</h3><p>ถ้า YouTube ส่งข้อมูลกลับมาไม่ครบ ระบบจะยังไม่สรุปว่าเพลงนี้ไม่มีซับ แต่ถามใหม่อีกครั้งใน 3 นาที และหน้า Control บอกให้รู้</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="timing">
+ <div class="wrap">
+  <h2>จับเวลาเนื้อเพลง: ตามหาแต่ละบรรทัดในเสียงจริง</h2>
+  <p class="lead">ไฟล์เนื้อเพลงจาก LRCLIB มักทำจากเวอร์ชันในอัลบั้ม แต่ MV มักมีอินโทรยาวกว่า มีฉากคั่น หรือร้องซ้ำต่างไป ระบบจึงไม่เชื่อเวลาในไฟล์ แต่ฟังหาเองว่าแต่ละบรรทัดร้องตรงไหน</p>
+  <figure>
+   <div class="fig">
+   <svg viewBox="0 0 980 300" role="img" aria-label="เทียบเวลาในไฟล์เนื้อเพลงกับเวลาที่ร้องจริงใน MV ที่มีฉากหยุดเพลงคั่นกลาง">
+    <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+    <g font-size="14" fill="currentColor">
+     <text x="20" y="44" font-weight="600">เวลาในไฟล์</text>
+     <line x1="160" y1="40" x2="960" y2="40" stroke="currentColor" opacity=".35"/>
+     <g fill="currentColor" opacity=".55">
+      <rect x="200" y="28" width="70" height="24" rx="5"/><rect x="280" y="28" width="70" height="24" rx="5"/><rect x="360" y="28" width="70" height="24" rx="5"/>
+      <rect x="470" y="28" width="70" height="24" rx="5"/><rect x="550" y="28" width="70" height="24" rx="5"/><rect x="630" y="28" width="70" height="24" rx="5"/>
+     </g>
+
+     <text x="20" y="214" font-weight="600">เสียงจริงใน MV</text>
+     <line x1="160" y1="210" x2="960" y2="210" stroke="currentColor" opacity=".35"/>
+     <rect x="420" y="190" width="150" height="40" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/>
+     <text x="495" y="248" text-anchor="middle" font-size="13" opacity=".7">ฉากหยุดเพลง</text>
+     <g fill="#d6246e">
+      <rect x="200" y="198" width="70" height="24" rx="5"/><rect x="280" y="198" width="70" height="24" rx="5"/><rect x="340" y="198" width="70" height="24" rx="5" opacity=".5"/>
+      <rect x="590" y="198" width="70" height="24" rx="5"/><rect x="670" y="198" width="70" height="24" rx="5"/><rect x="750" y="198" width="70" height="24" rx="5"/>
+     </g>
+     <g stroke="currentColor" stroke-width="1.3" marker-end="url(#a3)">
+      <line x1="235" y1="54" x2="235" y2="194"/><line x1="315" y1="54" x2="315" y2="194"/>
+      <line x1="505" y1="54" x2="625" y2="194"/><line x1="585" y1="54" x2="705" y2="194"/><line x1="665" y1="54" x2="785" y2="194"/>
+     </g>
+     <line x1="395" y1="54" x2="375" y2="194" stroke="currentColor" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a3)"/>
+     <text x="250" y="130" font-size="13">ได้ยิน: ยึดตามเสียง</text>
+     <text x="690" y="120" font-size="13">ทั้งท่อนหลังเลื่อนตาม</text>
+     <text x="390" y="290" font-size="13" opacity=".7">บรรทัดสีจาง = ฟังไม่ออก วางตามเวลาของบรรทัดข้างเคียงที่ใกล้กว่า</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>บรรทัดที่ได้ยินชัดใช้เวลาจากเสียงจริงทุกตัวอักษร บรรทัดที่ฟังไม่ออกวางตามบรรทัดข้างเคียง และไม่ยืดกระจายข้ามช่วงที่ MV หยุดเพลง</figcaption>
+  </figure>
+  <div class="grid">
+   <div class="card"><h3>หาได้ทุกที่ในเพลง</h3><p>แต่ละบรรทัดถูกค้นหาทั้งเพลง อาจเจอหลายครั้งถ้าเป็นท่อนฮุก แล้วเลือกชุดที่ไม่ทับกันและเรียงตามไฟล์มากที่สุด จึงรับมือกับอินโทร ท่อนที่ข้าม และคอรัสที่ร้องซ้ำได้</p></div>
+   <div class="card"><h3>ไฮไลท์ทีละตัวอักษร</h3><p>บรรทัดที่หาเจอจะรู้เวลาของทุกตัวอักษร แถบสีบนจอจึงวิ่งตามจังหวะที่นักร้องร้องจริง สระและวรรณยุกต์ที่ไม่มีความกว้างไม่ทำให้แถบกระตุก</p></div>
+   <div class="card"><h3>เนื้อเขียนต่างกันในไฟล์</h3><p>ถ้าท่อนฮุกเขียนเป็นสองบรรทัดในที่หนึ่ง แต่รวมเป็นบรรทัดเดียวในอีกที่ ระบบแยกให้เหมือนกันก่อนจับคู่ บรรทัดจะไม่แย่งเสียงกันจนลำดับเพี้ยน</p></div>
+   <div class="card"><h3>เพลงที่ฟังยาก</h3><p>เพลงร้องเร็วหรือร้องหมู่อาจฟังออกแค่บางบรรทัด ถ้าบรรทัดเหล่านั้นสอดคล้องกัน (เรียงตามไฟล์ และเลื่อนเท่าๆ กันเป็นกลุ่ม) ระบบใช้เป็นหมุดยึดเวลาทั้งเพลง</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="stage">
+ <div class="wrap">
+  <h2>บนจอเวที</h2>
+  <div class="grid">
+   <div class="card"><h3>ดนตรีไร้เสียงร้อง</h3><p>เล่นดนตรีที่ AI แยกไว้ เล่นคู่กับภาพจากวิดีโอ เปิดเสียงร้องนำเบาๆ ไว้ช่วยร้องได้ ถ้าช่วงไหนยังแยกเสียงไม่เสร็จ จะใช้เสียงต้นฉบับไปก่อน</p></div>
+   <div class="card"><h3>ปรับคีย์</h3><p>เลื่อนคีย์ขึ้นลงได้สดๆ ขั้นละครึ่งเสียง ปุ่มผู้ชาย (−2) และผู้หญิง (+2) เลื่อนหนึ่งเสียงเต็ม ที่คีย์ 0 เสียงไม่ผ่านตัวปรับเลย จึงได้ยินความต่างทันทีที่ขยับ ใช้ AudioWorklet ของเบราว์เซอร์ ซึ่งเบราว์เซอร์เปิดให้เฉพาะหน้า localhost หรือ HTTPS ดูหัวข้อ <a href="#https">HTTPS</a></p></div>
+   <div class="card"><h3>เพลงคู่</h3><p>ถ้าเนื้อเพลงมีเครื่องหมาย (ช) (ญ) (พร้อม) หรือ ชาย: หญิง: บรรทัดจะแยกสีตามผู้ร้อง และมีป้ายชื่อคนร้องอยู่ข้างแถวที่กำลังร้อง ช่วงพักป้ายย้ายไปรอข้างบรรทัดที่จะร้องต่อ เปิดปิดได้ในหน้า Control</p></div>
+   <div class="card"><h3>ซับที่อ่านทัน</h3><p>เนื้อเพลงและไฮไลท์ขึ้นก่อนเสียงร้อง 0.25 วินาที ให้ตาอ่านทัน บรรทัดที่ขึ้นจอสั้นเกินกว่าจะอ่านทันจะถูกตัดออก และบรรทัดถัดไปแสดงล่วงหน้าเสมอ</p></div>
+   <div class="card"><h3>การเปลี่ยนบรรทัด</h3><p>เลือกได้ 3 แบบในหน้าตั้งค่า: สลับบน/ล่าง (ค่าเริ่มต้น แบบเครื่องคาราโอเกะ บรรทัดที่กำลังร้องตัวใหญ่ บรรทัดที่รอคิวตัวเล็ก ถึงคิวก็ขยายขึ้นโดยข้อความไม่ย้ายที่) เลื่อนขึ้นนุ่ม หรือเปลี่ยนข้อความทันที ถ้าช่องว่างระหว่างบรรทัดสั้นกว่า 1.5 วินาที จะค้างบรรทัดที่เพิ่งร้องไว้ ไม่ขึ้น ♪ แวบเดียว</p></div>
+   <div class="card"><h3>บรรทัดยาวหลายแถว</h3><p>บรรทัดที่ยาวจนตัดขึ้นแถวใหม่ ไฮไลท์ไล่ไปทีละแถวตามลำดับการอ่าน แถวแรกเต็มก่อนแล้วจึงไปแถวที่สอง</p></div>
+   <div class="card"><h3>เอฟเฟกต์เสียง</h3><p>host กดเสียงปรบมือ ผิวปาก โห่ร้อง กรี๊ด หรือเสียงทั้งฮอลล์ได้จากหน้า Control เสียงปรบมือสร้างจากคนปรบหลายร้อยคนในห้องโถง สร้างใหม่ทุกครั้งจึงไม่ซ้ำกัน</p></div>
+   <div class="card"><h3>ภาพค้างกลางเพลง</h3><p>ถ้าวิดีโอหยุดส่งข้อมูลกลางเพลง หน้า Stage เปิดใหม่และเล่นต่อจากจุดเดิมเอง</p></div>
+   <div class="card"><h3>หลายจอพร้อมกัน</h3><p>เปิดหน้า Stage ได้หลายเครื่อง เครื่องแรกเป็นตัวหลักที่กำหนดเวลา เครื่องอื่นเล่นตาม</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="control">
+ <div class="wrap">
+  <h2>หน้า Control: host เห็นและแก้ได้ทุกเพลง</h2>
+  <p class="lead">นอกจากจัดคิว ปรับคีย์ และเสียง หน้า Control ยังมีเครื่องมือเหล่านี้</p>
+  <div class="grid">
+   <div class="card"><h3>แท็บ "เคยเล่น"</h3><p>เพลงที่เคยเล่นในห้องนี้และยังโหลดไว้ เรียงจากล่าสุด บอกว่าเล่นเมื่อไรกี่ครั้ง ค้นหาได้ และกดเล่น เข้าคิว หรือใส่เพลย์ลิสต์ได้ทันทีโดยไม่ต้องรอโหลดใหม่</p></div>
+   <div class="card"><h3>ค้นในเพลย์ลิสต์</h3><p>ช่องค้นหาหาเพลงข้ามทุกเพลย์ลิสต์ พร้อมบอกว่าอยู่ในเพลย์ลิสต์ไหน ทุกคำที่พิมพ์ต้องอยู่ในชื่อเพลงหรือชื่อช่อง</p></div>
+   <div class="card"><h3>ความคมชัดภาพ</h3><p>เลือก 720p ถึง 4K เพลงในคิวที่โหลดไว้ต่ำกว่าค่าที่เลือกจะได้ภาพใหม่ระหว่างรอ (โหลดเฉพาะภาพ ใช้เสียงเดิม) ปิดการอัปเกรดภาพเพลงเก่าได้ เพื่อลดการโหลดจาก YouTube</p></div>
+   <div class="card"><h3>หน้าตั้งค่า</h3><p>แบ่งเป็นการ์ด: เสียง EQ ภาพ พื้นที่เก็บเพลง ซับ การค้นเนื้อเพลง และระบบ ซึ่งบอกเวอร์ชัน yt-dlp ที่ใช้เทียบกับรุ่นล่าสุด มีปุ่มอัปเดต และจุดบนปุ่ม ⚙ เมื่อควรอัปเดตหรือต้องรีสตาร์ต</p></div>
+   <div class="card"><h3>โปรไฟล์ EQ</h3><p>เลื่อน EQ 5 ช่วงแล้วได้ยินผลทันที ตั้งชื่อแล้วบันทึกเป็นโปรไฟล์ได้ถึง 12 แบบ กดเพื่อใช้ กด ✕ เพื่อลบ EQ ที่ใช้อยู่จำไว้แม้รีสตาร์ท server</p></div>
+   <div class="card"><h3>พื้นที่เก็บเพลง</h3><p>บอกพื้นที่ที่ใช้ ขนาดที่ตั้งไว้ และที่ว่างในดิสก์ ปรับขนาดได้ ปุ่ม "จัดการเพลง…" แสดงทุกเพลงที่เก็บไว้ ค้นหา เรียง และลบทีละเพลงได้ (ยกเว้นเพลงที่กำลังเล่น)</p></div>
+   <div class="card"><h3>สีและโหมดมืด</h3><p>เลือกสีพาสเทลได้ 4 แบบ และสลับโหมด ตามเครื่อง สว่าง หรือมืด ตัวเลือกที่เลือกอยู่เป็นสีเข้มเต็มปุ่ม ปุ่มรูปแบบสำเร็จรูปมี ✓ นำหน้า จึงเห็นชัดว่าเลือกอะไรอยู่</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="https">
+ <div class="wrap">
+  <h2>HTTPS: จอเวทีเครื่องอื่นก็ปรับคีย์ได้</h2>
+  <p class="lead">เบราว์เซอร์ยอมให้ปรับคีย์เฉพาะหน้าที่เปิดผ่าน localhost หรือ https:// server จึงเปิดสองพอร์ตพร้อมกัน ในโปรแกรมเดียว คิวเพลงจึงเป็นชุดเดียวกันทั้งสองทาง</p>
+  <figure>
+   <div class="fig">
+   <svg viewBox="0 0 980 380" role="img" aria-label="แผนภาพ HTTPS: เครื่องนี้และมือถือแขกใช้พอร์ต HTTP 8000 จอเวทีเครื่องอื่นใช้พอร์ต HTTPS 8443 ด้วยใบรับรองที่สร้างบนเครื่องนี้">
+    <defs>
+     <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+     <marker id="a4h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d6246e"/></marker>
+    </defs>
+    <g font-size="14" fill="currentColor">
+     <rect x="20" y="24" width="220" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="130" y="51" text-anchor="middle" font-weight="700">จอเวทีบนเครื่อง server</text>
+     <text x="130" y="73" text-anchor="middle" font-size="13" opacity=".7">localhost:8000/stage</text>
+
+     <rect x="20" y="112" width="220" height="64" rx="12" fill="#d6246e" fill-opacity=".12" stroke="#d6246e" stroke-width="2"/>
+     <text x="130" y="139" text-anchor="middle" font-weight="700">จอเวทีเครื่องอื่น</text>
+     <text x="130" y="161" text-anchor="middle" font-size="13" opacity=".7">https://IP:8443/stage</text>
+
+     <rect x="20" y="200" width="220" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4"/>
+     <text x="130" y="227" text-anchor="middle" font-weight="700">หน้า Control</text>
+     <text x="130" y="249" text-anchor="middle" font-size="13" opacity=".7">HTTP หรือ HTTPS ตามโหมด</text>
+
+     <rect x="20" y="288" width="220" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="130" y="315" text-anchor="middle" font-weight="700">มือถือแขก</text>
+     <text x="130" y="337" text-anchor="middle" font-size="13" opacity=".7">http://IP:8000/join</text>
+
+     <rect x="380" y="20" width="300" height="340" rx="16" fill="none" stroke="currentColor" stroke-width="2"/>
+     <text x="530" y="48" text-anchor="middle" font-weight="700" font-size="16">Server (โปรแกรมเดียว)</text>
+     <rect x="402" y="66" width="256" height="78" rx="10" fill="none" stroke="currentColor"/>
+     <text x="530" y="98" text-anchor="middle" font-weight="700">HTTP :8000</text>
+     <text x="530" y="120" text-anchor="middle" font-size="13" opacity=".7">IP หลัก + localhost</text>
+     <rect x="402" y="160" width="256" height="78" rx="10" fill="#d6246e" fill-opacity=".12" stroke="#d6246e" stroke-width="2"/>
+     <text x="530" y="192" text-anchor="middle" font-weight="700">HTTPS :8443</text>
+     <text x="530" y="214" text-anchor="middle" font-size="13" opacity=".7">ใช้ใบรับรองของเครื่องนี้</text>
+     <rect x="402" y="254" width="256" height="86" rx="10" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+     <text x="530" y="282" text-anchor="middle" font-weight="600">คิว สถานะ และ AI ชุดเดียว</text>
+     <text x="530" y="304" text-anchor="middle" font-size="13" opacity=".7">ทั้งสองพอร์ตเห็นข้อมูลเดียวกัน</text>
+     <text x="530" y="324" text-anchor="middle" font-size="13" opacity=".7">karaoke stop ปิดทั้งสองพร้อมกัน</text>
+
+     <line x1="240" y1="56" x2="400" y2="96" stroke="currentColor" stroke-width="1.5" marker-end="url(#a4)"/>
+     <line x1="240" y1="144" x2="400" y2="196" stroke="#d6246e" stroke-width="2.5" marker-end="url(#a4h)"/>
+     <line x1="240" y1="226" x2="400" y2="124" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a4)"/>
+     <line x1="240" y1="238" x2="400" y2="212" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a4)"/>
+     <line x1="240" y1="318" x2="400" y2="130" stroke="currentColor" stroke-width="1.5" marker-end="url(#a4)"/>
+     <text x="300" y="64" font-size="12">✓ ปรับคีย์ได้</text>
+     <text x="262" y="138" font-size="12" fill="#d6246e">✓ ปรับคีย์ได้</text>
+
+     <rect x="760" y="40" width="200" height="84" rx="12" fill="none" stroke="currentColor" stroke-width="1.5"/>
+     <text x="860" y="70" text-anchor="middle" font-weight="700">ใบหลัก (CA)</text>
+     <text x="860" y="92" text-anchor="middle" font-size="13" opacity=".7">สร้างครั้งเดียว อายุ 10 ปี</text>
+     <text x="860" y="112" text-anchor="middle" font-size="13" opacity=".7">แจกที่ /ca.crt</text>
+     <rect x="760" y="160" width="200" height="84" rx="12" fill="none" stroke="#d6246e" stroke-width="2"/>
+     <text x="860" y="190" text-anchor="middle" font-weight="700">ใบของ server</text>
+     <text x="860" y="212" text-anchor="middle" font-size="13" opacity=".7">อายุราว 2 ปี สร้างใหม่เมื่อ</text>
+     <text x="860" y="232" text-anchor="middle" font-size="13" opacity=".7">IP เปลี่ยนหรือใกล้หมดอายุ</text>
+     <line x1="860" y1="124" x2="860" y2="158" stroke="currentColor" stroke-width="1.5" marker-end="url(#a4)"/>
+     <text x="870" y="146" font-size="12" opacity=".7">เซ็นรับรอง</text>
+     <line x1="758" y1="202" x2="662" y2="200" stroke="#d6246e" stroke-width="2" marker-end="url(#a4h)"/>
+     <rect x="760" y="276" width="200" height="70" rx="12" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+     <text x="860" y="304" text-anchor="middle" font-weight="600" font-size="13">ติดตั้ง ca.crt บนจอเวที</text>
+     <text x="860" y="326" text-anchor="middle" font-size="13" opacity=".7">ครั้งเดียว ไม่เตือนอีก</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>มือถือแขกและจอเวทีบนเครื่อง server ใช้ HTTP ตามปกติ จอเวทีเครื่องอื่นใช้ HTTPS ด้วยใบรับรองที่สร้างบนเครื่อง server เอง เส้นประคือหน้าที่เปลี่ยนได้ตามโหมด HTTPS ในหน้าตั้งค่า</figcaption>
+  </figure>
+
+  <h3 style="margin-top:28px">โหมด HTTPS (หน้า Control &gt; ตั้งค่า &gt; ระบบ)</h3>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>โหมด</th><th>หน้าที่ใช้ HTTPS</th><th>เหมาะกับ</th></tr></thead>
+   <tbody>
+    <tr><td>ไม่ใช้</td><td>ไม่มี</td><td>จอเวทีอยู่เครื่องเดียวกับ server</td></tr>
+    <tr><td>เฉพาะจอเวที (ค่าเริ่มต้น)</td><td>/stage</td><td>จอเวทีอยู่อีกเครื่อง มือถือแขกไม่เจอคำเตือน</td></tr>
+    <tr><td>จอเวที + หน้าควบคุม</td><td>/stage, /control</td><td>ให้รหัส PIN และการควบคุมถูกเข้ารหัสด้วย</td></tr>
+    <tr><td>ทุกหน้า</td><td>ทุกหน้า รวม QR ขอเพลง</td><td>เข้ารหัสทั้งหมด มือถือแขกเจอคำเตือนครั้งแรก</td></tr>
+   </tbody>
+  </table>
+  </div>
+  <div class="grid">
+   <div class="card"><h3>เปลี่ยนแล้วมีผลทันที</h3><p>ลิงก์และ QR Code เปลี่ยนตามโหมด หน้าที่ต้องเป็น HTTPS ถ้าเปิดด้วย http:// จะถูกพาไปพอร์ต 8443 เอง ยกเว้นการเปิดผ่าน localhost และ /ca.crt ที่เปิดด้วย HTTP ได้เสมอ</p></div>
+   <div class="card"><h3>อายุและการสร้างใหม่</h3><p>หน้าตั้งค่าบอกว่าใบรับรองสร้างเมื่อไร ใช้ได้ถึงเมื่อไร กดสร้างใบของ server ใหม่ได้โดยไม่ต้องรีสตาร์ท เครื่องที่ติดตั้ง ca.crt ไว้ใช้ต่อได้ ส่วนการสร้าง CA ใหม่ ทุกเครื่องต้องติดตั้งใหม่</p></div>
+   <div class="card"><h3>คำเตือนครั้งแรก</h3><p>เครื่องที่ยังไม่ติดตั้ง ca.crt จะเจอคำเตือนว่าการเชื่อมต่อไม่เป็นส่วนตัว กด "ขั้นสูง" แล้วไปต่อก็ใช้งานได้ หน้าแรกของระบบมีปุ่มดาวน์โหลด ca.crt พร้อมวิธีติดตั้งบน Mac และ Windows</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="prep">
+ <div class="wrap">
+  <h2>เตรียมไว้ก่อนถึงคิว จึงไม่ต้องรอ</h2>
+  <p class="lead">ผู้ดูแลเบื้องหลังตื่นทุก 2 วินาที และทำงานตามลำดับความสำคัญนี้</p>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>ลำดับ</th><th>งาน</th><th>ทำอะไร</th></tr></thead>
+   <tbody>
+    <tr><td>1</td><td>เพลงที่กำลังเล่น</td><td>แยกเสียงช่วงที่ใกล้ตำแหน่งที่กำลังเล่นก่อน</td></tr>
+    <tr><td>2</td><td>3 เพลงถัดไปในคิว</td><td>ดาวน์โหลด แยกเสียง ฟังเสียงร้อง และเช็คซับ แล้วขึ้นป้ายในคิว</td></tr>
+    <tr><td>3</td><td>ภาพคมขึ้น 6 เพลงในคิว</td><td>เพลงที่โหลดไว้ต่ำกว่าความคมชัดที่เลือก โหลดเฉพาะภาพ ไม่ทำกับเพลงที่กำลังเล่น ลองแต่ละความคมชัดครั้งเดียว ถ้าไม่สำเร็จรอ 30 นาที</td></tr>
+    <tr><td>4</td><td>เพลงในเพลย์ลิสต์</td><td>ทำทีละเพลงเฉพาะตอนว่าง ดาวน์โหลดห่างกันแบบสุ่ม 1–3 นาที กันโดนหาว่าเป็นบอท</td></tr>
+    <tr><td>5</td><td>ดูแลแคช</td><td>เกินขนาดที่ตั้งไว้เมื่อไร (เริ่มต้น 20 GB ปรับได้ในหน้าตั้งค่า) ลบเพลงที่ไม่ได้เล่นนานที่สุดก่อน แต่ไม่ลบเพลงที่กำลังเล่น ในคิว และในเพลย์ลิสต์</td></tr>
+   </tbody>
+  </table>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="speed">
+ <div class="wrap">
+  <h2>เพลงยาว 3 นาที พร้อมร้องในราวครึ่งนาที</h2>
+  <p class="lead">วัดบน Mac M4 กับเพลงที่ดาวน์โหลดไว้แล้ว ไม่รวมเวลาดาวน์โหลดซึ่งขึ้นกับเน็ตและ YouTube</p>
+  <div class="bars" id="bars"></div>
+  <p class="note">แยกเสียงคือขั้นที่หนักที่สุด แต่เล่นได้ตั้งแต่ช่วงแรก 10 วินาทีเสร็จ (ราว 3 วินาที) ส่วนการฟังเสียงร้องทำไปพร้อมกัน จึงเสร็จหลังแยกเสียงเพียงราว 1.5 วินาที</p>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>ส่วน</th><th>ใช้อะไร</th><th>ทำงานที่ไหน</th></tr></thead>
+   <tbody>
+    <tr><td>แยกเสียงร้อง/ดนตรี</td><td>UVR-MDX-NET Inst HQ 3 (ONNX)</td><td>Mac: CoreML · Nvidia: CUDA · หรือ CPU</td></tr>
+    <tr><td>ฟังเสียงร้องภาษาไทย</td><td>airesearch/wav2vec2-large-xlsr-53-th</td><td>Mac: MPS · Nvidia: CUDA · หรือ CPU</td></tr>
+    <tr><td>ฟังเสียงร้องภาษาอังกฤษ</td><td>jonatasgrosman/wav2vec2-large-xlsr-53-english</td><td>Mac: MPS · Nvidia: CUDA · หรือ CPU</td></tr>
+    <tr><td>ดาวน์โหลดและข้อมูลคลิป</td><td>yt-dlp</td><td>YouTube</td></tr>
+    <tr><td>คลังเนื้อเพลง</td><td>LRCLIB</td><td>lrclib.net</td></tr>
+    <tr><td>server</td><td>FastAPI + uvicorn</td><td>เครื่องนี้ ฟังบน IP หลักของเครือข่าย และ localhost · HTTP :8000 และ HTTPS :8443</td></tr>
+    <tr><td>ใบรับรอง HTTPS</td><td>cryptography (CA + ใบของ server)</td><td>สร้างบนเครื่องนี้ เก็บที่ .cache/tls/</td></tr>
+   </tbody>
+  </table>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="hw">
+ <div class="wrap">
+  <h2>ใช้ได้ทั้ง Mac, Nvidia และเครื่องที่มีแค่ CPU</h2>
+  <p class="lead">ตอนเริ่ม server ระบบดูเองว่าเครื่องมีอะไร แล้วเลือกตัวประมวลผลที่เร็วที่สุด ใน log จะมีบรรทัดบอกว่าเลือกอะไร</p>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>เครื่อง</th><th>แยกเสียงร้อง/ดนตรี</th><th>ฟังเสียงร้อง</th><th>ติดตั้งด้วย</th></tr></thead>
+   <tbody>
+    <tr><td>Mac Apple Silicon</td><td>CoreML ทีละ 2 ช่วง</td><td>GPU (MPS)</td><td>requirements.txt</td></tr>
+    <tr><td>Nvidia (Linux / Windows)</td><td>CUDA ทีละ 2 ช่วง</td><td>GPU (CUDA)</td><td>requirements-nvidia.txt</td></tr>
+    <tr><td>CPU อย่างเดียว</td><td>CPU ทีละ 1 ช่วง</td><td>CPU</td><td>requirements.txt</td></tr>
+   </tbody>
+  </table>
+  </div>
+  <div class="grid">
+   <div class="card"><h3>Nvidia</h3><p>ต้องมีไดรเวอร์ Nvidia รุ่น 525 ขึ้นไป ไลบรารี CUDA มากับ pip จึงไม่ต้องลง CUDA Toolkit ติดตั้งใน virtual environment ใหม่ หรือใช้ Docker คู่กับ docker-compose.nvidia.yml ยังไม่ได้ลองบนเครื่อง Nvidia จริง</p></div>
+   <div class="card"><h3>CPU อย่างเดียว</h3><p>ใช้ได้ทุกฟีเจอร์ แต่การแยกเสียงช้ากว่า CoreML ราว 2.6 เท่า (วัดบน M4) เพลงยังเริ่มเล่นได้เร็วเพราะช่วงแรกสั้น แต่การเตรียมเพลงถัดไปในคิวนานขึ้น</p></div>
+   <div class="card"><h3>ถ้าไม่เจอการ์ดจอ</h3><p>ระบบไม่หยุดทำงาน แต่กลับไปใช้ CPU เอง บังคับเลือกได้ด้วย KARAOKE_ALIGN_DEVICE และกำหนดจำนวนช่วงที่แยกพร้อมกันด้วย KARAOKE_AI_WORKERS</p></div>
+   <div class="card"><h3>ติดตั้งและเปิดระบบ</h3><p>ติดตั้งด้วยคำสั่งเดียว: install.sh บน Mac และ Linux, install.ps1 บน Windows สคริปต์ลงโปรแกรมที่ขาด โหลดโปรเจกต์ และตั้งคำสั่ง karaoke ให้ จากนั้นทุกระบบใช้ karaoke เปิด และ karaoke stop ปิด เหมือนกัน คำสั่งปิดจะหยุดเฉพาะ server คาราโอเกะ ไม่แตะโปรแกรมอื่นที่ใช้พอร์ตเดียวกัน สั่งติดตั้งซ้ำคือการอัปเดต</p></div>
+  </div>
+ </div>
+</section>
+
+<footer class="band">
+ <div class="wrap">อัปเดตให้ตรงกับระบบ ณ วันที่ 13 ธันวาคม 2026 (รวม HTTPS ตัวติดตั้ง และคำสั่ง karaoke) ตัวเลขเวลาเป็นค่าที่วัดได้ในระหว่างพัฒนา และแกว่งได้ตามงานอื่นที่เครื่องทำอยู่ ณ ตอนนั้น</div>
+</footer>
+
+<script>
+{
+ const rows=[
+  ["โหลดโมเดล",0,"ทำตอนเปิด server"],
+  ["แยกเสียง 2 ช่วงพร้อมกัน",17,"~17 วิ"],
+  ["ฟังเสียงร้อง (หลังแยกเสียงเสร็จ)",1.5,"~1.5 วิ"],
+  ["หาเนื้อเพลงและจับเวลา",4,"2–5 วิ"],
+ ];
+ const max=24;
+ document.getElementById('bars').innerHTML=rows.map(([k,v,t])=>
+  `<div class="bar"><span>${k}</span><div class="track"><div class="fill${v?'':' lite'}" style="width:${Math.max(v/max*100,v?7:0)}%">${v?t:''}</div>${v?'':`<span style="position:absolute;left:8px;top:5px;font-size:14px">${t}</span>`}</div></div>`).join('');
+}
+</script>
+</body>
+</html>
