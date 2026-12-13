@@ -33,10 +33,18 @@ const scoreSub = document.getElementById("score-sub");
 const scoreSinger = document.getElementById("score-singer");
 
 const lyricsOverlay = document.getElementById("lyrics-overlay");
-const lyricCurrentEl = document.getElementById("lyric-current");
-const lyricCurrentBase = document.getElementById("lyric-current-base");
-const lyricCurrentFill = document.getElementById("lyric-current-fill");
-const lyricNextEl = document.getElementById("lyric-next");
+// Two rows of lyrics. Which one is sung (big, sweeping) and which waits (small) depends on
+// the line style chosen in Control: "alternate" sings them in turn, top then bottom, so no
+// text ever moves; "slide" and "instant" always sing the top row and move the next line up.
+const lyricRows = ["lyric-current", "lyric-next"].map((id) => ({
+  el: document.getElementById(id),
+  base: document.getElementById(`${id}-base`),
+  fill: document.getElementById(`${id}-fill`),
+}));
+// The row being sung: the sweep draws on these.
+let lyricCurrentEl = lyricRows[0].el;
+let lyricCurrentBase = lyricRows[0].base;
+let lyricCurrentFill = lyricRows[0].fill;
 const singerTagEl = document.getElementById("singer-tag");
 
 // Duets: lines marked (ช)/(ญ)/(พร้อม) in the lyrics are coloured by who sings them.
@@ -47,12 +55,12 @@ function setSinger(el, singer) {
   else delete el.dataset.singer;
 }
 
-function showSingers(line, nextLine) {
+function showSingers(line, nextLine, lineEl, nextEl) {
   const on = currentLyricsConfig.duet_colors !== false;
   const cur = on && line ? line.singer || null : null;
   const nxt = on && nextLine ? nextLine.singer || null : null;
-  setSinger(lyricCurrentEl, cur);
-  setSinger(lyricNextEl, nxt);
+  setSinger(lineEl, cur);
+  setSinger(nextEl, nxt);
   // The tag names the current singer; before a line starts it names who comes in next.
   const tag = cur || (!line ? nxt : null);
   singerTagEl.hidden = !tag;
@@ -1180,7 +1188,157 @@ function setLyricSweep(progress) {
 const lyricSweepResize = new ResizeObserver(() => {
   sweepRowsKey = "";
 });
-lyricSweepResize.observe(lyricCurrentEl);
+lyricRows.forEach((row) => lyricSweepResize.observe(row.el));
+
+// A gap shorter than this between two lines keeps the line just sung on screen (fully lit)
+// instead of flashing "♪ ... ♪" for a moment: two changes in a blink look jumpy.
+const SHORT_GAP_MS = 1500;
+const LYRIC_REST = "♪ ... ♪";
+let lyricStyleShown = "";
+let lyricLineShown = null; // what the sung row showed last frame: {idx, text}
+
+function singRow(row) {
+  if (lyricCurrentEl === row.el) return;
+  lyricCurrentEl = row.el;
+  lyricCurrentBase = row.base;
+  lyricCurrentFill = row.fill;
+  sweepRowsKey = "";
+}
+
+function setRowRole(row, sung) {
+  row.el.classList.toggle("active", sung);
+  row.el.classList.toggle("next", !sung);
+  if (!sung) {
+    row.fill.style.clipPath = "";
+    row.el.style.setProperty("--sweep", "0%");
+  }
+}
+
+// New text for a row; with fade it comes in softly (the row was showing something else).
+function setRowText(row, text, fade) {
+  if (row.base.textContent === text) return false;
+  row.base.textContent = text;
+  row.fill.textContent = text;
+  if (fade && text) {
+    row.el.classList.remove("swap-in");
+    void row.el.offsetWidth; // restart the animation
+    row.el.classList.add("swap-in");
+  }
+  return true;
+}
+
+function resetLyricRows(style) {
+  lyricStyleShown = style;
+  lyricLineShown = null;
+  lyricsOverlay.dataset.lineStyle = style;
+  lyricRows.forEach((row) => {
+    row.el.style.transition = "";
+    row.el.style.transform = "";
+    row.el.classList.remove("swap-in");
+    row.base.textContent = "";
+    row.fill.textContent = "";
+  });
+}
+
+// "slide": the line that waited below glides up into the sung row, growing as it goes, and
+// the line just sung drifts up and fades out.
+function slideUp(top, bottom, applyText) {
+  const from = bottom.el.getBoundingClientRect();
+  const fromSize = parseFloat(getComputedStyle(bottom.el).fontSize) || 1;
+  const backdrop = top.el.parentElement;
+  const old = top.el.cloneNode(true);
+  old.removeAttribute("id");
+  old.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+  const oldBox = top.el.getBoundingClientRect();
+  const bdBox = backdrop.getBoundingClientRect();
+  applyText();
+  if (top.base.textContent && oldBox.width > 0) {
+    Object.assign(old.style, {
+      position: "absolute",
+      left: `${oldBox.left - bdBox.left}px`,
+      top: `${oldBox.top - bdBox.top}px`,
+      width: `${oldBox.width}px`,
+      margin: "0",
+      pointerEvents: "none",
+    });
+    old.classList.add("lyric-leaving");
+    backdrop.appendChild(old);
+    setTimeout(() => old.remove(), 450);
+  }
+  const to = top.el.getBoundingClientRect();
+  const toSize = parseFloat(getComputedStyle(top.el).fontSize) || 1;
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+  const dy = from.top - to.top;
+  top.el.style.transition = "none";
+  top.el.style.transformOrigin = "50% 0";
+  top.el.style.transform = `translate(${dx}px, ${dy}px) scale(${fromSize / toSize})`;
+  void top.el.offsetWidth;
+  top.el.style.transition = "transform 0.34s cubic-bezier(0.2, 0.7, 0.2, 1)";
+  top.el.style.transform = "";
+  bottom.el.classList.remove("swap-in");
+  void bottom.el.offsetWidth;
+  bottom.el.classList.add("swap-in");
+}
+
+// Draw one frame of lyrics. sungIdx: the line being sung (or just sung, in a short gap),
+// -1 in a longer rest; upcomingIdx: the next line to come in a rest.
+function renderLyricRows(lines, sungIdx, progress, upcomingIdx) {
+  const style = ["alternate", "slide", "instant"].includes(currentLyricsConfig.line_style)
+    ? currentLyricsConfig.line_style
+    : "alternate";
+  if (style !== lyricStyleShown) resetLyricRows(style);
+  const line = sungIdx >= 0 ? lines[sungIdx] : null;
+  const nextLine = sungIdx >= 0 ? lines[sungIdx + 1] || null : lines[upcomingIdx] || null;
+
+  if (style === "alternate") {
+    if (line) {
+      // Line i is sung on row i % 2; the other row already shows the line after it.
+      const sung = lyricRows[sungIdx % 2];
+      const other = lyricRows[(sungIdx + 1) % 2];
+      setRowRole(sung, true);
+      setRowRole(other, false);
+      singRow(sung);
+      setRowText(sung, line.text, true);
+      setRowText(other, nextLine ? nextLine.text : "", true);
+      setLyricSweep(progress);
+      showSingers(line, nextLine, sung.el, other.el);
+    } else {
+      // A rest: the coming line waits small on its own row, the other row rests.
+      const waits = lyricRows[upcomingIdx % 2];
+      const rests = lyricRows[(upcomingIdx + 1) % 2];
+      setRowRole(waits, false);
+      setRowRole(rests, false);
+      setRowText(waits, nextLine.text, true);
+      setRowText(rests, LYRIC_REST, true);
+      showSingers(null, nextLine, rests.el, waits.el);
+    }
+    return;
+  }
+
+  const [top, bottom] = lyricRows;
+  setRowRole(top, true);
+  setRowRole(bottom, false);
+  singRow(top);
+  const topText = line ? line.text : LYRIC_REST;
+  const bottomText = nextLine ? nextLine.text : "";
+  const prev = lyricLineShown;
+  const moved =
+    style === "slide" &&
+    line &&
+    prev &&
+    prev.idx !== sungIdx &&
+    bottom.base.textContent === topText &&
+    topText !== top.base.textContent;
+  const apply = () => {
+    setRowText(top, topText, false);
+    setRowText(bottom, bottomText, style === "slide" && !moved);
+  };
+  if (moved) slideUp(top, bottom, apply);
+  else apply();
+  lyricLineShown = { idx: sungIdx, text: topText };
+  setLyricSweep(line ? progress : 0);
+  showSingers(line, nextLine, top.el, bottom.el);
+}
 
 function computeLineSweepProgress(line, nowMs) {
   // Server-made curve [[ms, fraction], ...] that follows the singer (pauses on breaths).
@@ -1237,29 +1395,31 @@ function updateLyricsFrame() {
           break;
         }
       }
+      let progress = 0;
+      if (activeIdx !== -1) {
+        progress = computeLineSweepProgress(lines[activeIdx], nowMs);
+      } else {
+        // Between lines: a short gap keeps the line just sung, fully lit.
+        const nextIdx = lines.findIndex((ln) => ln.start_ms > nowMs);
+        const prevIdx = nextIdx === -1 ? -1 : nextIdx - 1;
+        if (
+          prevIdx >= 0 &&
+          lines[prevIdx].end_ms <= nowMs &&
+          lines[nextIdx].start_ms - lines[prevIdx].end_ms < SHORT_GAP_MS
+        ) {
+          activeIdx = prevIdx;
+          progress = 1;
+        }
+      }
 
       if (activeIdx !== -1) {
-        const line = lines[activeIdx];
-        const nextLine = lines[activeIdx + 1] || null;
-        const progress = computeLineSweepProgress(line, nowMs);
-
-        if (lyricCurrentBase.textContent !== line.text) {
-          lyricCurrentBase.textContent = line.text;
-          lyricCurrentFill.textContent = line.text;
-        }
-        setLyricSweep(progress);
-        lyricNextEl.textContent = nextLine ? nextLine.text : "";
-        showSingers(line, nextLine);
+        renderLyricRows(lines, activeIdx, progress, -1);
         lyricsOverlay.hidden = false;
       } else {
         // Show upcoming line during intro or instrumental gaps (up to 30s)
-        const upcoming = lines.find((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 30000);
-        if (upcoming) {
-          lyricCurrentBase.textContent = "♪ ... ♪";
-          lyricCurrentFill.textContent = "♪ ... ♪";
-          setLyricSweep(0);
-          lyricNextEl.textContent = upcoming.text;
-          showSingers(null, upcoming);
+        const upIdx = lines.findIndex((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 30000);
+        if (upIdx !== -1) {
+          renderLyricRows(lines, -1, 0, upIdx);
           lyricsOverlay.hidden = false;
         } else {
           lyricsOverlay.hidden = true;

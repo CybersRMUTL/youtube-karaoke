@@ -48,6 +48,7 @@ const foreignLyrics = document.getElementById("foreign-lyrics");
 const videoQuality = document.getElementById("video-quality");
 const pictureUpgrades = document.getElementById("picture-upgrades");
 const duetColors = document.getElementById("duet-colors");
+const lineStyle = document.getElementById("line-style");
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
 const btnOffsetPlus = document.getElementById("btn-offset-plus");
@@ -318,6 +319,9 @@ function renderState(st) {
   }
   if (duetColors && document.activeElement !== duetColors) {
     duetColors.value = lyr.duet_colors === false ? "off" : "on";
+  }
+  if (lineStyle && lyr.line_style && document.activeElement !== lineStyle) {
+    lineStyle.value = lyr.line_style;
   }
   const subsOn = lyr.mode !== "off";
   btnToggleSubs.setAttribute("aria-pressed", String(subsOn));
@@ -901,6 +905,10 @@ btnKeyDown.addEventListener("click", () => {
 btnKeyUp.addEventListener("click", () => {
   const cur = roomState?.audio_fx?.pitch_semitones || 0;
   postJson("/api/audio-fx", { pitch_semitones: Math.min(10, cur + 1) });
+});
+
+lineStyle?.addEventListener("change", () => {
+  postJson("/api/lyrics", { line_style: lineStyle.value });
 });
 
 duetColors?.addEventListener("change", () => {

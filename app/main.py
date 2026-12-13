@@ -271,6 +271,7 @@ class LyricsPayload(BaseModel):
     lrc_id: int | None = None
     reset_lrc: bool = False
     duet_colors: bool | None = None
+    line_style: Literal["alternate", "slide", "instant"] | None = None
 
 
 def _get_lan_ip() -> str:
@@ -1135,6 +1136,7 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         lrc_id=payload.lrc_id,
         reset_lrc=payload.reset_lrc,
         duet_colors=payload.duet_colors,
+        line_style=payload.line_style,
     )
 
 

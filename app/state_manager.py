@@ -10,7 +10,22 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from app.youtube_service import get_foreign_lyrics_mode, get_picture_upgrades, get_video_height
+from app.youtube_service import (
+    get_foreign_lyrics_mode,
+    get_picture_upgrades,
+    get_video_height,
+    read_settings,
+    save_setting,
+)
+
+# How Stage moves from one lyric line to the next: "alternate" (two rows sung in turn,
+# like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
+LINE_STYLES = ("alternate", "slide", "instant")
+
+
+def _saved_line_style() -> str:
+    style = read_settings().get("lyric_line_style")
+    return style if style in LINE_STYLES else "alternate"
 
 
 class KaraokeStateManager:
@@ -47,6 +62,7 @@ class KaraokeStateManager:
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
+            "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
             "lang": None,
             "offset_ms": 0,
             "lrc_id": None,
@@ -406,8 +422,12 @@ class KaraokeStateManager:
         lrc_id: int | None = None,
         reset_lrc: bool = False,
         duet_colors: bool | None = None,
+        line_style: str | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
+            if line_style in LINE_STYLES and line_style != self.lyrics["line_style"]:
+                self.lyrics["line_style"] = line_style
+                save_setting("lyric_line_style", line_style)
             if mode in ("auto", "always", "off"):
                 self.lyrics["mode"] = mode
             if duet_colors is not None:

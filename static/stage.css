@@ -515,13 +515,50 @@ body {
   box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
 }
 
-.lyric-line.active {
+.lyric-line {
   position: relative;
   display: inline-block;
+  max-inline-size: 100%;
+  line-height: 1.35;
+}
+
+.lyric-line.active {
   font-size: clamp(1.3rem, 2.9vw, 2.65rem);
   font-weight: 800;
-  line-height: 1.35;
-  max-inline-size: 100%;
+}
+
+.lyric-line.next .lyric-fill {
+  visibility: hidden;
+}
+
+.lyrics-backdrop {
+  position: relative;
+}
+
+/* สลับบน/ล่าง: the rows never move; the one being sung grows, the one waiting shrinks. */
+.lyrics-overlay[data-line-style="alternate"] .lyric-line {
+  margin: 0.15rem 0;
+  transition: font-size 0.32s ease, color 0.32s ease;
+}
+.lyrics-overlay[data-line-style="alternate"] .lyric-line .lyric-base {
+  transition: color 0.32s ease;
+}
+
+/* New text in a row fades in instead of popping. */
+.lyric-line.swap-in {
+  animation: lyric-swap-in 0.36s ease both;
+}
+@keyframes lyric-swap-in {
+  from { opacity: 0; transform: translateY(0.35em); }
+  to { opacity: 1; transform: none; }
+}
+
+/* เลื่อนขึ้นนุ่ม: the line just sung drifts up and fades. */
+.lyric-leaving {
+  animation: lyric-leave 0.4s ease forwards;
+}
+@keyframes lyric-leave {
+  to { opacity: 0; transform: translateY(-60%); }
 }
 
 .lyric-base {
