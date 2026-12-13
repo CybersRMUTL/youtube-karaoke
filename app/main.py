@@ -8,7 +8,6 @@ import io
 import os
 import random
 import secrets
-import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -40,6 +39,7 @@ from app.auth import (
 )
 from app import lyric_align_service
 from app.lyrics_service import search_lrclib
+from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
@@ -73,6 +73,12 @@ async def lifespan(_app: FastAPI):
     print(f"\n{'=' * 54}")
     print(f"  [HOST CONTROL PIN] : {pin}")
     print("  (กำหนดเองได้ผ่าน env: KARAOKE_ADMIN_PIN=...)")
+    base = f"http://{_get_lan_ip()}:{os.environ.get('KARAOKE_PORT') or 8000}"
+    print(f"  หน้าแรก   : {base}/")
+    print(f"  ควบคุม    : {base}/control")
+    print(f"  ขอเพลง    : {base}/join")
+    print("  เวที(เครื่องนี้, ปรับคีย์ได้): http://localhost:"
+          f"{os.environ.get('KARAOKE_PORT') or 8000}/stage")
     print(f"{'=' * 54}\n", flush=True)
     yield
     watcher.cancel()
@@ -222,12 +228,12 @@ class LyricsPayload(BaseModel):
 
 
 def _get_lan_ip() -> str:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
+    """The address phones should use: the one the server was started on (app.serve), else
+    this machine's main network address."""
+    served = os.environ.get("KARAOKE_SERVE_HOST", "")
+    if served and served not in ("0.0.0.0", "127.0.0.1"):
+        return served
+    return primary_ip() or "127.0.0.1"
 
 
 @app.get("/")

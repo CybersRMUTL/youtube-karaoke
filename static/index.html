@@ -28,7 +28,7 @@
     }
     main {
       inline-size: 100%;
-      max-inline-size: 860px;
+      max-inline-size: 1080px;
       text-align: center;
     }
     h1 {
@@ -77,6 +77,31 @@
       background: rgba(244, 114, 182, 0.15);
       color: var(--pink);
     }
+    .tag.join {
+      background: rgba(16, 185, 129, 0.14);
+      color: #047857;
+    }
+    .qr {
+      align-self: center;
+      inline-size: min(100%, 190px);
+      aspect-ratio: 1;
+      padding: 0.5rem;
+      border-radius: 14px;
+      background: #fff;
+      border: 1px solid var(--border);
+    }
+    .qr img {
+      display: block;
+      inline-size: 100%;
+      block-size: 100%;
+    }
+    .join-url {
+      font-size: 0.85rem;
+      color: #047857;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
     .card h2 {
       margin: 0;
       font-size: 1.35rem;
@@ -106,7 +131,7 @@
 <body>
   <main>
     <h1>YouTube Karaoke System</h1>
-    <p class="subtitle">เลือกบทบาทของเครื่องนี้ (ต่อโปรเจ็คเตอร์ หรือ เครื่องควบคุมคิวและเสียง)</p>
+    <p class="subtitle">เลือกบทบาทของเครื่องนี้ (ต่อโปรเจ็คเตอร์ หรือ เครื่องควบคุมคิวและเสียง) หรือให้เพื่อนสแกน QR เพื่อขอเพลง</p>
 
     <div class="cards">
       <a class="card" href="/stage">
@@ -119,6 +144,16 @@
         <span class="tag ctrl">2. BACKEND (CONTROLLER)</span>
         <h2>เครื่องควบคุม / จัดคิวเพลง</h2>
         <p>สำหรับค้นหาเพลง YouTube จัดคิวเพลง ตัด/เปิดเสียงร้อง เพิ่มลดคีย์ และควบคุมการเล่นแบบเรียลไทม์</p>
+      </a>
+
+      <a class="card" href="/join">
+        <span class="tag join">3. ระบบขอเพลง (GUEST)</span>
+        <h2>สแกนเพื่อขอเพลง</h2>
+        <p>เพื่อนสแกน QR ด้วยมือถือใน Wi-Fi เดียวกัน แล้วค้นหาเพลงและเพิ่มเข้าคิวพร้อมชื่อผู้ร้องได้เลย ไม่ต้องใช้ PIN</p>
+        <div class="qr">
+          <img src="/api/qr.svg?target=join" alt="QR Code สำหรับเปิดหน้าขอเพลง" width="190" height="190">
+        </div>
+        <span class="join-url" id="lan-join-url">กำลังตรวจสอบ...</span>
       </a>
     </div>
 
@@ -133,9 +168,11 @@
       .then((r) => r.json())
       .then((d) => {
         document.getElementById("lan-control-url").textContent = d.control_url;
+        document.getElementById("lan-join-url").textContent = d.join_url;
       })
       .catch(() => {
         document.getElementById("lan-control-url").textContent = location.origin + "/control";
+        document.getElementById("lan-join-url").textContent = location.origin + "/join";
       });
   </script>
 </body>

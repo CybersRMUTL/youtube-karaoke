@@ -31,14 +31,14 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   esac
 done
 
-# Stop the karaoke server listening on $port (only ours: app.main:app).
+# Stop the karaoke server listening on $port (only ours: app.serve or app.main:app).
 stop_server() {
   local pids pid cmd ours=() other=()
   pids="$(lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
   [ -z "$pids" ] && return 0
   for pid in $pids; do
     cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
-    if [[ "$cmd" == *app.main:app* ]]; then
+    if [[ "$cmd" == *app.main:app* || "$cmd" == *app.serve* ]]; then
       ours+=("$pid")
       # With --reload the listening worker has a reloader parent: stop that too.
       local ppid
@@ -71,15 +71,29 @@ if [ "$action" = "stop" ]; then
   exit 0
 fi
 
-uvicorn="$repo/.venv/bin/uvicorn"
-if [ ! -x "$uvicorn" ]; then
-  echo "karaoke: $uvicorn not found. Create the virtualenv first:" >&2
+python="$repo/.venv/bin/python"
+if [ ! -x "$python" ]; then
+  echo "karaoke: $python not found. Create the virtualenv first:" >&2
   echo "  cd \"$repo\" && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" >&2
   exit 1
 fi
 
 cd "$repo"  # app imports and .cache/ are relative to the repository
-exec "$uvicorn" app.main:app \
-  --host "${KARAOKE_HOST:-0.0.0.0}" \
-  --port "$port" \
-  "$@"
+
+# Only --port / --host given: serve on the main network address (+ localhost for the
+# Stage's key shifting), see app/serve.py. Any other option (e.g. --reload) goes to
+# uvicorn itself, still on the main network address unless --host says otherwise.
+plain=1
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    --port | --host) i=$((i + 1)) ;;
+    --port=* | --host=*) ;;
+    *) plain=0 ;;
+  esac
+done
+if [ "$plain" = 1 ]; then
+  exec "$python" -m app.serve --port "$port" "$@"
+fi
+host="${KARAOKE_HOST:-$("$python" -c 'from app.netinfo import primary_ip; print(primary_ip() or "0.0.0.0")')}"
+export KARAOKE_SERVE_HOST="$host" KARAOKE_PORT="$port"
+exec "$repo/.venv/bin/uvicorn" app.main:app --host "$host" --port "$port" "$@"
