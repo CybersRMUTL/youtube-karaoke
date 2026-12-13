@@ -91,6 +91,15 @@ const btnPlaylistDelete = document.getElementById("btn-playlist-delete");
 const btnPlaylistPlayAll = document.getElementById("btn-playlist-play-all");
 const btnPlaylistShuffle = document.getElementById("btn-playlist-shuffle");
 const btnPlaylistAppend = document.getElementById("btn-playlist-append");
+const tabHistory = document.getElementById("tab-history");
+const historyCount = document.getElementById("history-count");
+const historyFilter = document.getElementById("history-filter");
+const historyList = document.getElementById("history-list");
+const historyEmpty = document.getElementById("history-empty");
+const playlistFilterAll = document.getElementById("playlist-filter-all");
+const playlistFilterResults = document.getElementById("playlist-filter-results");
+const playlistFilterEmpty = document.getElementById("playlist-filter-empty");
+const playlistFilterOne = document.getElementById("playlist-filter-one");
 const playlistSongsEmpty = document.getElementById("playlist-songs-empty");
 const playlistSongsList = document.getElementById("playlist-songs-list");
 
@@ -135,6 +144,8 @@ let lastSearchData = null;
 let lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
 let playlistsCache = [];
 let activePlaylistId = null;
+let historySongs = []; // played songs still downloaded (/api/library), last played first
+let historyQueueId; // the playing song when the history was last loaded
 let pickerTargetSong = null;
 
 btnOpenSettings?.addEventListener("click", () => settingsDialog.showModal());
@@ -203,6 +214,11 @@ function renderProgress(position, duration, isPlaying) {
 function renderState(st) {
   roomState = st;
   const song = st.current_song;
+  const qid = song ? song.queue_id : null;
+  if (qid !== historyQueueId) {
+    historyQueueId = qid;
+    setTimeout(loadLibrary, 3000); // the server notes a song as played within ~2 s
+  }
 
   if (song) {
     npEmpty.hidden = true;
@@ -1102,6 +1118,7 @@ function connectWebSocket() {
 
 loadNetworkInfo();
 loadPlaylists();
+loadLibrary();
 connectWebSocket();
 
 // ---------------- Playlists & Picker ----------------
@@ -1114,6 +1131,8 @@ function switchLeftTab(target) {
   });
   if (tabSearch) tabSearch.hidden = target !== "search";
   if (tabPlaylists) tabPlaylists.hidden = target !== "playlists";
+  if (tabHistory) tabHistory.hidden = target !== "history";
+  if (target === "history") loadLibrary();
 }
 
 leftTabBtns.forEach((btn) => {
@@ -1202,6 +1221,8 @@ function renderPlaylists() {
     playlistListEl.appendChild(li);
   });
 
+  renderPlaylistFilter();
+
   if (activePlaylistId) {
     const active = playlistsCache.find((p) => p.playlist_id === activePlaylistId);
     if (active) {
@@ -1225,6 +1246,7 @@ function openPlaylistDetail(playlistId) {
   }
   if (playlistListView) playlistListView.hidden = true;
   if (playlistDetailView) playlistDetailView.hidden = false;
+  if (playlistFilterOne) playlistFilterOne.value = "";
   renderPlaylistDetail(pl);
 }
 
@@ -1244,7 +1266,11 @@ function renderPlaylistDetail(pl) {
   if (btnPlaylistAppend) btnPlaylistAppend.disabled = songs.length === 0;
 
   playlistSongsList.innerHTML = "";
+  const q = playlistFilterOne ? playlistFilterOne.value : "";
+  let shown = 0;
   songs.forEach((song, idx) => {
+    if (!songMatches(song, q)) return;
+    shown += 1;
     const actions = [
       makeButton({
         text: "▶",
@@ -1291,7 +1317,154 @@ function renderPlaylistDetail(pl) {
       buildSongRow(song, { titlePrefix: `${idx + 1}. `, actions })
     );
   });
+  if (songs.length && !shown) {
+    playlistSongsEmpty.hidden = false;
+    playlistSongsEmpty.textContent = "ไม่พบเพลงที่ค้นหาในเพลย์ลิสต์นี้";
+  } else {
+    playlistSongsEmpty.textContent = 'เพลย์ลิสต์นี้ยังไม่มีเพลง — ค้นหาเพลงแล้วกด "+ ลิสต์" เพื่อเพิ่มได้เลย';
+  }
 }
+
+// ---------------- Searching song lists (playlists, play history) ----------------
+
+function foldText(text) {
+  return String(text || "").toLocaleLowerCase("th").normalize("NFC");
+}
+
+// Every word typed must appear in the title or channel, in any order.
+function songMatches(song, query) {
+  const words = foldText(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = foldText(`${song.title} ${song.channel}`);
+  return words.every((w) => hay.includes(w));
+}
+
+function addSubtextPrefix(row, text) {
+  const sub = row.querySelector(".song-subtext");
+  if (!sub) return;
+  const tag = document.createElement("span");
+  tag.className = "song-from";
+  tag.textContent = text;
+  sub.prepend(tag, " • ");
+}
+
+function queueSongButtons(song, { withPicker = false } = {}) {
+  const payload = songPayloadFromItem(song);
+  const buttons = [
+    makeButton({
+      text: "▶",
+      className: "icon-btn btn-primary",
+      ariaLabel: `เล่น ${song.title} ทันที`,
+      onClick: () => postJson("/api/queue/add", { ...payload, requested_by: "Host", play_now: true }),
+    }),
+    makeButton({
+      text: "+ คิว",
+      className: "btn-secondary",
+      ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
+      onClick: async (_e, btn) => {
+        btn.textContent = "✓ เพิ่มแล้ว";
+        await postJson("/api/queue/add", { ...payload, requested_by: "Host", play_now: false });
+      },
+    }),
+  ];
+  if (withPicker) {
+    buttons.push(
+      makeButton({
+        text: "+ ลิสต์",
+        className: "btn-secondary",
+        ariaLabel: `เพิ่ม ${song.title} ลงเพลย์ลิสต์`,
+        onClick: () => openPlaylistPicker(payload),
+      })
+    );
+  }
+  return buttons;
+}
+
+// Playlist list view: typing shows the matching songs of every playlist instead of the cards.
+function renderPlaylistFilter() {
+  if (!playlistFilterAll || !playlistFilterResults) return;
+  const q = playlistFilterAll.value.trim();
+  const searching = q.length > 0;
+  playlistListEl.hidden = searching;
+  if (playlistCreateForm) playlistCreateForm.hidden = searching;
+  if (searching) playlistEmpty.hidden = true;
+  playlistFilterResults.hidden = !searching;
+  playlistFilterResults.innerHTML = "";
+  if (!searching) {
+    if (playlistFilterEmpty) playlistFilterEmpty.hidden = true;
+    return;
+  }
+  let shown = 0;
+  playlistsCache.forEach((pl) => {
+    (pl.songs || []).forEach((song) => {
+      if (!songMatches(song, q)) return;
+      shown += 1;
+      const actions = queueSongButtons(song);
+      actions.push(
+        makeButton({
+          text: "เปิด",
+          className: "btn-secondary",
+          ariaLabel: `เปิดเพลย์ลิสต์ ${pl.name}`,
+          onClick: () => openPlaylistDetail(pl.playlist_id),
+        })
+      );
+      const row = buildSongRow(song, { actions });
+      addSubtextPrefix(row, `🎵 ${pl.name}`);
+      playlistFilterResults.appendChild(row);
+    });
+  });
+  if (playlistFilterEmpty) playlistFilterEmpty.hidden = shown > 0;
+}
+
+playlistFilterAll?.addEventListener("input", renderPlaylistFilter);
+playlistFilterOne?.addEventListener("input", () => {
+  const pl = playlistsCache.find((p) => p.playlist_id === activePlaylistId);
+  if (pl) renderPlaylistDetail(pl);
+});
+
+function playedAgo(epochSec) {
+  const sec = Math.max(0, Date.now() / 1000 - epochSec);
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))} นาทีที่แล้ว`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} ชม.ที่แล้ว`;
+  const days = Math.round(sec / 86400);
+  return days < 30 ? `${days} วันที่แล้ว` : new Date(epochSec * 1000).toLocaleDateString("th-TH");
+}
+
+async function loadLibrary() {
+  try {
+    const resp = await fetch("/api/library");
+    if (!resp.ok) return;
+    historySongs = (await resp.json()).songs || [];
+    renderHistory();
+  } catch {
+    // ignore
+  }
+}
+
+function renderHistory() {
+  if (historyCount) historyCount.textContent = String(historySongs.length);
+  if (!historyList || !historyEmpty) return;
+  const q = historyFilter ? historyFilter.value : "";
+  const queuedIds = getQueuedVideoIds();
+  historyList.innerHTML = "";
+  let shown = 0;
+  historySongs.forEach((song) => {
+    if (!songMatches(song, q)) return;
+    shown += 1;
+    const row = buildSongRow(song, {
+      inQueue: queuedIds.has(song.video_id),
+      actions: queueSongButtons(song, { withPicker: true }),
+    });
+    addSubtextPrefix(row, song.plays > 1 ? `${playedAgo(song.last_played)} · ${song.plays} ครั้ง` : playedAgo(song.last_played));
+    historyList.appendChild(row);
+  });
+  historyEmpty.hidden = shown > 0;
+  historyEmpty.textContent = historySongs.length
+    ? "ไม่พบเพลงที่ค้นหาในเพลงที่เคยเล่น"
+    : "ยังไม่มีเพลงที่เล่นแล้วเก็บไว้ในเครื่อง";
+}
+
+historyFilter?.addEventListener("input", renderHistory);
 
 async function playPlaylist(playlistId, { mode = "replace", shuffle = false } = {}) {
   await postJson(`/api/playlists/${encodeURIComponent(playlistId)}/play`, {

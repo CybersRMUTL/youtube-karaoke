@@ -41,6 +41,7 @@ from app.auth import (
     verify_session_token,
 )
 from app import lyric_align_service
+from app.library_service import Library
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
@@ -131,6 +132,12 @@ async def _revalidate_static(request: Request, call_next):
         response.headers["Cache-Control"] = "no-cache"
     return response
 playlist_service = PlaylistService()
+# Songs played here, so the ones still downloaded can be played again at once.
+library = Library(
+    Path(os.environ["KARAOKE_LIBRARY_FILE"])
+    if os.environ.get("KARAOKE_LIBRARY_FILE")
+    else BASE_DIR / ".cache" / "library.json"
+)
 
 
 class SongPayload(BaseModel):
@@ -652,6 +659,19 @@ def _room_prep() -> dict[str, dict[str, Any]]:
     return out
 
 
+_last_played_queue_id: str | None = None
+
+
+def _note_song_played() -> None:
+    """Each song that starts on stage goes into the play history ("เคยเล่น")."""
+    global _last_played_queue_id
+    song = state.current_song
+    if not song or song.get("queue_id") == _last_played_queue_id:
+        return
+    _last_played_queue_id = song.get("queue_id")
+    library.record(song, played=True)
+
+
 _SHARPEN_AHEAD = 6  # songs in line whose picture is brought up to the chosen quality
 
 
@@ -681,6 +701,10 @@ async def _keep_room_ready() -> None:
     failures: dict[str, int] = {}
     while True:
         await asyncio.sleep(_SUBTITLE_WATCH_INTERVAL_S)
+        try:
+            _note_song_played()
+        except Exception as exc:
+            print(f"[Library] noting the song played failed: {exc}", flush=True)
         try:
             _prepare_upcoming()
         except Exception as exc:
@@ -833,6 +857,7 @@ async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any
     prefetch_media(payload.video_id)
     if not payload.is_karaoke:
         _queue_ai(payload.video_id)
+    library.record(payload.model_dump())
     return await state.enqueue(
         payload.model_dump(exclude={"play_now", "is_guest"}),
         play_now=False if payload.is_guest else payload.play_now,
@@ -1011,6 +1036,12 @@ async def api_listen_mode(payload: ListenModePayload) -> dict[str, Any]:
 async def _broadcast_playlists(playlists: list[dict[str, Any]]) -> None:
     _remember_playlists(playlists)
     await state.broadcast({"type": "playlists", "playlists": playlists})
+
+
+@app.get("/api/library", dependencies=[Depends(require_host)])
+async def api_library() -> dict[str, Any]:
+    """Songs played before that are still downloaded: they start at once."""
+    return {"songs": library.cached_songs(is_media_cached)}
 
 
 @app.get("/api/playlists", dependencies=[Depends(require_host)])

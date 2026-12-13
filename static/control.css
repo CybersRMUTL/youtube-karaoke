@@ -1034,7 +1034,7 @@ input[type="range"] {
 /* Deck Tabs */
 .deck-tabs {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.35rem;
   padding: 0.25rem;
   border-radius: 12px;
@@ -1059,6 +1059,39 @@ input[type="range"] {
 
 .tabpanel[hidden] {
   display: none;
+}
+
+/* Lists and forms in the left panel set their own display; hidden must still hide them. */
+.search-panel [hidden] {
+  display: none !important;
+}
+
+/* Search box over a song list (playlists, play history) */
+.list-filter {
+  inline-size: 100%;
+  padding: 0.45rem 0.75rem;
+  margin-bottom: 0.6rem;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.86rem;
+  flex-shrink: 0;
+}
+
+.list-filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ready-badge {
+  background: var(--mint-soft);
+  color: var(--mint-text);
+}
+
+.song-from {
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
 .queue-toolbar {

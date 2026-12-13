@@ -9,6 +9,12 @@ from app.main import app, playlist_service, state
 
 
 @pytest.fixture(autouse=True)
+def _library_in_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_main.library, "path", tmp_path / "library.json")
+    monkeypatch.setattr(app_main.library, "_songs", None)
+
+
+@pytest.fixture(autouse=True)
 def _disable_background_media_jobs(monkeypatch):
     monkeypatch.setattr(app_main, "prefetch_media", lambda _vid: None)
     monkeypatch.setattr(app_main, "trigger_ai_separation", lambda *_a, **_k: None)
@@ -1036,4 +1042,26 @@ def test_queue_rows_say_what_is_being_done_to_get_each_song_ready(monkeypatch, t
     assert state.snapshot()["prep_status"]["sep00000001"]["done"] == 1
     state.subtitle_status.pop("rdy00000001", None)
     state.prep_status = {}
+    _reset_state()
+
+
+def test_songs_played_and_still_downloaded_can_be_played_again(monkeypatch):
+    _reset_state()
+    client = TestClient(app)
+    _login_host(client)
+    cached = {"played00001", "played00002"}
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v in cached)
+    for vid, title in (("played00001", "first"), ("played00002", "second"), ("gone0000001", "pruned")):
+        client.post("/api/queue/add", json={"video_id": vid, "title": title, "channel": "c",
+                                            "duration": 200, "duration_text": "3:20", "is_guest": True})
+    assert client.get("/api/library").json()["songs"] == []  # queued, not played yet
+    titles = {"played00001": "first", "played00002": "second", "gone0000001": "pruned"}
+    for vid in ("played00001", "gone0000001", "played00002"):
+        state.current_song = {"video_id": vid, "queue_id": f"q-{vid}", "title": titles[vid]}
+        app_main._note_song_played()
+        app_main._note_song_played()  # same song still playing: counted once
+    songs = client.get("/api/library").json()["songs"]
+    assert [s["title"] for s in songs] == ["second", "first"]  # last played first; pruned left out
+    assert songs[0]["plays"] == 1 and songs[0]["duration_text"] == "3:20"
+    assert TestClient(app).get("/api/library").status_code in (401, 403)
     _reset_state()

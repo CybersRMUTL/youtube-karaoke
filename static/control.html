@@ -44,10 +44,13 @@
     <section class="panel search-panel" id="panel-search" aria-labelledby="search-heading">
       <div class="deck-tabs" role="tablist" aria-label="ค้นหาหรือเพลย์ลิสต์">
         <button type="button" class="deck-tab active" role="tab" aria-selected="true" data-left-tab="search">
-          🔍 ค้นหาเพลง
+          🔍 ค้นหา
         </button>
         <button type="button" class="deck-tab" role="tab" aria-selected="false" data-left-tab="playlists">
           🎵 เพลย์ลิสต์ (<span id="playlist-count">0</span>)
+        </button>
+        <button type="button" class="deck-tab" role="tab" aria-selected="false" data-left-tab="history">
+          🕘 เคยเล่น (<span id="history-count">0</span>)
         </button>
       </div>
 
@@ -86,6 +89,10 @@
           <div class="panel-head">
             <h2>เพลย์ลิสต์ของฉัน</h2>
           </div>
+          <label class="visually-hidden" for="playlist-filter-all">ค้นหาเพลงในทุกเพลย์ลิสต์</label>
+          <input type="search" id="playlist-filter-all" class="list-filter" placeholder="🔎 ค้นหาเพลงในทุกเพลย์ลิสต์..." autocomplete="off">
+          <ol class="results-list scroll-list" id="playlist-filter-results" hidden></ol>
+          <p class="empty-msg" id="playlist-filter-empty" hidden>ไม่พบเพลงที่ค้นหาในเพลย์ลิสต์</p>
           <form id="playlist-create-form" class="playlist-create-form">
             <label class="visually-hidden" for="playlist-name-input">ชื่อเพลย์ลิสต์ใหม่</label>
             <input
@@ -115,9 +122,22 @@
             <button type="button" class="btn-secondary" id="btn-playlist-shuffle">🔀 สุ่มเล่น</button>
             <button type="button" class="btn-secondary" id="btn-playlist-append">+ เข้าคิว</button>
           </div>
+          <label class="visually-hidden" for="playlist-filter-one">ค้นหาเพลงในเพลย์ลิสต์นี้</label>
+          <input type="search" id="playlist-filter-one" class="list-filter" placeholder="🔎 ค้นหาในเพลย์ลิสต์นี้..." autocomplete="off">
           <p class="empty-msg" id="playlist-songs-empty">เพลย์ลิสต์นี้ยังไม่มีเพลง — ค้นหาเพลงแล้วกด "+ ลิสต์" เพื่อเพิ่มได้เลย</p>
           <ol class="results-list scroll-list" id="playlist-songs-list"></ol>
         </div>
+      </div>
+
+      <div id="tab-history" class="tabpanel" hidden>
+        <div class="panel-head">
+          <h2>เพลงที่เคยเล่น</h2>
+          <span class="badge ready-badge">⚡ เล่นได้ทันที</span>
+        </div>
+        <label class="visually-hidden" for="history-filter">ค้นหาเพลงที่เคยเล่น</label>
+        <input type="search" id="history-filter" class="list-filter" placeholder="🔎 ค้นหาเพลงที่เคยเล่น..." autocomplete="off">
+        <p class="empty-msg" id="history-empty">ยังไม่มีเพลงที่เล่นแล้วเก็บไว้ในเครื่อง</p>
+        <ol class="results-list scroll-list" id="history-list"></ol>
       </div>
     </section>
 
