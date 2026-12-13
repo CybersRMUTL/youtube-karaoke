@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Start (or restart) the karaoke server from any folder.
+# Start (or restart) the karaoke server from any folder. The work is in app/cli.py, the
+# same on macOS, Linux and Windows (scripts/karaoke.cmd):
 #   karaoke                  -> stop the server already on the port, then start a new one
 #   karaoke stop             -> only stop it
-#   karaoke --port 8080      -> extra arguments go to uvicorn (later ones win)
-#   KARAOKE_PORT=8080 karaoke
+#   karaoke --port 8080      -> another port (KARAOKE_PORT works too)
 #   karaoke --https-port 0   -> no HTTPS for the Stage (default: https on port 8443)
 set -euo pipefail
 
@@ -16,85 +16,12 @@ while [ -L "$src" ]; do
 done
 repo="$(cd -P "$(dirname "$src")/.." && pwd)"
 
-action="start"
-if [ "${1:-}" = "stop" ]; then
-  action="stop"
-  shift
-fi
-
-# The port this run uses: KARAOKE_PORT, overridden by a --port in the arguments.
-port="${KARAOKE_PORT:-8000}"
-args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do
-  case "${args[$i]}" in
-    --port=*) port="${args[$i]#--port=}" ;;
-    --port) [ $((i + 1)) -lt ${#args[@]} ] && port="${args[$((i + 1))]}" ;;
-  esac
-done
-
-# Stop the karaoke server listening on $port (only ours: app.serve or app.main:app).
-stop_server() {
-  local pids pid cmd ours=() other=()
-  pids="$(lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-  [ -z "$pids" ] && return 0
-  for pid in $pids; do
-    cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
-    if [[ "$cmd" == *app.main:app* || "$cmd" == *app.serve* ]]; then
-      ours+=("$pid")
-      # With --reload the listening worker has a reloader parent: stop that too.
-      local ppid
-      ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
-      if [ -n "$ppid" ] && [[ "$(ps -o command= -p "$ppid" 2>/dev/null || true)" == *app.main:app* ]]; then
-        ours+=("$ppid")
-      fi
-    else
-      other+=("$pid: $cmd")
-    fi
-  done
-  if [ ${#other[@]} -gt 0 ]; then
-    echo "karaoke: port $port is used by another program, not stopping it:" >&2
-    printf '  %s\n' "${other[@]}" >&2
-    exit 1
-  fi
-  echo "karaoke: stopping the server on port $port (pid ${ours[*]})"
-  kill -TERM "${ours[@]}" 2>/dev/null || true
-  for _ in $(seq 1 50); do  # up to 10 s for a clean shutdown
-    lsof -nP -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || return 0
-    sleep 0.2
-  done
-  echo "karaoke: still running after 10 s, forcing it to stop" >&2
-  kill -KILL "${ours[@]}" 2>/dev/null || true
-  sleep 0.5
-}
-
-stop_server
-if [ "$action" = "stop" ]; then
-  exit 0
-fi
-
 python="$repo/.venv/bin/python"
 if [ ! -x "$python" ]; then
-  echo "karaoke: $python not found. Create the virtualenv first:" >&2
+  echo "karaoke: $python not found. Install first (see README), or:" >&2
   echo "  cd \"$repo\" && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" >&2
   exit 1
 fi
 
-cd "$repo"  # app imports and .cache/ are relative to the repository
-
-# Only --port / --host / --https-port given: serve on the main network address (+ localhost
-# and HTTPS on 8443 for the Stage's key shifting), see app/serve.py. Any other option (e.g. --reload) goes to
-# uvicorn itself, still on the main network address unless --host says otherwise.
-plain=1
-for ((i = 0; i < ${#args[@]}; i++)); do
-  case "${args[$i]}" in
-    --port | --host | --https-port) i=$((i + 1)) ;;
-    --port=* | --host=* | --https-port=*) ;;
-    *) plain=0 ;;
-  esac
-done
-if [ "$plain" = 1 ]; then
-  exec "$python" -m app.serve --port "$port" "$@"
-fi
-host="${KARAOKE_HOST:-$("$python" -c 'from app.netinfo import primary_ip; print(primary_ip() or "0.0.0.0")')}"
-export KARAOKE_SERVE_HOST="$host" KARAOKE_PORT="$port"
-exec "$repo/.venv/bin/uvicorn" app.main:app --host "$host" --port "$port" "$@"
+cd "$repo"
+exec "$python" -m app.cli "$@"

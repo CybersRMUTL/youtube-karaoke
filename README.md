@@ -13,6 +13,30 @@
 
 ต้องมี 4 อย่างในเครื่อง: **Git**, **Python 3.11 ขึ้นไป**, **ffmpeg** (ใช้รวมภาพกับเสียงและแยกเสียงร้อง) และ **Node.js** (yt-dlp ใช้ถอดรหัสวิดีโอ YouTube) ครั้งแรกที่ใช้ระบบจะดาวน์โหลดโมเดล AI อีกราว 1.5–3 GB ควรมีที่ว่างในดิสก์อย่างน้อย 25 GB (แคชเพลงเริ่มต้น 20 GB)
 
+### ติดตั้งด้วยคำสั่งเดียว (แนะนำ)
+
+สคริปต์ติดตั้งโปรแกรมที่ขาดให้เอง (Git, Python, ffmpeg, Node.js) ดาวน์โหลดโปรเจกต์ไปที่โฟลเดอร์ `youtube-karaoke` ในโฟลเดอร์ผู้ใช้ ติดตั้งไลบรารี (เจอการ์ดจอ Nvidia จะใช้ชุดสำหรับ Nvidia ให้) และตั้งคำสั่ง `karaoke` ให้ใช้ได้จากทุกที่ สั่งซ้ำเมื่อไรก็เป็นการอัปเดต
+
+**macOS / Linux** (Terminal):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh | bash
+```
+
+**Windows 10 / 11** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.ps1 | iex
+```
+
+เสร็จแล้วเปิด Terminal / PowerShell ใหม่ 1 ครั้ง แล้วใช้คำสั่งเดียวกันทุกระบบ:
+
+- `karaoke` — เปิดระบบ (ถ้าเปิดอยู่แล้วจะปิดตัวเดิมแล้วเปิดใหม่)
+- `karaoke stop` — ปิดระบบ
+- ตั้ง PIN: Mac/Linux `KARAOKE_ADMIN_PIN=123456 karaoke` · Windows `$env:KARAOKE_ADMIN_PIN = "123456"; karaoke`
+
+เลือกโฟลเดอร์อื่นได้ด้วยตัวแปร `KARAOKE_DIR` ก่อนสั่งติดตั้ง ถ้าอยากติดตั้งเองทีละขั้น ดูหัวข้อด้านล่าง
+
 ### macOS (Apple Silicon M1 ขึ้นไป)
 
 1. ติดตั้ง [Homebrew](https://brew.sh) (ถ้ายังไม่มี) แล้วติดตั้งโปรแกรมที่ต้องใช้:
@@ -60,7 +84,7 @@
 
 ### Windows 10 / 11
 
-คำสั่ง `karaoke` ใช้ได้เฉพาะ Mac/Linux บน Windows ให้เปิดระบบด้วยคำสั่งในขั้นที่ 3 แทน ทุกคำสั่งด้านล่างพิมพ์ใน **PowerShell**
+ทุกคำสั่งด้านล่างพิมพ์ใน **PowerShell** (ติดตั้งด้วย `install.ps1` ข้างบนจะได้คำสั่ง `karaoke` / `karaoke stop` ด้วย ถ้าติดตั้งเองทีละขั้น ใช้ `scripts\karaoke.cmd` จากในโฟลเดอร์โปรเจกต์ได้เหมือนกัน)
 
 1. ติดตั้งโปรแกรมที่ต้องใช้ด้วย `winget` (มีมากับ Windows) แล้ว **ปิดและเปิด PowerShell ใหม่** ให้รู้จักคำสั่งใหม่:
 
@@ -136,6 +160,8 @@
 บน Docker ใบรับรองสร้างตาม IP ภายใน container ไม่ใช่ IP ของเครื่อง เบราว์เซอร์จึงเตือนเสมอ ให้ใช้วิธีกด "ขั้นสูง" แทน
 
 ### อัปเดตเป็นเวอร์ชันใหม่
+
+ถ้าติดตั้งด้วยคำสั่งเดียว ให้สั่งคำสั่งติดตั้งเดิมอีกครั้ง ถ้าติดตั้งเอง:
 
 ```bash
 git pull
