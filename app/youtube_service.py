@@ -608,9 +608,9 @@ def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
                     return
                 print(f"[Video] {video_id}: sharper picture {have}p -> {best}p", flush=True)
                 if not await asyncio.to_thread(_upgrade_picture_sync, video_id, can_replace):
-                    _upgrade_retry_at[video_id] = time.monotonic() + _UPGRADE_RETRY_S
+                    _upgrade_retry_at[video_id] = time.monotonic() + _jittered(_UPGRADE_RETRY_S)
         except Exception as exc:
-            _upgrade_retry_at[video_id] = time.monotonic() + _UPGRADE_RETRY_S
+            _upgrade_retry_at[video_id] = time.monotonic() + _jittered(_UPGRADE_RETRY_S)
             print(f"[Video] {video_id}: picture upgrade failed: {exc}", flush=True)
         finally:
             _upgrading.discard(video_id)
@@ -628,9 +628,11 @@ def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> 
     mp4 = CACHE_DIR / f"{video_id}.mp4"
     tpl = str(CACHE_DIR / f"{video_id}.up.%(ext)s")
     merged = CACHE_DIR / f"{video_id}.upmerged.mp4"
+    _note_download()
     try:
         opts = {
             **_base_ydl_opts(),
+            **_download_pacing(),
             "format": _video_only_format(_video_height),
             "noprogress": True,
             "outtmpl": tpl,
@@ -676,11 +678,23 @@ def _media_seconds(path: Path) -> float:
         return 0.0
 
 
+_REQUEST_PAUSE_S = (0.5, 1.5)
+
+
+def _download_pacing() -> dict[str, Any]:
+    """yt-dlp options for a download: a short pause between its requests (page, player,
+    formats), so one download isn't a burst of back-to-back requests. Downloads only:
+    searches and song details stay quick."""
+    return {"sleep_interval_requests": round(random.uniform(*_REQUEST_PAUSE_S), 2)}
+
+
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _note_download()
     tmp_tpl = str(CACHE_DIR / f"{video_id}.part.%(ext)s")
     ydl_opts = {
         **_base_ydl_opts(),
+        **_download_pacing(),
         "format": _video_format(),
         "merge_output_format": "mp4",
         "noprogress": True,  # a progress line per second per download floods the log
@@ -864,7 +878,13 @@ def is_media_cached(video_id: str) -> bool:
     return p.exists() and p.stat().st_size > 0
 
 
-_PREFETCH_RETRY_S = (15, 60, 180, 600)  # wait before retrying a failed download
+_PREFETCH_RETRY_S = (15, 60, 180, 600)  # wait before retrying a failed download (±30%)
+_JITTER = 0.3  # waits vary this much either way: the same wait every time is a pattern
+
+
+def _jittered(seconds: float) -> float:
+    """seconds, give or take 30% (the same on average)."""
+    return seconds * random.uniform(1 - _JITTER, 1 + _JITTER)
 _prefetch_failures: dict[str, tuple[int, float]] = {}  # video_id -> (failures, retry at)
 
 
@@ -872,6 +892,27 @@ _prefetch_failures: dict[str, tuple[int, float]] = {}  # video_id -> (failures, 
 # apart: several at once from one address is what YouTube's bot check looks for. A song
 # Stage needs right now (/api/stream) doesn't wait for this.
 _BACKGROUND_GAP_S = (4.0, 9.0)
+# Past this many downloads in the last hour (every kind: background, Stage's own, picture
+# upgrades), background downloads go slower instead: how much one address fetches in a
+# while is what YouTube looks at most. Songs keep their queue order.
+_HOURLY_DOWNLOADS = 25
+_BUSY_GAP_S = (60.0, 150.0)
+_recent_downloads: list[float] = []  # monotonic times downloads started, last hour
+
+
+def _note_download() -> None:
+    now = time.monotonic()
+    _recent_downloads[:] = [t for t in _recent_downloads if now - t < 3600] + [now]
+
+
+def downloads_last_hour() -> int:
+    now = time.monotonic()
+    return sum(1 for t in _recent_downloads if now - t < 3600)
+
+
+def _background_gap() -> float:
+    gap = _BUSY_GAP_S if downloads_last_hour() >= _HOURLY_DOWNLOADS else _BACKGROUND_GAP_S
+    return random.uniform(*gap)
 _background_lock: asyncio.Lock | None = None
 _background_last = 0.0
 _waiting_download: set[str] = set()
@@ -890,7 +931,13 @@ class _background_download:
             await _background_lock.acquire()
         finally:
             _waiting_download.discard(self.video_id)
-        wait = _background_last + random.uniform(*_BACKGROUND_GAP_S) - time.monotonic()
+        gap = _background_gap()
+        if gap > _BACKGROUND_GAP_S[1]:
+            print(
+                f"[Download] {downloads_last_hour()} downloads in the last hour: next in ~{gap:.0f}s",
+                flush=True,
+            )
+        wait = _background_last + gap - time.monotonic()
         if wait > 0:
             await asyncio.sleep(wait)
 
@@ -919,9 +966,9 @@ def prefetch_media(video_id: str) -> None:
             _prefetch_failures.pop(video_id, None)
         except Exception as exc:
             n = (_prefetch_failures.get(video_id, (0, 0.0))[0]) + 1
-            wait = _PREFETCH_RETRY_S[min(n, len(_PREFETCH_RETRY_S)) - 1]
+            wait = _jittered(_PREFETCH_RETRY_S[min(n, len(_PREFETCH_RETRY_S)) - 1])
             _prefetch_failures[video_id] = (n, time.monotonic() + wait)
-            print(f"[Prefetch] {video_id} failed (try {n}, next in {wait}s): {exc}", flush=True)
+            print(f"[Prefetch] {video_id} failed (try {n}, next in {wait:.0f}s): {exc}", flush=True)
         finally:
             _prefetching.discard(video_id)
 

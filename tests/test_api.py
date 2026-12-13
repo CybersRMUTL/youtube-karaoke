@@ -891,7 +891,7 @@ def test_playlist_songs_get_prepared_one_step_at_a_time_when_the_room_is_idle(mo
         app_main.lyric_align_service, "get_emissions_path",
         lambda v: type("P", (), {"exists": lambda self: False})(),
     )
-    monkeypatch.setattr(app_main, "_last_playlist_download", 0.0)
+    monkeypatch.setattr(app_main, "_next_playlist_download", 0.0)
     _reset_state()
     app_main._remember_playlists([
         {"songs": [{"video_id": "new00000001"}, {"video_id": "cached00001"},

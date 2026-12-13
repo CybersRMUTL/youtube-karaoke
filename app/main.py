@@ -693,8 +693,8 @@ def _prepare_upcoming() -> None:
 
 # Playlist songs: video_id -> is_karaoke (already without vocals: nothing to separate).
 _playlist_songs: dict[str, bool] = {}
-_PLAYLIST_DOWNLOAD_GAP_S = 60.0  # between playlist downloads: many in a row look like a bot
-_last_playlist_download = 0.0
+_PLAYLIST_DOWNLOAD_GAP_S = (60.0, 180.0)  # between playlist downloads, at random: many in a row look like a bot
+_next_playlist_download = 0.0  # monotonic time the next playlist song may download
 
 
 def _remember_playlists(playlists: list[dict[str, Any]]) -> None:
@@ -724,7 +724,7 @@ def _song_prepared(video_id: str, is_karaoke: bool) -> bool:
 def _prepare_playlist_song() -> None:
     """While the room has nothing left to prepare, get one playlist song ready, a step at
     a time (download, separate, listen), so that queuing it later costs no waiting."""
-    global _last_playlist_download
+    global _next_playlist_download
     if is_downloading() or ai_is_busy() or _alignment_jobs or _listening_ahead:
         return  # the room's work (or the previous playlist step) comes first
     room = set(state.room_video_ids())
@@ -733,9 +733,9 @@ def _prepare_playlist_song() -> None:
             continue
         if not is_media_cached(vid):
             now = time.monotonic()
-            if downloads_backing_off() or now - _last_playlist_download < _PLAYLIST_DOWNLOAD_GAP_S:
+            if downloads_backing_off() or now < _next_playlist_download:
                 continue  # songs already downloaded can still be separated meanwhile
-            _last_playlist_download = now
+            _next_playlist_download = now + random.uniform(*_PLAYLIST_DOWNLOAD_GAP_S)
             prefetch_media(vid)
             return
         if not karaoke and not get_ai_status(vid)["ready"]:
