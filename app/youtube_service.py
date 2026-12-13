@@ -15,6 +15,7 @@ import httpx
 import yt_dlp
 
 from app.lyrics_service import (
+    FIRST_NAME_SCORE,
     _artist_match_score,
     align_lines_to_vocals,
     compute_auto_offset_ms,
@@ -488,9 +489,59 @@ def _artist_hints(info: dict[str, Any]) -> list[str]:
 
 
 def _lrc_artist_confirmed(candidate: dict[str, Any], info: dict[str, Any]) -> bool:
-    if candidate.get("artist_score", 0) >= 0.75:
+    """The LRCLIB artist is this video's. A stage name that is only the first word of the
+    credited name ("Pookie" / "ปุ๊กกี้ ปริศนา พรายแสง") also counts when the title is the
+    same song's; a short name inside a longer one ("LISA" / "Gina-Lisa") never does."""
+    score = max(
+        candidate.get("artist_score", 0),
+        _artist_match_score(_artist_hints(info), "", candidate.get("artist_name") or ""),
+    )
+    if score >= 0.75:
         return True
-    return _artist_match_score(_artist_hints(info), "", candidate.get("artist_name") or "") >= 0.75
+    return score >= FIRST_NAME_SCORE and candidate.get("title_score", 0) >= 0.9
+
+
+def _youtube_song_query(info: dict[str, Any]) -> tuple[str, str] | None:
+    """YouTube's own song credit ("track" and "artist", from YouTube Music) as a search:
+    exact where the video title carries extra words. For a cover the artist is the cover
+    singer, so the song name is searched on its own as well (search_lrclib tries each
+    part of "artist - track")."""
+    track = (info.get("track") or "").strip()
+    if not track:
+        return None
+    artist = (info.get("artist") or info.get("creator") or "").strip()
+    artist = re.split(r"\s*,\s*", artist)[0] if artist else ""
+    return (f"{artist} - {track}" if artist else track), artist
+
+
+async def _search_lrclib_for_video(
+    info: dict[str, Any], duration: int | None, script: str | None
+) -> list[dict[str, Any]]:
+    """LRCLIB hits for this video: from YouTube's song credit first, then from the title.
+    Each hit once, in that order, so listening checks the credited song first."""
+    title = info.get("title") or ""
+    channel_hint = info.get("channel") or info.get("uploader") or ""
+    searches: list[tuple[str, str]] = []
+    credit = _youtube_song_query(info)
+    if credit:
+        searches.append((credit[0], credit[1] or channel_hint))
+    if title:
+        searches.append((title, channel_hint))
+    found: list[list[dict[str, Any]]] = []
+    for query, artist in searches:
+        try:
+            found.append(
+                await search_lrclib(query, target_duration=duration, target_artist=artist, script=script)
+            )
+        except Exception:
+            found.append([])
+    # The credit's best few, then the title's, then the rest: only the first few are
+    # listened to, and a credit can be wrong too.
+    order = found[0][:3] + [h for hits in found[1:] for h in hits] + found[0][3:] if found else []
+    merged: dict[int, dict[str, Any]] = {}
+    for hit in order:
+        merged.setdefault(hit["id"], hit)
+    return list(merged.values())
 
 
 def lyrics_script_for(info: dict[str, Any]) -> str | None:
@@ -1092,15 +1143,7 @@ async def _fetch_subtitles_uncached(
     title = info.get("title") or ""
     channel_hint = info.get("channel") or info.get("uploader") or ""
     if title:
-        try:
-            lrc_candidates = await search_lrclib(
-                title,
-                target_duration=yt_duration or None,
-                target_artist=channel_hint,
-                script=script,
-            )
-        except Exception:
-            lrc_candidates = []
+        lrc_candidates = await _search_lrclib_for_video(info, yt_duration or None, script)
         from app import lyric_align_service as la
 
         emissions = (
@@ -1113,12 +1156,16 @@ async def _fetch_subtitles_uncached(
         # isn't singing: another song) is never shown.
         rank = {"ok": 0, "partial": 1, "weak": 2, "not_thai": 3}
         rejected: list[str] = []
-        lrc_pick: tuple[int, dict[str, Any], list[dict[str, Any]]] | None = None
+        lrc_pick: tuple[int, dict[str, Any], list[dict[str, Any]], int] | None = None
         for best in lrc_candidates[: (_LRC_VERIFY_CANDIDATES if emissions is not None else 1)]:
             lines = parse_lrc(best["synced_lyrics"], yt_duration_ms)
             if not lines:
                 continue
+            if lrc_pick and lrc_pick[0] == 0 and len(lines) <= len(lrc_pick[2]):
+                # Already heard one: only fuller lyrics (repeats written out) can beat it.
+                continue
             status = "unverified"
+            _res = None
             if emissions is not None:
                 _res, status = await asyncio.to_thread(
                     la.align_for_video, video_id, lines, emissions
@@ -1133,10 +1180,11 @@ async def _fetch_subtitles_uncached(
                 rejected.append(f"{best['track_name']} — {best['artist_name']} (artist)")
                 continue
             r = rank.get(status, 4)
-            if lrc_pick is None or r < lrc_pick[0]:
-                lrc_pick = (r, best, lines)
-            if r == 0:
-                break
+            heard = int((_res[1] or {}).get("lines") or 0) if _res else 0
+            # The best confirmed; between two "ok", the one with more lines heard sung (one
+            # upload writes every chorus out, another only once).
+            if lrc_pick is None or r < lrc_pick[0] or (r == lrc_pick[0] == 0 and heard > lrc_pick[3]):
+                lrc_pick = (r, best, lines, heard)
         if rejected:
             print(
                 f"[Lyrics] {video_id}: LRCLIB lyrics not sung in this video, skipped: {rejected}",

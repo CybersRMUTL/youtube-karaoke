@@ -10,11 +10,14 @@ import httpx
 
 _NOISE_PATTERNS = (
     r"\[.*?\]",
-    r"\(.*?(official|mv|music video|lyric|lyrics|audio|karaoke|คาราโอเกะ|ver\.|version|live|hd|4k).*?\)",
+    r"\(.*?(official|mv|music video|lyric|lyrics|audio|karaoke|คาราโอเกะ|ver\.|version|live|hd|4k|cover|คัฟเวอร์).*?\)",
     r"【.*?】",
     r"\b(official\s*(music\s*)?(video|mv|audio|lyric\s*video)|lyric\s*video|lyrics|karaoke|คาราโอเกะ|4k|hd)\b",
     r"\b((exclusive|special|official)\s+)?(dance\s+)?(performance|dance|stage)\s+(video|ver(sion|\.)?|practice|film)\b",
     r"\b(visuali[sz]er|m/v)(?!\w)",
+    # Covers: "cover by Jane" names the cover singer, not the song; then the word itself.
+    r"\bcover(ed)?\s+(by|โดย)\s*[^|\-–—()\[\]]*",
+    r"\b(cover(\s+(version|song))?|คัฟเวอร์)(?!\w)",
 )
 # Quotes around a song name ("LISA - 'MONEY'"), not apostrophes inside words (Don't).
 _QUOTES_RE = re.compile(r"[\"“”‘’「」『』]|(?<!\w)'|'(?!\w)")
@@ -30,9 +33,11 @@ def clean_song_title(raw_title: str) -> str:
     for pat in _NOISE_PATTERNS:
         cleaned = re.sub(pat, " ", cleaned, flags=re.IGNORECASE)
     cleaned = _QUOTES_RE.sub(" ", cleaned)
-    # Remove trailing pipe/dash channel suffixes like " | GMM Grammy"
-    cleaned = re.sub(r"\s*\|\s*.*$", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—|")
+    # "Song - Artist | GMM Grammy": the part before "|" is the song, the rest the channel.
+    # When nothing is left before it ("Cover | Song - Artist"), the song comes after.
+    pieces = [p for p in cleaned.split("|") if re.search(r"\w", p)]
+    cleaned = pieces[0] if pieces else cleaned
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—|:")
     return cleaned or raw_title.strip()
 
 
@@ -200,14 +205,53 @@ def _clean_artist_hint(text: str) -> str:
     return _norm_compare(s)
 
 
+_CREDIT_SPLIT_RE = re.compile(
+    r"\s*(?:,|&|/|\+|;|\bx\b|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b)\s*",
+    re.IGNORECASE,
+)
+
+
+def _credited_artists(lrc_artist: str) -> list[str]:
+    """"LISA feat. Rosalía" -> ["lisa", "rosalia"...]: each artist credited, normalised,
+    plus the whole credit."""
+    names = [_clean_artist_hint(p) or _norm_compare(p) for p in _CREDIT_SPLIT_RE.split(lrc_artist or "")]
+    whole = _clean_artist_hint(lrc_artist) or _norm_compare(lrc_artist)
+    return [n for n in dict.fromkeys([whole, *names]) if n]
+
+
+def _leading_names(lrc_artist: str) -> set[str]:
+    """The first word(s) of each credited name, normalised: "ปุ๊กกี้ ปริศนา พรายแสง" ->
+    {"ปุ๊กกี้", "ปุ๊กกี้ปริศนา"}. A stage name is often the first word of the full name,
+    but so is a common first name ("Lisa McHugh")."""
+    out: set[str] = set()
+    for piece in _CREDIT_SPLIT_RE.split(lrc_artist or ""):
+        words = [w for w in re.split(r"[\s\-_.]+", _CHANNEL_SUFFIX_RE.sub("", piece)) if w]
+        for k in range(1, len(words)):
+            name = _norm_compare("".join(words[:k]))
+            if len(name) >= 3:
+                out.add(name)
+    return out
+
+
+# Artist scores: 0.75 and up name the same artist. FIRST_NAME_SCORE (the hint is only the
+# first word of the credited name) is below that: it counts only with an exact title.
+FIRST_NAME_SCORE = 0.7
+
+
 def _artist_match_score(
     query_parts: list[str],
     target_artist: str,
     lrc_artist: str,
     lrc_track: str = "",
 ) -> float:
-    norm_lrc_artist = _clean_artist_hint(lrc_artist) or _norm_compare(lrc_artist)
-    if not norm_lrc_artist:
+    """How surely the LRCLIB artist is the one this video names (1.0: same name).
+
+    A name inside the hint counts ("LISA Official" names LISA), but a hint that is only
+    part of a longer name does not: "LISA" is not "Lisa McHugh" or "Gina-Lisa", which a
+    search for a short name brings up.
+    """
+    credited = _credited_artists(lrc_artist)
+    if not credited:
         return 0.0
 
     norm_track = _norm_compare(lrc_track)
@@ -224,18 +268,22 @@ def _artist_match_score(
             continue
         hints.append(norm_part)
 
+    leading = _leading_names(lrc_artist)
     best = 0.0
     for hint in hints:
-        if hint == norm_lrc_artist:
-            return 1.0
-        if len(hint) >= 3 and len(norm_lrc_artist) >= 3 and (
-            hint in norm_lrc_artist or norm_lrc_artist in hint
-        ):
-            best = max(best, 0.85)
-        else:
-            ratio = difflib.SequenceMatcher(None, hint, norm_lrc_artist).ratio()
-            if ratio >= 0.8:
-                best = max(best, ratio)
+        if hint in leading:
+            best = max(best, FIRST_NAME_SCORE)
+        for name in credited:
+            if hint == name:
+                return 1.0
+            if len(name) >= 3 and name in hint:
+                best = max(best, 0.85)  # the hint names this artist, and more
+            elif len(hint) >= 3 and hint in name and len(hint) >= 0.75 * len(name):
+                best = max(best, 0.8)  # nearly the whole name ("Atom" / "Atom.")
+            else:
+                ratio = difflib.SequenceMatcher(None, hint, name).ratio()
+                if ratio >= 0.8:
+                    best = max(best, ratio)
     return best
 
 

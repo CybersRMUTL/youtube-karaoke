@@ -712,7 +712,15 @@ def test_lyrics_that_cant_be_checked_by_ear_need_the_videos_artist():
     # Artist only in the title ("Song : Artist") or in the tags, under another spelling.
     mv = {"title": "SHA-LA-LA-LA : Pookie [Official MV]", "channel": "RSMUSIC-X",
           "tags": ["Pookie", "ปุ๊กกี้"]}
-    assert _lrc_artist_confirmed({"artist_name": "ปุ๊กกี้ ปริศนา พรายแสง", "artist_score": 0}, mv)
+    # A stage name that is the first word of the full name: only for the same title.
+    pookie = {"artist_name": "ปุ๊กกี้ ปริศนา พรายแสง", "artist_score": 0}
+    assert _lrc_artist_confirmed({**pookie, "title_score": 1.0}, mv)
+    assert not _lrc_artist_confirmed({**pookie, "title_score": 0.6}, mv)
+    # A short name inside someone else's: LISA is not Lisa McHugh or Gina-Lisa.
+    lisa = {"title": "LISA - 'MONEY' EXCLUSIVE PERFORMANCE VIDEO", "channel": "LLOUD Official"}
+    assert not _lrc_artist_confirmed({"artist_name": "Lisa McHugh", "artist_score": 0, "title_score": 0.5}, lisa)
+    assert not _lrc_artist_confirmed({"artist_name": "Gina-Lisa", "artist_score": 0, "title_score": 1.0}, lisa)
+    assert _lrc_artist_confirmed({"artist_name": "LISA", "artist_score": 0, "title_score": 1.0}, lisa)
     assert _lrc_artist_confirmed({"artist_name": "Pookie", "artist_score": 0}, {"title": "X : Pookie"})
 
 
@@ -725,3 +733,85 @@ def test_performance_video_words_and_quotes_are_not_searched_for():
     )
     assert clean_song_title("IU - Love wins all M/V") == "IU - Love wins all"
     assert clean_song_title("Don't Stop Me Now - Queen") == "Don't Stop Me Now - Queen"
+
+
+def test_cover_titles_are_searched_by_the_song():
+    from app.lyrics_service import clean_song_title
+
+    assert clean_song_title("ผีเสื้อราตรี - แคทรียา อิงลิช (Cover) | Nont Tanont") == "ผีเสื้อราตรี - แคทรียา อิงลิช"
+    assert clean_song_title("MONEY - LISA cover by Jane") == "MONEY - LISA"
+    assert clean_song_title("Cover | ขาหมู - ตูน บอดี้แสลม") == "ขาหมู - ตูน บอดี้แสลม"
+    assert clean_song_title("Cover: Shape of You - Ed Sheeran") == "Shape of You - Ed Sheeran"
+    assert clean_song_title("บอดี้การ์ด - เต๋า สมชาย | Official MV") == "บอดี้การ์ด - เต๋า สมชาย"
+    assert clean_song_title("Undercover - Kehlani") == "Undercover - Kehlani"
+
+
+def test_youtubes_song_credit_is_searched_before_the_title(monkeypatch):
+    import asyncio
+
+    from app import youtube_service as ys
+
+    asked: list[tuple[str, str]] = []
+
+    async def fake_search(query, target_duration=None, target_artist="", script="auto"):
+        asked.append((query, target_artist))
+        if query == "Jane - MONEY":
+            return [{"id": 1}, {"id": 2}]
+        return [{"id": 2}, {"id": 3}]
+
+    monkeypatch.setattr(ys, "search_lrclib", fake_search)
+    cover = {"title": "MONEY (LISA) cover by Jane | Jane Sings", "channel": "Jane Sings",
+             "track": "MONEY", "artist": "Jane"}
+    hits = asyncio.run(ys._search_lrclib_for_video(cover, 171, None))
+    assert asked == [("Jane - MONEY", "Jane"), (cover["title"], "Jane Sings")]
+    assert [h["id"] for h in hits] == [1, 2, 3]
+    # No credit: the title alone, as before.
+    asked.clear()
+    asyncio.run(ys._search_lrclib_for_video({"title": "X - Y", "channel": "C"}, None, None))
+    assert asked == [("X - Y", "C")]
+
+
+def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypatch):
+    """One upload writes each chorus out, another only once: both are heard ("ok"), and
+    the fuller one times more of the singing. Shorter ones after an "ok" aren't checked."""
+    import asyncio
+
+    from app import lyric_align_service as la
+    from app import youtube_service as ys
+
+    def lrc(n):
+        return "\n".join(f"[00:{10 + 2 * i:02d}.00]ท่อนที่ {i}" for i in range(n))
+
+    hits = [
+        {"id": 1, "track_name": "เพลง", "artist_name": "ก", "duration_match": "exact", "synced_lyrics": lrc(20)},
+        {"id": 2, "track_name": "เพลง", "artist_name": "ก", "duration_match": "exact", "synced_lyrics": lrc(15)},
+        {"id": 3, "track_name": "เพลง", "artist_name": "ก", "duration_match": "exact", "synced_lyrics": lrc(25)},
+    ]
+    checked: list[int] = []
+
+    def fake_align(video_id, lines, emissions=None, lang=None):
+        checked.append(len(lines))
+        return (lines, {"lines": len(lines) - 1}), "ok"
+
+    async def fake_info(video_id):
+        return {"title": "เพลง - ก", "channel": "ก", "duration": 120}
+
+    async def fake_search(info, duration, script):
+        return hits
+
+    async def no_vocal_map(video_id, lines):
+        return None
+
+    async def no_anchor(fmts):
+        return []
+
+    monkeypatch.setattr(ys, "get_video_info", fake_info)
+    monkeypatch.setattr(ys, "_search_lrclib_for_video", fake_search)
+    monkeypatch.setattr(ys, "_align_with_vocal_map", no_vocal_map)
+    monkeypatch.setattr(ys, "_download_yt_subtitle_lines", no_anchor)
+    monkeypatch.setattr(la, "is_available", lambda: True)
+    monkeypatch.setattr(la, "load_emissions", lambda video_id, lang=None: object())
+    monkeypatch.setattr(la, "align_for_video", fake_align)
+    r = asyncio.run(ys._fetch_subtitles_uncached("fullchorus1"))
+    assert len(r["lines"]) == 25
+    assert checked == [20, 25]  # the 15-line one could not have beaten the first
