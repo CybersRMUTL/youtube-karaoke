@@ -66,6 +66,9 @@ let ws = null;
 let audioCtx = null;
 let audioReady = false;
 let pitchNode = null;
+// One step of the key (the −/+ buttons, ผู้ชาย −4, ผู้หญิง +4) is half a semitone:
+// a whole semitone per step was too big a jump to find a comfortable key.
+const KEY_STEP_SEMITONES = 0.5;
 let masterGain = null;
 let dryGain = null;
 let vocalCutGain = null;
@@ -575,7 +578,7 @@ function applyAudioFx(fx, announce = true) {
   if (pitchNode) {
     const semitoneParam = pitchNode.parameters.get("semitones");
     if (semitoneParam) {
-      semitoneParam.setTargetAtTime(fx.pitch_semitones || 0, now, 0.03);
+      semitoneParam.setTargetAtTime((fx.pitch_semitones || 0) * KEY_STEP_SEMITONES, now, 0.03);
     }
   } else if (announce && prev.pitch_semitones !== fx.pitch_semitones && fx.pitch_semitones !== 0) {
     showToast("การปรับคีย์ต้องเปิดหน้า Stage ผ่าน localhost หรือ HTTPS");

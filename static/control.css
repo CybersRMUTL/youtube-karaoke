@@ -283,6 +283,11 @@ body {
     min-inline-size: 0;
     overflow-y: auto;
     padding-right: 0.25rem;
+    /* A scrollbar that stays visible: macOS hides it otherwise, and the QR card
+       below then just looks cut off on a short window. */
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent-border) transparent;
   }
   .qr-card-panel {
     flex: 0 0 auto;
@@ -1410,6 +1415,28 @@ input[type="range"] {
   color: var(--accent-text);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
+}
+
+/* Short desktop window: the QR card shrinks so the right column fits. */
+@media (min-width: 1100px) and (max-height: 900px) {
+  .qr-card-panel .panel-head { margin-block-end: 0.35rem; }
+  .qr-panel-body { gap: 0.65rem; flex-wrap: nowrap; }
+  .qr-box { padding: 0.3rem; }
+  .qr-box img { inline-size: 76px; block-size: 76px; }
+  .qr-desc { display: none; }
+  .qr-info-col { gap: 0.35rem; }
+}
+@media (min-width: 1100px) and (max-height: 760px) {
+  .qr-url { display: none; } /* the QR holds the same address */
+  /* The button beside the QR already says what it is; the heading stays for screen readers. */
+  .qr-card-panel .panel-head {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .qr-box img { inline-size: 64px; block-size: 64px; }
 }
 
 /* Wide 2-Column Settings Dialog */

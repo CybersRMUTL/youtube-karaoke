@@ -34,7 +34,8 @@ description: >-
 - **Zero-Phase-Mismatch Vocal Cut Fallback**: Never subtract a Biquad-filtered center signal from an unfiltered L/R signal (creates hollow comb-filtering). Use pure `(L - R) * 0.5` / `(R - L) * 0.5` plus `LP_160Hz((L + R) * 0.5)` for mono bass, and keep `safetyLimiter` before `audioCtx.destination` to prevent clipping.
 - **Tight Bass EQ**: Do not boost `230Hz` on bass presets (causes boomy bloat). Boost `60Hz` and cut `230Hz` (`-2` to `-3 dB`), e.g. `bass: [5, -2, 0, 1, 2]`, `edm: [6, -3, 0, 2, 3]`.
 - **Enhancer Makeup Gain**: Keep `enhancerMakeupGain` (`1.25x`) after `DynamicsCompressor` (`threshold: -14`, `ratio: 2.0`) so enhanced mode never attenuates vocals.
-- **Pitch Shift Range**: Validated to `-10`..`+10` semitones across `app/main.py`, `app/state_manager.py`, and `static/control.js` (`pitch-shifter-worklet.js` supports `±12`).
+- **Key step = half a semitone** (since 2026-12-13): `pitch_semitones` is kept as integer *steps*; `static/stage.js` multiplies by `KEY_STEP_SEMITONES = 0.5` before the worklet, so ผู้ชาย −4 / ผู้หญิง +4 are ∓2 semitones and ±10 steps = ±5 semitones. Measured with a 440 Hz tone: +1 → 452.8 Hz, +4 → 493 Hz.
+- **Pitch Shift Range**: Validated to `-10`..`+10` steps across `app/main.py`, `app/state_manager.py`, and `static/control.js` (`pitch-shifter-worklet.js` supports `±12`).
 
 ### Listen Mode vs. Subtitles vs. EQ
 - **`listen_mode` (`🎧 ฟังเพลง`)**: Controls audio & karaoke-UX only. It forces `vocal_cut=False`, `guide_vocal=False`, `pitch_semitones=0`, `audio_enhance=True`, saving/restoring only pitch and enhance. Turning vocal cut or guide on clears listen mode.
