@@ -655,3 +655,48 @@ def test_description_keeps_duet_marks():
 คำร้อง: ใครสักคน"""
     texts = [t for t, _p in description_lyric_lines(desc)]
     assert texts == ["ชาย: ท่อนแรกของผู้ชาย", "ท่อนต่อของผู้ชาย", "(ญ)", "ท่อนของผู้หญิง"]
+
+
+def test_a_line_written_whole_where_it_is_split_elsewhere_becomes_its_parts():
+    from app.lyric_align_service import _split_joined_lines
+
+    lines = [
+        {"start_ms": 5000, "end_ms": 11000, "text": "ฉันจะไป"},
+        {"start_ms": 11000, "end_ms": 20000, "text": "กับเธอ"},
+        {"start_ms": 30000, "end_ms": 36000, "text": "ท่อนอื่นของเพลง"},
+        {"start_ms": 40000, "end_ms": 46000, "text": "ฉันจะไป กับเธอ"},
+        {"start_ms": 46000, "end_ms": 50000, "text": "บรรทัดถัดไป"},
+    ]
+    out = _split_joined_lines(lines)
+    assert [ln["text"] for ln in out] == [
+        "ฉันจะไป", "กับเธอ", "ท่อนอื่นของเพลง", "ฉันจะไป", "กับเธอ", "บรรทัดถัดไป",
+    ]
+    # The split line keeps its time span, shared by the parts' lengths.
+    assert out[3]["start_ms"] == 40000 and out[4]["end_ms"] == 46000
+    assert out[3]["end_ms"] == out[4]["start_ms"] == 40000 + 6000 * len("ฉันจะไป") // len("ฉันจะไปกับเธอ")
+    # Nothing to split: unchanged.
+    assert _split_joined_lines(lines[:3]) == lines[:3]
+
+
+def test_hard_songs_keep_only_found_lines_that_agree_and_use_the_nearest_repeat():
+    from app.lyric_align_service import _consistent_anchors
+
+    # File: a verse at 40-50 s, the same verse again at 100-110 s.
+    texts = ["หนึ่งสองสาม", "สี่ห้าหก", "เจ็ดแปดเก้า", "สิบสิบเอ็ด"]
+    lines = [{"start_ms": 40000 + k * 3000, "text": t} for k, t in enumerate(texts)]
+    lines += [{"start_ms": 100000 + k * 3000, "text": t} for k, t in enumerate(texts)]
+    lines.append({"start_ms": 200000, "text": "ท่อนจบ"})
+
+    def found(at, idx):
+        return {"start_ms": at, "text": lines[idx]["text"], "lrc_index": idx}
+
+    # The MV stops the song for a scene: the second verse comes 8 s early. The matcher
+    # labelled it with the first verse's lines (same words); one stray match too.
+    got = [found(40500, 0), found(43500, 1), found(46400, 2),
+           found(52000, 8),  # stray: a lone match far from the file's timing
+           found(92100, 0), found(95000, 1), found(100800, 3)]
+    kept = _consistent_anchors(got, lines)
+    assert [(k["start_ms"], k["lrc_index"]) for k in kept] == [
+        (40500, 0), (43500, 1), (46400, 2), (92100, 4), (95000, 5), (100800, 7),
+    ]
+

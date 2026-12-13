@@ -1082,10 +1082,11 @@ async def _fetch_subtitles_uncached(
             await asyncio.to_thread(la.load_emissions, video_id) if la.is_available() else None
         )
         # Listen to the singer and take the hit that is best confirmed, not simply the
-        # first: "ok" (heard and timed) beats "weak" (not contradicted, little heard),
+        # first: "ok" (heard and timed) beats "partial" (timed from fewer lines that agree)
+        # beats "weak" (not contradicted, little heard),
         # which beats "not_thai" (can't be judged). "no_match" (Thai words the singer
         # isn't singing: another song) is never shown.
-        rank = {"ok": 0, "weak": 1, "not_thai": 2}
+        rank = {"ok": 0, "partial": 1, "weak": 2, "not_thai": 3}
         rejected: list[str] = []
         lrc_pick: tuple[int, dict[str, Any], list[dict[str, Any]]] | None = None
         for best in lrc_candidates[: (_LRC_VERIFY_CANDIDATES if emissions is not None else 1)]:
@@ -1100,7 +1101,7 @@ async def _fetch_subtitles_uncached(
                 if status == "no_match":
                     rejected.append(f"{best['track_name']} — {best['artist_name']}")
                     continue
-            r = rank.get(status, 3)
+            r = rank.get(status, 4)
             if lrc_pick is None or r < lrc_pick[0]:
                 lrc_pick = (r, best, lines)
             if r == 0:

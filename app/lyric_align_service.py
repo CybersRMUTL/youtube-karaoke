@@ -41,6 +41,15 @@ HEARD_MIN_CHARS = 300  # characters the model must hear before judging the lyric
 HEARD_MIN_SHARE = 0.3  # ...and at least this share of the lyrics' length  # fewer found lines: probably not these lyrics -> fall back
 LINE_HOLD_MS = 1500
 MIN_FILL_LINE_MS = 1200  # a lyric line takes at least this long to sing
+FILL_MIN_RATIO = 0.6  # ...or the gap is at least this share of the file's own gap
+FILL_STEP_RATIO = 0.15  # gaps differing more than this: the MV cut or added something
+# Hard-to-hear songs (fast, group singing, effects): fewer lines are found, but when those
+# that are found agree with each other (file order, same offset in runs), they still time
+# the rest far better than the file alone, e.g. an MV that stops the song for a scene.
+ANCHOR_MIN_FOUND_FRACTION = 0.12
+ANCHOR_MIN_LINES = 6
+ANCHOR_MIN_RUN = 2
+ANCHOR_SHIFT_TOL_MS = 2500
 SPOT_FRAME_COST = 0.05
 MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung line  # keep a finished line up this long when a break follows
 
@@ -278,6 +287,91 @@ def _spot_lines(norm, chains: list[list[int]]):
     return np.asarray(lab_l), np.asarray(skip_l), np.asarray(first_l), np.asarray(chain_of), np.asarray(last_idx)
 
 
+def _consistent_anchors(found: list[dict[str, Any]], lines: list[dict[str, Any]]):
+    """Keep only found lines that back each other up: runs of lines in the file's order,
+    each sung at about the same offset from the file as the one before. Lone matches
+    (a word that happened to fit, a line from a different part of the file) go."""
+    def shift(ln: dict[str, Any]) -> int:
+        return ln["start_ms"] - lines[ln["lrc_index"]]["start_ms"]
+
+    # A line written several times in the file (a repeated verse or chorus) is taken to
+    # be the time it appears closest to where it was heard.
+    same_text: dict[str, list[int]] = {}
+    for i, ln in enumerate(lines):
+        same_text.setdefault(ln.get("text") or "", []).append(i)
+    found = [
+        {
+            **ln,
+            "lrc_index": min(
+                same_text.get(ln.get("text") or "", [ln["lrc_index"]]),
+                key=lambda i: abs(ln["start_ms"] - lines[i]["start_ms"]),
+            ),
+        }
+        for ln in found
+    ]
+
+    runs: list[list[dict[str, Any]]] = []
+    for ln in sorted(found, key=lambda x: x["start_ms"]):
+        if (
+            runs
+            and ln["lrc_index"] > runs[-1][-1]["lrc_index"]
+            and abs(shift(ln) - shift(runs[-1][-1])) <= ANCHOR_SHIFT_TOL_MS
+        ):
+            runs[-1].append(ln)
+        else:
+            runs.append([ln])
+    kept: list[list[dict[str, Any]]] = []
+    for run in sorted((r for r in runs if len(r) >= ANCHOR_MIN_RUN), key=len, reverse=True):
+        lo, hi = run[0], run[-1]
+        if all(
+            (hi["lrc_index"] < k[0]["lrc_index"] and hi["start_ms"] < k[0]["start_ms"])
+            or (lo["lrc_index"] > k[-1]["lrc_index"] and lo["start_ms"] > k[-1]["start_ms"])
+            for k in kept
+        ):
+            kept.append(run)
+    return sorted((ln for run in kept for ln in run), key=lambda x: x["start_ms"])
+
+
+def _split_joined_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Lyric files often write the same words as one line in one place and as two (or
+    three) lines in another, e.g. a hook sung as two short lines in the intro and as one
+    long line in each chorus. Matched against the audio these compete: the long line's
+    words get claimed by the short lines (or the other way round), which breaks the
+    file's order, and the lines around them then get dropped or put in the wrong place.
+    Writing every such long line as its parts makes all of them the same lines, which
+    the matcher already handles (a repeated line may be found anywhere)."""
+    def key(text: str) -> str:
+        return "".join((text or "").split())
+
+    keys = [key(ln.get("text")) for ln in lines]
+    out: list[dict[str, Any]] = []
+    for i, ln in enumerate(lines):
+        parts = None
+        k = keys[i]
+        for n in (2, 3):
+            if parts:
+                break
+            for j in range(len(lines) - n + 1):
+                if i in range(j, j + n):
+                    continue
+                group = keys[j : j + n]
+                if all(len(g) >= 3 for g in group) and "".join(group) == k:
+                    parts = [lines[x].get("text") or "" for x in range(j, j + n)]
+                    break
+        if not parts:
+            out.append(ln)
+            continue
+        start, end = int(ln["start_ms"]), int(ln.get("end_ms") or ln["start_ms"])
+        total = sum(len(key(p)) for p in parts)
+        pos = start
+        for x, text in enumerate(parts):
+            span = (end - start) * len(key(text)) / total
+            part_end = end if x == len(parts) - 1 else int(pos + span)
+            out.append({**ln, "text": text, "start_ms": int(pos), "end_ms": part_end})
+            pos = part_end
+    return out
+
+
 def align_lines_ctc(
     lines: list[dict[str, Any]], emissions
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
@@ -325,7 +419,8 @@ def _no_fit_status(E, blank: int, vocab: dict[str, int], chains, found: int, tha
 def align_with_status(
     lines: list[dict[str, Any]], emissions
 ) -> tuple[tuple[list[dict[str, Any]], dict[str, Any]] | None, str]:
-    """Like align_lines_ctc, plus why: "ok"; "not_thai" (can't judge these lyrics); "weak"
+    """Like align_lines_ctc, plus why: "ok"; "partial" (timed from fewer lines that agree
+    with each other); "not_thai" (can't judge these lyrics); "weak"
     (the right lyrics, probably, but too little is clearly heard to time them); or
     "no_match" (Thai lyrics the singer is not singing: the wrong song)."""
     """Work out which lyric line is being sung when, from the audio.
@@ -345,6 +440,7 @@ def align_with_status(
     blank = vocab.get("[PAD]")
     if blank is None or not lines or emissions is None or len(emissions) < 50:
         return None, "not_thai"
+    lines = _split_joined_lines(lines)
 
     # Distinct line texts -> token chains.
     texts: list[str] = []
@@ -483,7 +579,9 @@ def align_with_status(
     chosen.reverse()
 
     found_lines = {n[2] for n in chosen}
-    if len(found_lines) < max(3, int(thai_lines * MIN_FOUND_FRACTION)):
+    anchors_only = len(found_lines) < max(3, int(thai_lines * MIN_FOUND_FRACTION))
+    min_anchors = max(ANCHOR_MIN_LINES, int(thai_lines * ANCHOR_MIN_FOUND_FRACTION))
+    if anchors_only and len(found_lines) < min_anchors:
         return None, _no_fit_status(E, blank, vocab, chains, len(found_lines), thai_lines)
 
     # Character timing inside each chosen match.
@@ -523,6 +621,12 @@ def align_with_status(
             }
         )
 
+    if anchors_only:
+        out = _consistent_anchors(out, lines)
+        if len({ln["lrc_index"] for ln in out}) < min_anchors:
+            return None, _no_fit_status(E, blank, vocab, chains, len(found_lines), thai_lines)
+        found_lines = {ln["lrc_index"] for ln in out}
+
     # Lines the audio didn't settle (shouts, group singing, a garbled part) still show in
     # file order between found lines, moved like their neighbours (file time + shift).
     filled: list[dict[str, Any]] = []
@@ -553,11 +657,26 @@ def align_with_status(
             # Only when the gap leaves each missing line time to be sung: a short gap
             # with many lines between means the singer skipped ahead (another chorus),
             # and squeezing them in would flash a jumble of lines.
-            if pi < ci_ - 1 and (cur["start_ms"] - prv["start_ms"]) / (ci_ - pi) >= MIN_FILL_LINE_MS:
+            # Fast songs have short lines: compare with the file's own gap as well.
+            audio_gap = cur["start_ms"] - prv["start_ms"]
+            file_gap = lines[ci_]["start_ms"] - lines[pi]["start_ms"]
+            ratio = audio_gap / file_gap if file_gap > 0 else 0.0
+            if pi < ci_ - 1 and (
+                ratio >= FILL_MIN_RATIO or audio_gap / (ci_ - pi) >= MIN_FILL_LINE_MS
+            ):
                 s0, s1 = shift_of(prv), shift_of(cur)
+                # Much shorter or longer than in the file: the MV cut or added something
+                # (a scene, a stop) somewhere in between. Lines keep the timing of the
+                # nearer found line instead of being stretched across it.
+                step = abs(ratio - 1) > FILL_STEP_RATIO
                 for li in range(pi + 1, ci_):
-                    w = (li - pi) / (ci_ - pi)
-                    cand = placed(li, s0 * (1 - w) + s1 * w)
+                    if step:
+                        into = lines[li]["start_ms"] - lines[pi]["start_ms"]
+                        shift = s0 if into <= file_gap / 2 else s1
+                    else:
+                        w = (li - pi) / (ci_ - pi)
+                        shift = s0 * (1 - w) + s1 * w
+                    cand = placed(li, shift)
                     if prv["start_ms"] < cand["start_ms"] < cur["start_ms"]:
                         filled.append(cand)
         filled.append(cur)
@@ -586,4 +705,6 @@ def align_with_status(
         "skipped": len(lines) - len(found_lines),
         "shown": len(filled),
     }
-    return (filled, info), "ok"
+    # "partial": timed from a few lines that agree, not most of them; better than the
+    # file's own timing, but not proof enough to prefer these lyrics over other sources.
+    return (filled, info), ("partial" if anchors_only else "ok")
