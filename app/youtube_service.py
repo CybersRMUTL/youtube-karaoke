@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import os
+import random
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -55,11 +58,12 @@ CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
 
 def _cache_limit_bytes() -> int:
     """Disk space the song cache may use (video, separated stems, lyric timing). A song
-    takes ~50 MB, so the default 10 GB keeps ~200 songs. KARAOKE_CACHE_GB overrides."""
+    takes ~50 MB at 360p, ~150 MB at 1080p and ~400 MB at 4K, so the default 20 GB keeps
+    ~130 songs at 1080p or ~50 at 4K. KARAOKE_CACHE_GB overrides."""
     try:
-        gb = float(os.environ.get("KARAOKE_CACHE_GB", "") or 10)
+        gb = float(os.environ.get("KARAOKE_CACHE_GB", "") or 20)
     except ValueError:
-        gb = 10.0
+        gb = 20.0
     return int(max(gb, 0.5) * 1024**3)
 
 
@@ -260,25 +264,237 @@ def _remember_song_language(video_id: str, info: dict[str, Any]) -> None:
     la.set_video_language(video_id, "th" if song_is_thai(info) else "en")
 
 
-def _video_format() -> str:
+# Picture quality the host chose (Control > settings): the tallest picture downloaded.
+VIDEO_HEIGHTS = (720, 1080, 1440, 2160)
+_SETTINGS_PATH = CACHE_DIR / "settings.json"
+
+
+def _read_settings() -> dict[str, Any]:
+    try:
+        return json.loads(_SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _initial_video_height() -> int:
+    saved = _read_settings().get("video_height")
+    try:
+        h = int(saved or os.environ.get("KARAOKE_VIDEO_HEIGHT", "") or 1080)
+    except (TypeError, ValueError):
+        h = 1080
+    return min(VIDEO_HEIGHTS, key=lambda v: abs(v - h))
+
+
+_video_height = _initial_video_height()
+
+
+def get_video_height() -> int:
+    return _video_height
+
+
+def set_video_height(height: int) -> None:
+    """Remember the picture quality (kept across restarts in .cache/settings.json)."""
+    global _video_height
+    if height not in VIDEO_HEIGHTS:
+        raise ValueError(f"video height must be one of {VIDEO_HEIGHTS}")
+    _video_height = height
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        data = _read_settings()
+        data["video_height"] = height
+        tmp = _SETTINGS_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, _SETTINGS_PATH)
+    except OSError as exc:
+        print(f"[Settings] could not save the video quality: {exc}", flush=True)
+
+
+def _video_only_format(h: int) -> str:
+    """The picture stream: H.264 up to 1080p (every browser decodes it, mostly in
+    hardware); above 1080p YouTube has only VP9 and AV1, and VP9 first, which more
+    machines decode in hardware than AV1."""
+    sharp = f"bestvideo[height<={h}][height>1080][vcodec^=vp09]/bestvideo[height<={h}][height>1080][vcodec^=av01]/" if h > 1080 else ""
+    return (
+        sharp
+        + f"bestvideo[height<={min(h, 1080)}][vcodec^=avc1]/"
+        f"bestvideo[height<={min(h, 1080)}][ext=mp4]/"
+        f"bestvideo[height<={h}]"
+    )
+
+
+def _video_format(h: int | None = None) -> str:
     """yt-dlp format: picture and sound as separate streams, merged into one MP4.
 
     The single-file formats YouTube still offers stop at 360p, so asking for one first
-    gave every song a 360p picture. H.264 (avc1) comes first because every browser plays
-    it; KARAOKE_VIDEO_HEIGHT caps the height (default 1080, e.g. 720 to save disk).
+    gave every song a 360p picture. The picture is capped at the chosen quality.
     """
-    try:
-        h = int(os.environ.get("KARAOKE_VIDEO_HEIGHT", "") or 1080)
-    except ValueError:
-        h = 1080
-    h = max(360, min(h, 2160))
+    h = h or _video_height
+    picture = _video_only_format(h).split("/")
     return (
-        f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
-        f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
-        f"bestvideo[height<={h}]+bestaudio/"
+        "/".join(f"{v}+bestaudio[ext=m4a]" for v in picture)
+        + f"/bestvideo[height<={h}]+bestaudio/"
         "best[ext=mp4][vcodec!=none][acodec!=none]/"
         "best"
     )
+
+
+def best_height_available(info: dict[str, Any], cap: int | None = None) -> int:
+    """The tallest picture YouTube has for this video, up to cap (the chosen quality)."""
+    cap = cap or _video_height
+    heights = [
+        int(f.get("height") or 0)
+        for f in info.get("formats") or []
+        if f.get("vcodec") not in (None, "none") and f.get("height")
+    ]
+    return max([h for h in heights if h <= cap] or [0])
+
+
+def _video_sidecar(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.video.json"
+
+
+def _read_sidecar(video_id: str) -> dict[str, Any]:
+    try:
+        data = json.loads(_video_sidecar(video_id).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cached_video_height(video_id: str) -> int:
+    """Height of the downloaded picture (0 if unknown or not downloaded)."""
+    side = _read_sidecar(video_id)
+    if side.get("height"):
+        return int(side["height"])
+    mp4 = CACHE_DIR / f"{video_id}.mp4"
+    if not mp4.exists():
+        return 0
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=height", "-of", "csv=p=0", str(mp4)],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        h = int(out.splitlines()[0]) if out else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+    _write_video_sidecar(video_id, h)
+    return h
+
+
+def _write_video_sidecar(video_id: str, height: int, **extra: Any) -> None:
+    data = {**_read_sidecar(video_id), "height": height, **extra}
+    try:
+        _video_sidecar(video_id).write_text(json.dumps(data))
+    except OSError:
+        pass
+
+
+# --- Sharper pictures for songs already downloaded -------------------------------------
+# Songs downloaded at a lower quality (before the setting was raised, or as 360p before
+# pictures came as their own stream) get a new picture while they wait in the queue. Only
+# the picture is downloaded; the sound already there is kept, so the separated vocals and
+# the lyric timing made from it stay exact.
+
+_upgrading: set[str] = set()
+
+
+def is_upgrading(video_id: str | None = None) -> bool:
+    return video_id in _upgrading if video_id else bool(_upgrading)
+
+
+def wants_sharper_picture(video_id: str) -> bool:
+    """Downloaded below the chosen quality, and YouTube may have better (not yet found
+    to have nothing better at this quality)."""
+    if video_id in _upgrading or not is_media_cached(video_id):
+        return False
+    have = cached_video_height(video_id)
+    if not have or have >= _video_height:
+        return False
+    best = _read_sidecar(video_id).get("best_at", {}).get(str(_video_height))
+    return best is None or int(best) > have
+
+
+def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
+    """In the background (one download at a time), fetch a sharper picture and put it in
+    place of the old one, unless can_replace(video_id) is False by then (the song is
+    playing: Stage is reading the file)."""
+    if video_id in _upgrading:
+        return
+
+    async def _run() -> None:
+        try:
+            async with _background_download(video_id):
+                info = await get_video_info(video_id)
+                best = best_height_available(info)
+                have = cached_video_height(video_id)
+                marks = {**_read_sidecar(video_id).get("best_at", {}), str(_video_height): best}
+                _write_video_sidecar(video_id, have, best_at=marks)
+                if best <= have:
+                    return
+                print(f"[Video] {video_id}: sharper picture {have}p -> {best}p", flush=True)
+                await asyncio.to_thread(_upgrade_picture_sync, video_id, can_replace)
+        except Exception as exc:
+            print(f"[Video] {video_id}: picture upgrade failed: {exc}", flush=True)
+        finally:
+            _upgrading.discard(video_id)
+
+    try:
+        asyncio.get_running_loop().create_task(_run())
+        _upgrading.add(video_id)
+    except RuntimeError:
+        pass
+
+
+def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> None:
+    mp4 = CACHE_DIR / f"{video_id}.mp4"
+    tpl = str(CACHE_DIR / f"{video_id}.up.%(ext)s")
+    merged = CACHE_DIR / f"{video_id}.upmerged.mp4"
+    try:
+        opts = {
+            **_base_ydl_opts(),
+            "format": _video_only_format(_video_height),
+            "noprogress": True,
+            "outtmpl": tpl,
+            "overwrites": True,
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+        pictures = [p for p in CACHE_DIR.glob(f"{video_id}.up.*") if not p.name.endswith(".part")]
+        if not pictures:
+            raise RuntimeError("no picture downloaded")
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", str(pictures[0]), "-i", str(mp4),
+             "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart",
+             str(merged)],
+            check=True, capture_output=True, timeout=300,
+        )
+        old_len, new_len = _media_seconds(mp4), _media_seconds(merged)
+        if not old_len or not new_len or abs(old_len - new_len) > 1.5:
+            raise RuntimeError(f"new picture is {new_len}s long, the song {old_len}s")
+        if not can_replace(video_id):
+            print(f"[Video] {video_id}: playing now, keeping the old picture", flush=True)
+            return
+        os.replace(merged, mp4)
+        _video_sidecar(video_id).unlink(missing_ok=True)
+        marks = {}
+        h = cached_video_height(video_id)
+        _write_video_sidecar(video_id, h, best_at=marks)
+    finally:
+        merged.unlink(missing_ok=True)
+        for p in CACHE_DIR.glob(f"{video_id}.up.*"):
+            p.unlink(missing_ok=True)
+
+
+def _media_seconds(path: Path) -> float:
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        return float(out)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
 
 
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
@@ -288,6 +504,7 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
         **_base_ydl_opts(),
         "format": _video_format(),
         "merge_output_format": "mp4",
+        "noprogress": True,  # a progress line per second per download floods the log
         "outtmpl": tmp_tpl,
         "overwrites": True,
     }
@@ -303,6 +520,8 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
     candidates[0].replace(dest_path)
     for leftover in CACHE_DIR.glob(f"{video_id}.part.*"):  # a separate stream left behind
         leftover.unlink(missing_ok=True)
+    _video_sidecar(video_id).unlink(missing_ok=True)
+    cached_video_height(video_id)  # probes the new file and remembers its height
 
     prune_cache(keep_also={video_id})
 
@@ -341,6 +560,7 @@ def prune_cache(keep_also: set[str] | None = None) -> list[str]:
         if p.stem in keep:
             continue
         p.unlink(missing_ok=True)
+        _video_sidecar(p.stem).unlink(missing_ok=True)
         remove_ai_cache(p.stem)
         total -= sizes[p.stem]
         removed.append(p.stem)
@@ -393,11 +613,13 @@ def downloads_backing_off() -> bool:
 
 def download_state(video_id: str) -> tuple[str, int] | None:
     """Where a song's download stands, for the queue: None once it is downloaded;
-    ("downloading", 0); ("retry", seconds) after a failed try (YouTube may be asking
+    ("queued", 0) waiting for the download before it; ("downloading", 0); ("retry", seconds) after a failed try (YouTube may be asking
     whether we are a bot); ("waiting", 0) when no download has started."""
     if is_media_cached(video_id):
         return None
     lock = _download_locks.get(video_id)
+    if video_id in _waiting_download:
+        return ("queued", 0)
     if video_id in _prefetching or (lock is not None and lock.locked()):
         return ("downloading", 0)
     failed = _prefetch_failures.get(video_id)
@@ -415,6 +637,39 @@ _PREFETCH_RETRY_S = (15, 60, 180, 600)  # wait before retrying a failed download
 _prefetch_failures: dict[str, tuple[int, float]] = {}  # video_id -> (failures, retry at)
 
 
+# Background downloads (queued songs, picture upgrades) go one at a time, a few seconds
+# apart: several at once from one address is what YouTube's bot check looks for. A song
+# Stage needs right now (/api/stream) doesn't wait for this.
+_BACKGROUND_GAP_S = (4.0, 9.0)
+_background_lock: asyncio.Lock | None = None
+_background_last = 0.0
+_waiting_download: set[str] = set()
+
+
+class _background_download:
+    def __init__(self, video_id: str = "") -> None:
+        self.video_id = video_id
+
+    async def __aenter__(self) -> None:
+        global _background_lock
+        if _background_lock is None:
+            _background_lock = asyncio.Lock()
+        _waiting_download.add(self.video_id)
+        try:
+            await _background_lock.acquire()
+        finally:
+            _waiting_download.discard(self.video_id)
+        wait = _background_last + random.uniform(*_BACKGROUND_GAP_S) - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+
+    async def __aexit__(self, *exc: Any) -> None:
+        global _background_last
+        _background_last = time.monotonic()
+        assert _background_lock is not None
+        _background_lock.release()
+
+
 def prefetch_media(video_id: str) -> None:
     """Fire-and-forget background prefetch for queued songs (once at a time per song).
     After a failure (YouTube's "confirm you're not a bot", a network error) the song waits
@@ -428,7 +683,8 @@ def prefetch_media(video_id: str) -> None:
 
     async def _run() -> None:
         try:
-            await ensure_media_cached(video_id)
+            async with _background_download(video_id):
+                await ensure_media_cached(video_id)
             _prefetch_failures.pop(video_id, None)
         except Exception as exc:
             n = (_prefetch_failures.get(video_id, (0, 0.0))[0]) + 1

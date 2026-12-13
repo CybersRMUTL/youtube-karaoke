@@ -777,6 +777,41 @@ def test_foreign_lyrics_setting_is_host_only_and_in_state():
     assert host.post("/api/foreign-lyrics", json={"mode": "en"}).json()["foreign_lyrics"] == "en"
 
 
+def test_picture_quality_setting_is_host_only_and_in_state(monkeypatch, tmp_path):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ys, "_video_height", 1080)
+    _reset_state()
+    guest = TestClient(app)
+    assert guest.post("/api/video-quality", json={"height": 2160}).status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    assert host.get("/api/state").json()["video_height"] == 1080
+    assert host.post("/api/video-quality", json={"height": 2160}).json()["video_height"] == 2160
+    assert host.post("/api/video-quality", json={"height": 999}).status_code == 400
+    assert host.post("/api/video-quality", json={"height": 1440}).json()["video_height"] == 1440
+
+
+def test_only_waiting_songs_get_a_sharper_picture_never_the_one_playing(monkeypatch):
+    _reset_state()
+    started = []
+    monkeypatch.setattr(app_main, "wants_sharper_picture", lambda v: True)
+    monkeypatch.setattr(app_main, "upgrade_picture", lambda v, can_replace: started.append((v, can_replace)))
+    state.current_song = {"video_id": "playing0001", "queue_id": "q0", "title": "a"}
+    state.queue.extend([
+        {"video_id": "playing0001", "queue_id": "q1", "title": "again"},
+        {"video_id": "waiting0001", "queue_id": "q2", "title": "b"},
+    ])
+    app_main._sharpen_upcoming()
+    assert [v for v, _ in started] == ["waiting0001"]
+    can_replace = started[0][1]
+    assert can_replace("waiting0001")
+    state.current_song = {"video_id": "waiting0001", "queue_id": "q2", "title": "b"}
+    assert not can_replace("waiting0001")  # started playing while its picture downloaded
+    _reset_state()
+
+
 def test_queue_shows_search_check_until_full_check(monkeypatch):
     _reset_state()
     app_main._lyrics_found.clear()

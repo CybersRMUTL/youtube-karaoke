@@ -817,13 +817,52 @@ def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypa
     assert checked == [20, 25]  # the 15-line one could not have beaten the first
 
 
-def test_videos_are_downloaded_sharp_not_as_youtubes_360p_single_file(monkeypatch):
+def test_videos_are_downloaded_sharp_not_as_youtubes_360p_single_file():
     from app import youtube_service as ys
 
-    monkeypatch.delenv("KARAOKE_VIDEO_HEIGHT", raising=False)
-    fmt = ys._video_format()
+    fmt = ys._video_format(1080)
     first = fmt.split("/")[0]
     assert first == "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
     assert fmt.index("best[ext=mp4][vcodec!=none][acodec!=none]") > fmt.index("bestvideo[height<=1080]+bestaudio")
-    monkeypatch.setenv("KARAOKE_VIDEO_HEIGHT", "720")
-    assert ys._video_format().startswith("bestvideo[height<=720]")
+    assert ys._video_format(720).startswith("bestvideo[height<=720]")
+    # 2K/4K: YouTube has only VP9/AV1 above 1080p; H.264 1080p is the fallback.
+    four_k = ys._video_format(2160).split("/")
+    assert four_k[0].startswith("bestvideo[height<=2160][height>1080][vcodec^=vp09]")
+    assert "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]" in four_k
+
+
+def test_the_chosen_picture_quality_is_kept_across_restarts(tmp_path, monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_video_height", 1080)
+    ys.set_video_height(2160)
+    assert ys.get_video_height() == 2160
+    assert ys._initial_video_height() == 2160
+    import pytest
+
+    with pytest.raises(ValueError):
+        ys.set_video_height(900)
+
+
+def test_only_songs_below_the_chosen_quality_that_youtube_has_sharper_are_upgraded(tmp_path, monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_video_height", 1080)
+    for vid, h in (("lowlow1", 360), ("sharp01", 1080)):
+        (tmp_path / f"{vid}.mp4").write_bytes(b"x")
+        ys._write_video_sidecar(vid, h)
+    assert ys.wants_sharper_picture("lowlow1")
+    assert not ys.wants_sharper_picture("sharp01")
+    assert not ys.wants_sharper_picture("missing1")
+    # YouTube was asked once and has nothing sharper than 360p: not asked again.
+    ys._write_video_sidecar("lowlow1", 360, best_at={"1080": 360})
+    assert not ys.wants_sharper_picture("lowlow1")
+    # Raised to 4K later: worth asking again.
+    monkeypatch.setattr(ys, "_video_height", 2160)
+    assert ys.wants_sharper_picture("lowlow1")
+    info = {"formats": [{"vcodec": "vp09", "height": 2160}, {"vcodec": "avc1", "height": 1080}, {"vcodec": "none", "height": None}]}
+    assert ys.best_height_available(info, 1440) == 1080
+    assert ys.best_height_available(info) == 2160

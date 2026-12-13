@@ -1310,6 +1310,34 @@ videoEl.addEventListener("timeupdate", () => {
   }
 });
 
+// Stall watchdog. A stream that stops delivering (a dropped or starved connection, a busy
+// network while other songs download) leaves <video> waiting forever, mid-song. When it
+// should be playing but has not moved for STALL_RELOAD_MS, open the stream again on a new
+// connection and carry on from the same spot.
+const STALL_RELOAD_MS = 6000;
+let stallAt = -1;
+let stallSince = 0;
+setInterval(() => {
+  const now = performance.now();
+  const t = videoEl.currentTime;
+  const idle =
+    !currentSong || !shouldBePlaying || videoEl.ended || !videoEl.src ||
+    // Paused with data in hand: the browser blocked autoplay, not a stall.
+    (videoEl.paused && videoEl.readyState >= 3);
+  if (idle || Math.abs(t - stallAt) > 0.05) {
+    stallAt = t;
+    stallSince = now;
+    return;
+  }
+  if (now - stallSince < STALL_RELOAD_MS) return;
+  stallSince = now;
+  console.warn(`[Stage] video stalled at ${t.toFixed(1)}s, reopening the stream`);
+  pendingSeekTo = t;
+  videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}?resume=${Date.now()}`;
+  videoEl.load();
+  showToast("วิดีโอสะดุด กำลังโหลดต่อจากเดิม…");
+}, 1000);
+
 videoEl.addEventListener("loadedmetadata", () => {
   if (pendingSeekTo !== null && Number.isFinite(pendingSeekTo)) {
     videoEl.currentTime = pendingSeekTo;

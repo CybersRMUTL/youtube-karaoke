@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from app.youtube_service import get_foreign_lyrics_mode
+from app.youtube_service import get_foreign_lyrics_mode, get_video_height
 
 
 class KaraokeStateManager:
@@ -94,6 +94,7 @@ class KaraokeStateManager:
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
             "foreign_lyrics": get_foreign_lyrics_mode(),
+            "video_height": get_video_height(),
             "listen_mode": self.listen_mode,
             "subtitle_status": self._subtitle_status_for_room(),
             "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},

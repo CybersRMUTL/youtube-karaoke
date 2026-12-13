@@ -45,6 +45,7 @@ const btnToggleAutoScore = document.getElementById("btn-toggle-auto-score");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const foreignLyrics = document.getElementById("foreign-lyrics");
+const videoQuality = document.getElementById("video-quality");
 const duetColors = document.getElementById("duet-colors");
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
@@ -320,6 +321,9 @@ function renderState(st) {
     ? "ให้เพื่อนสแกน QR นี้ด้วยมือถือเพื่อค้นหาและเพิ่มเพลงเข้าคิวพร้อมชื่อผู้ร้องได้เลย"
     : "ปิดรับขอเพลงจากมือถืออยู่ — กดปุ่มด้านบนเพื่อเปิดให้เพื่อนสแกนขอเพลง";
 
+  if (videoQuality && st.video_height && document.activeElement !== videoQuality) {
+    videoQuality.value = String(st.video_height);
+  }
   if (foreignLyrics && st.foreign_lyrics && document.activeElement !== foreignLyrics) {
     foreignLyrics.value = st.foreign_lyrics;
   }
@@ -549,7 +553,7 @@ function prepLine(song) {
     text.textContent = "รอเตรียม (เริ่มเมื่อใกล้ถึงคิว)";
   } else if (p.step === "download") {
     step = 0;
-    text.textContent = "กำลังดาวน์โหลดคลิป…";
+    text.textContent = p.queued ? "รอดาวน์โหลดต่อจากเพลงก่อนหน้า…" : "กำลังดาวน์โหลดคลิป…";
   } else if (p.step === "retry") {
     step = 0;
     cls = "warn";
@@ -573,6 +577,9 @@ function prepLine(song) {
     const sub = song.is_karaoke ? "" : SUB_READY_TEXT[subtitleStatus[song.video_id]];
     text.textContent = sub ? `✓ พร้อมร้อง · ${sub}` : "✓ พร้อมร้อง";
     if (subtitleStatus[song.video_id] === "none") cls = "done nosub";
+  }
+  if (p && p.height) {
+    text.textContent += p.sharpening ? ` · ภาพ ${p.height}p → กำลังโหลดภาพคมขึ้น…` : ` · ภาพ ${p.height}p`;
   }
   if (cls) line.className += ` ${cls}`;
   if (step >= 0) {
@@ -860,6 +867,10 @@ btnKeyUp.addEventListener("click", () => {
 
 duetColors?.addEventListener("change", () => {
   postJson("/api/lyrics", { duet_colors: duetColors.value === "on" });
+});
+
+videoQuality?.addEventListener("change", () => {
+  postJson("/api/video-quality", { height: Number(videoQuality.value) });
 });
 
 foreignLyrics?.addEventListener("change", () => {

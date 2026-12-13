@@ -46,7 +46,14 @@ from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
+    VIDEO_HEIGHTS,
+    cached_video_height,
     download_state,
+    get_video_height,
+    is_upgrading,
+    set_video_height,
+    upgrade_picture,
+    wants_sharper_picture,
     downloads_backing_off,
     ensure_media_cached,
     is_downloading,
@@ -149,6 +156,10 @@ class AutoScorePayload(BaseModel):
 
 class ForeignLyricsPayload(BaseModel):
     mode: Literal["en", "original"]
+
+
+class VideoQualityPayload(BaseModel):
+    height: int
 
 
 class ListenModePayload(BaseModel):
@@ -598,7 +609,10 @@ def _prep_step(song: dict[str, Any], position: int) -> dict[str, Any]:
         kind, wait = dl
         if kind == "waiting" and position > _READY_AHEAD:
             return {"step": "later"}  # prepared when it comes within the next few
-        return {"step": "download" if kind != "retry" else "retry", "wait": wait}
+        step = {"step": "download" if kind != "retry" else "retry", "wait": wait}
+        if kind == "queued":
+            step["queued"] = True  # behind another download (one at a time)
+        return step
     if karaoke:
         return {"step": "ready"}
     if not state.listen_mode and is_ai_available():
@@ -623,12 +637,36 @@ def _room_prep() -> dict[str, dict[str, Any]]:
     songs = ([state.current_song] if state.current_song else []) + list(state.queue)
     out: dict[str, dict[str, Any]] = {}
     for i, song in enumerate(songs):
-        if song["video_id"] not in out:
+        vid = song["video_id"]
+        if vid not in out:
             try:
-                out[song["video_id"]] = _prep_step(song, i)
+                step = _prep_step(song, i)
+                if step["step"] not in ("download", "retry", "later"):
+                    height = cached_video_height(vid)
+                    if height:
+                        step["height"] = height
+                    if is_upgrading(vid):
+                        step["sharpening"] = True
+                out[vid] = step
             except Exception:
                 pass
     return out
+
+
+_SHARPEN_AHEAD = 6  # songs in line whose picture is brought up to the chosen quality
+
+
+def _sharpen_upcoming() -> None:
+    """Songs in line downloaded at a lower quality get a sharper picture, one download at a
+    time. Never the song playing: Stage is reading that file."""
+    playing = state.current_song["video_id"] if state.current_song else None
+    for song in list(state.queue)[:_SHARPEN_AHEAD]:
+        vid = song["video_id"]
+        if vid != playing and wants_sharper_picture(vid):
+            upgrade_picture(
+                vid,
+                lambda v: not (state.current_song and state.current_song["video_id"] == v),
+            )
 
 
 async def _update_room_prep() -> None:
@@ -648,6 +686,10 @@ async def _keep_room_ready() -> None:
             _prepare_upcoming()
         except Exception as exc:
             print(f"[Queue] preparing upcoming songs failed: {exc}", flush=True)
+        try:
+            _sharpen_upcoming()
+        except Exception as exc:
+            print(f"[Video] sharper pictures failed: {exc}", flush=True)
         try:
             await _update_room_prep()
         except Exception as exc:
@@ -933,6 +975,19 @@ async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
 @app.post("/api/auto-score-settings", dependencies=[Depends(require_host)])
 async def api_auto_score_settings(payload: AutoScorePayload) -> dict[str, Any]:
     return await state.set_auto_score_enabled(payload.enabled)
+
+
+@app.post("/api/video-quality", dependencies=[Depends(require_host)])
+async def api_video_quality(payload: VideoQualityPayload) -> dict[str, Any]:
+    """Picture quality for downloads: 720, 1080, 1440 (2K) or 2160 (4K). Songs in line
+    already downloaded lower get a sharper picture in the background."""
+    if payload.height not in VIDEO_HEIGHTS:
+        raise HTTPException(status_code=400, detail=f"height must be one of {list(VIDEO_HEIGHTS)}")
+    if payload.height != get_video_height():
+        set_video_height(payload.height)
+    snap = state.snapshot()
+    await state.broadcast(snap)
+    return snap
 
 
 @app.post("/api/foreign-lyrics", dependencies=[Depends(require_host)])
