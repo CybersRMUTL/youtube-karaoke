@@ -755,3 +755,209 @@ def align_with_status(
     # "partial": timed from a few lines that agree, not most of them; better than the
     # file's own timing, but not proof enough to prefer these lyrics over other sources.
     return (filled, info), ("partial" if anchors_only else "ok")
+
+
+# --- Line by line, near where each line already is (live recordings) -----------------
+# Searching the whole song needs strict matches, or a chorus fits wherever it is
+# repeated. A concert recording (crowd, hall echo, the crowd singing the chorus) rarely
+# passes that, and then every line kept the loudness timing. With a guide (lines already
+# placed by loudness), each line is looked for only a few seconds around where it should
+# be, in file order, so weaker matches are safe. A line found re-anchors the next one;
+# a line not heard moves with its found neighbours, so one miss doesn't carry on.
+NEAR_WINDOW_MS = 8000  # look this far before / after where the line is expected
+NEAR_MIN_PER_TOKEN = -5.5
+NEAR_MIN_HEARD = 0.3
+NEAR_MAX_FRAMES_PER_TOKEN = 15  # 0.3 s per character (+1 s): slower is not this line
+NEAR_MIN_FOUND = 4
+NEAR_MIN_FOUND_FRACTION = 0.25
+NEAR_MAX_GAP_MS = 1500  # a line's first characters this far ahead of the rest: not sung there
+
+
+def _best_match_in(norm, E, toks: list[int], blank: int, a: int, b: int):
+    """Best match of one line starting and ending anywhere in frames [a, b).
+    Returns (per-token score, start, end, heard share) or None."""
+    import numpy as np
+
+    n = len(toks)
+    lab = np.full(2 * n + 1, blank)
+    lab[1::2] = toks
+    S = len(lab)
+    neg = np.float32(-1e9)
+    tk = np.asarray(toks)
+    can_skip = np.zeros(S, dtype=bool)
+    can_skip[3::2] = tk[1:] != tk[:-1]
+    idx = np.arange(S)
+    alpha = np.full(S, neg, dtype=np.float32)
+    start = np.zeros(S, dtype=np.int64)
+    max_len = n * NEAR_MAX_FRAMES_PER_TOKEN + 50
+    best = (float(neg), 0, 0)
+    for t in range(a, b):
+        step = np.concatenate(([neg], alpha[:-1]))
+        step_s = np.concatenate(([0], start[:-1]))
+        jump = np.where(can_skip, np.concatenate(([neg, neg], alpha[:-2])), neg)
+        jump_s = np.concatenate(([0, 0], start[:-2]))
+        cand = np.stack([alpha, step, jump])
+        k = cand.argmax(axis=0)
+        v = cand[k, idx]
+        st = np.stack([start, step_s, jump_s])[k, idx]
+        if v[1] < 0:  # start the line here
+            v[1] = 0
+            st[1] = t
+        alpha = (v + norm[t, lab]).astype(np.float32)
+        start = st
+        e_state = S - 1 if alpha[S - 1] >= alpha[S - 2] else S - 2
+        length = t - int(start[e_state])
+        if n // 2 <= length <= max_len and alpha[e_state] > best[0]:
+            best = (float(alpha[e_state]), int(start[e_state]), t)
+    score, s, e = best
+    if score <= neg / 2:
+        return None
+    fa = _forced_align(E[s : e + 1], toks, blank)
+    if fa is None:
+        return None
+    heard = E[s : e + 1].argmax(axis=1)
+    hit = float(np.mean([np.any(heard[f : l + 1] == tk_) for f, l, tk_ in zip(fa[0], fa[1], toks)]))
+    return score / n, s, e, hit
+
+
+def align_near(
+    lines: list[dict[str, Any]], emissions, lang: str = "th"
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Re-time lines already roughly placed (by loudness), each looked for near its place.
+
+    Found lines get timing "ctc" and a per-character sweep; the rest are moved by the
+    shift of the found lines around them (interpolated) and left to the loudness refiner.
+    None when too few lines are heard to trust it.
+    """
+    import numpy as np
+
+    vocab = get_vocab(lang)
+    blank = _blank_of(vocab)
+    if blank is None or not lines or emissions is None or len(emissions) < 50:
+        return None
+    E = np.asarray(emissions, dtype=np.float32)
+    T = len(E)
+    norm = E - E.max(axis=1, keepdims=True) - SPOT_FRAME_COST
+    win = NEAR_WINDOW_MS // FRAME_MS
+
+    shift = 0  # ms: where the singer is compared with the guide, from the last line found
+    min_start = 0  # frame: lines stay in file order
+    found: dict[int, dict[str, Any]] = {}
+    usable = 0
+    for i, ln in enumerate(lines):
+        toks, pos = _line_tokens(ln.get("text") or "", vocab)
+        if len(toks) < 3:
+            continue
+        usable += 1
+        g = (ln["start_ms"] + shift) // FRAME_MS
+        a = max(min_start, g - win)
+        b = min(T, g + win + len(toks) * NEAR_MAX_FRAMES_PER_TOKEN)
+        if b - a < len(toks):
+            continue
+        m = _best_match_in(norm, E, toks, blank, a, b)
+        if not m:
+            continue
+        q, s, e, hit = m
+        if q < NEAR_MIN_PER_TOKEN or hit < NEAR_MIN_HEARD:
+            continue
+        a0, b0 = max(0, s - 5), min(T, e + 6)  # a little room, as the strict pass gives
+        res = _forced_align(E[a0:b0], toks, blank)
+        if res is None:
+            continue
+        first, last, _conf = res
+        text = ln.get("text") or ""
+        width = [0 if ch in _COMBINING or ch == " " else 1 for ch in text]
+        total = max(1, sum(width))
+        knots: list[list[float]] = []
+        for j, ci in enumerate(pos):
+            if width[ci] == 0:
+                continue
+            t_ms = (a0 + int(first[j])) * FRAME_MS
+            if knots and t_ms <= knots[-1][0]:
+                t_ms = knots[-1][0] + 1
+            knots.append([t_ms, round(sum(width[:ci]) / total, 4)])
+        # A free start lets the first characters stretch back over silence (nothing heard
+        # for seconds, then the rest of the line): start where the singing does.
+        cut = 0
+        for j in range(1, len(knots)):
+            if knots[j][1] > 0.4:
+                break
+            if knots[j][0] - knots[j - 1][0] > NEAR_MAX_GAP_MS:
+                cut = j
+        knots = knots[cut:]
+        if not knots:
+            continue
+        sung_end = max((a0 + int(last[-1]) + 1) * FRAME_MS, knots[-1][0] + FRAME_MS)
+        knots.append([sung_end, 1.0])
+        knots[0][1] = 0.0
+        found[i] = {
+            **ln,
+            "start_ms": int(knots[0][0]),
+            "end_ms": int(sung_end + LINE_HOLD_MS),
+            "sweep": knots,
+            "timing": "ctc",
+            "words": [],
+        }
+        shift = found[i]["start_ms"] - ln["start_ms"]
+        min_start = s + (e - s) // 2  # the next line starts after this one is half sung
+
+    if len(found) < max(NEAR_MIN_FOUND, int(usable * NEAR_MIN_FOUND_FRACTION)):
+        return None
+
+    # Lines not heard: moved like the found lines around them.
+    keys = sorted(found)
+    shifts = {k: found[k]["start_ms"] - lines[k]["start_ms"] for k in keys}
+    out: list[dict[str, Any]] = []
+    for i, ln in enumerate(lines):
+        if i in found:
+            out.append(found[i])
+            continue
+        before = [k for k in keys if k < i]
+        after = [k for k in keys if k > i]
+        if before and after:
+            k0, k1 = before[-1], after[0]
+            t0, t1 = lines[k0]["start_ms"], lines[k1]["start_ms"]
+            f = (ln["start_ms"] - t0) / (t1 - t0) if t1 > t0 else 0.5
+            sh = shifts[k0] + (shifts[k1] - shifts[k0]) * min(1.0, max(0.0, f))
+        else:
+            sh = shifts[(before or after)[-1 if before else 0]]
+        out.append(
+            {
+                **ln,
+                "start_ms": max(0, int(ln["start_ms"] + sh)),
+                "end_ms": max(0, int(ln["end_ms"] + sh)),
+            }
+        )
+    # Lines not heard can't land on top of found ones: keep file order, no overlaps.
+    for k in range(1, len(out)):
+        if out[k]["start_ms"] < out[k - 1]["start_ms"]:
+            if out[k].get("timing") == "ctc":
+                out[k - 1] = {**out[k - 1], "start_ms": max(0, out[k]["start_ms"] - MIN_FILL_LINE_MS)}
+            else:
+                out[k] = {**out[k], "start_ms": out[k - 1]["start_ms"] + MIN_FILL_LINE_MS}
+    for k in range(len(out) - 1):
+        cur, nxt = out[k], out[k + 1]
+        if cur["end_ms"] > nxt["start_ms"] or nxt["start_ms"] - cur["end_ms"] < 1500:
+            cur["end_ms"] = nxt["start_ms"]
+        if cur.get("sweep") and cur["sweep"][-1][0] > nxt["start_ms"]:
+            cur["sweep"] = [kn for kn in cur["sweep"] if kn[0] < nxt["start_ms"]] + [[nxt["start_ms"], 1.0]]
+    out = [ln for ln in out if ln["end_ms"] > ln["start_ms"]]
+    return out, {"lines": len(found), "of": len(lines), "near": True, "shown": len(out)}
+
+
+_near_cache: dict[tuple, Any] = {}
+
+
+def align_near_for_video(video_id: str, lines: list[dict[str, Any]], emissions=None, lang: str | None = None):
+    """align_near, cached per (video, lines)."""
+    lang = lang or language_of(video_id)
+    key = (video_id, lang, tuple((ln.get("text") or "", ln.get("start_ms")) for ln in lines))
+    if key not in _near_cache:
+        if emissions is None:
+            emissions = load_emissions(video_id, lang)
+        if emissions is None:
+            return None
+        if len(_near_cache) > 64:
+            _near_cache.clear()
+        _near_cache[key] = align_near(lines, emissions, lang)
+    return _near_cache[key]

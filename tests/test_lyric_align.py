@@ -94,3 +94,74 @@ def test_status_tells_wrong_song_from_hard_to_hear():
     assert la.align_with_status(LINES, e) == (None, "weak")
     english = [{"start_ms": i * 1000, "end_ms": i * 1000 + 900, "text": "hello there", "words": []} for i in range(6)]
     assert la.align_with_status(english, e) == (None, "not_thai")
+
+
+# --- align_near: each line looked for near where it already is (live recordings) ---
+
+def _guide(starts_ms, texts):
+    return [
+        {"start_ms": s, "end_ms": s + 5000, "text": t, "words": []}
+        for s, t in zip(starts_ms, texts)
+    ]
+
+
+NEAR_TEXTS = ["กามาหาปา", "ดีจีลีมีตี", "นอนบอกรอสอ", "เลไลโลแว", "ทาบาพาวา", "โดโบโรโท"]
+
+
+def test_near_follows_drift_and_moves_unheard_lines_with_neighbours():
+    # Guide every 6 s; the singer drifts later (+1 s, +2 s, ...) and line 3 is the crowd
+    # singing (not heard).
+    guide = _guide([10000 + 6000 * i for i in range(6)], NEAR_TEXTS)
+    sung = [(t, (10000 + 6000 * i + 1000 * i) // 20) for i, t in enumerate(NEAR_TEXTS) if i != 3]
+    e = _emissions(4000, sung)
+    out, info = la.align_near(guide, e)
+    assert info["lines"] == 5 and info["near"]
+    by_text = {ln["text"]: ln for ln in out}
+    for text, frame in sung:
+        assert by_text[text]["timing"] == "ctc"
+        assert abs(by_text[text]["start_ms"] - frame * 20) <= 40
+    # Unheard line 3 moves like its neighbours (+3 s), not left at the guide.
+    assert abs(by_text["เลไลโลแว"]["start_ms"] - (10000 + 18000 + 3000)) <= 600
+    assert by_text["เลไลโลแว"].get("timing") != "ctc"
+    starts = [ln["start_ms"] for ln in out]
+    assert starts == sorted(starts)
+    assert all(a["end_ms"] <= b["start_ms"] for a, b in zip(out, out[1:]))
+
+
+def test_near_needs_enough_lines_heard():
+    guide = _guide([10000 + 6000 * i for i in range(6)], NEAR_TEXTS)
+    e = _emissions(4000, [(NEAR_TEXTS[0], 500)])
+    assert la.align_near(guide, e) is None
+
+
+def test_near_does_not_reach_far_from_the_guide():
+    # A repeated line 30 s away from where the guide puts it is not taken.
+    guide = _guide([10000 + 6000 * i for i in range(6)], NEAR_TEXTS)
+    sung = [(t, (10000 + 6000 * i) // 20) for i, t in enumerate(NEAR_TEXTS) if i != 2]
+    sung.append((NEAR_TEXTS[2], (22000 + 30000) // 20))
+    e = _emissions(4000, sung)
+    out, _info = la.align_near(guide, e)
+    line2 = next(ln for ln in out if ln["text"] == NEAR_TEXTS[2])
+    assert line2.get("timing") != "ctc"
+    assert abs(line2["start_ms"] - 22000) <= 600
+
+
+def test_near_start_skips_characters_stretched_over_silence():
+    # Only the first two characters sound 2 s early; the rest after: the line starts late.
+    guide = _guide([10000 + 6000 * i for i in range(6)], NEAR_TEXTS)
+    sung = [(t, (10000 + 6000 * i) // 20) for i, t in enumerate(NEAR_TEXTS) if i != 1]
+    e = _emissions(4000, sung)
+    head, rest = NEAR_TEXTS[1][:2], NEAR_TEXTS[1][2:]
+    late = (16000 + 2000) // 20
+    for k, ch in enumerate(head):
+        e[late - 100 + 6 * k : late - 100 + 6 * k + 4, :] = -12.0
+        e[late - 100 + 6 * k : late - 100 + 6 * k + 4, VOCAB[ch]] = 0.0
+    f = late
+    for ch in rest:
+        e[f : f + 4, :] = -12.0
+        e[f : f + 4, VOCAB[ch]] = 0.0
+        f += 6
+    out, _info = la.align_near(guide, e)
+    line1 = next(ln for ln in out if ln["text"] == NEAR_TEXTS[1])
+    assert line1["timing"] == "ctc"
+    assert line1["start_ms"] >= late * 20 - 40

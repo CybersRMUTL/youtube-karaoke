@@ -1447,9 +1447,16 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                 if data and _alignment_requester:
                     _alignment_requester(video_id)  # ready in a few seconds; pushes a reload
             else:
-                aligned, _status = await asyncio.to_thread(
+                aligned, status = await asyncio.to_thread(
                     la.align_for_video, video_id, lines, emissions
                 )
+                if not aligned and status == "weak":
+                    # Too little heard to place lines anywhere in the song (a concert:
+                    # crowd, echo). Lines are roughly placed by now, so look for each
+                    # one near its place instead.
+                    aligned = await asyncio.to_thread(
+                        la.align_near_for_video, video_id, lines, emissions
+                    )
                 if aligned:
                     lines, ctc_info = aligned
         refined = await asyncio.to_thread(refine_lines_with_vocals, lines, db, frame_ms)

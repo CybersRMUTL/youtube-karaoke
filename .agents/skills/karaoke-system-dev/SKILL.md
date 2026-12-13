@@ -113,6 +113,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - **Source choice**: up to 5 LRCLIB hits checked by listening, best-confirmed wins; of two "ok", the one with more lines heard wins. An official channel's own description lyrics (repeat marks like `( * , ** )` written out, one long line cut into sung phrases) beat an unconfirmed hit. LRCLIB hits that can't be checked by listening must be by the video's artist (channel, YouTube Music artist, tags, title pieces).
 - **Search terms**: YouTube's track/artist credit is searched before the title. Titles drop cover markers (`(Cover)`, `cover by ...`, keep the song after `Cover |`) and video-type words (`performance video`, `stage ver.`, `visualizer`, `M/V`, quotes around the name). Artists match by credited name ("LISA" is not "Lisa McHugh").
 - **Aligner additions**: lines written whole in one place and split elsewhere are split before matching; hard-to-hear songs (< 40% heard) are anchored by found lines that agree instead of using raw file timing (result `partial`, ranks below description lyrics); unheard lines take the nearer neighbour's timing across MV cuts. Predecessor search is numpy (pure Python took minutes on repeated choruses).
+- **Live recordings: line by line near the guide** (`align_near`, since 2026-12-13): when the whole-song spotter returns `weak` (concert: crowd, hall echo, crowd singing the chorus; "ดีเกินไป | 30 Years of Smile Buffalo" found 3/23), `_refine_with_vocals` calls `align_near_for_video` on the loudness-placed lines. Each line is searched only ±8 s around its expected place (expected = guide + shift of the last found line), in file order, accepting per-token ≥ −5.5 and heard ≥ 0.3; max 0.3 s/char. A long early gap (> 1.5 s before 40% of the line) cuts the start to where singing resumes. Unheard lines take the interpolated shift of found neighbours. Needs ≥ 4 lines and 25% found, else None. Result carries `near: true`. On that concert: 15/23 heard, choruses 2–3 moved ~2 s earlier. Of 108 cached songs only 2 others are strict-`weak`, and both are matched another way in the real pipeline (unchanged).
 - **Duets**: marks `(ช)/(ญ)/(พร้อม)` or `ชาย:/หญิง:` tag lines; Stage colours them and shows who sings next; Control setting turns it off.
 - **Host flags wrong subs**: "⚠ ซับไม่ตรง" bans that source for that song (`.cache/bad_subtitles.json`, keys like `lrclib:<id>`, `description`, `youtube_auto:th`) and looks for the next at once; "↺ ล้างที่แจ้ง" clears it.
 - **Listen mode still separates** vocals (room hears the original) so lyrics are timed from the singing; skipping it once left an MV's lyrics 12 s early.
@@ -176,7 +177,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 130 tests as of 2026-12-13):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 134 tests as of 2026-12-13):
    ```bash
    .venv/bin/pytest -q
    ```
