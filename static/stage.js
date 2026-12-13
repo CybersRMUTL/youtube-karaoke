@@ -692,7 +692,7 @@ function applyVocalGains() {
   const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
   const useAi = Boolean(fx.vocal_cut && aiCovering);
   const guide = Boolean(fx.vocal_cut && fx.guide_vocal);
-  const guideLevel = guide ? (fx.guide_vocal_level ?? 0.6) : 0.0;
+  const guideLevel = guide ? (fx.guide_vocal_level ?? 0.5) : 0.0;
   // Before AI covers this part, a little of the original mix stands in for the guide.
   const dry = useAi ? 1 - strength : Math.max(1 - strength, guideLevel * 0.6);
   dryGain.gain.setTargetAtTime(dry, now, 0.04);

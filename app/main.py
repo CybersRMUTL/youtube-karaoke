@@ -534,8 +534,7 @@ def _prepare_upcoming() -> None:
     for vid in upcoming:
         if not is_media_cached(vid):
             prefetch_media(vid)
-    if state.listen_mode:
-        return
+    # Listen mode too: the separated vocals are what the lyrics are timed against.
     songs = ([state.current_song] if state.current_song else []) + list(state.queue)
     for song in songs[: _READY_AHEAD + 1]:
         # Only once the prefetch has the video: separation would otherwise download it
@@ -615,7 +614,7 @@ def _prep_step(song: dict[str, Any], position: int) -> dict[str, Any]:
         return step
     if karaoke:
         return {"step": "ready"}
-    if not state.listen_mode and is_ai_available():
+    if is_ai_available():
         manifest = load_manifest(vid)
         if not (manifest and manifest.get("complete")):
             chunks = (manifest or {}).get("chunks") or []
@@ -832,7 +831,7 @@ async def api_queue_add(payload: SongPayload, request: Request) -> dict[str, Any
     else:
         require_host(request)
     prefetch_media(payload.video_id)
-    if not payload.is_karaoke and not state.listen_mode:
+    if not payload.is_karaoke:
         _queue_ai(payload.video_id)
     return await state.enqueue(
         payload.model_dump(exclude={"play_now", "is_guest"}),

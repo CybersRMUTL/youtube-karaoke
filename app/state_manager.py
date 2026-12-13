@@ -37,7 +37,7 @@ class KaraokeStateManager:
             "vocal_cut_strength": 1.0,
             # Guide vocal: keep the singer as a soft chorus over the AI instrumental.
             "guide_vocal": False,
-            "guide_vocal_level": 0.6,
+            "guide_vocal_level": 0.5,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [5.0, -2.0, 0.0, 1.0, 2.0],

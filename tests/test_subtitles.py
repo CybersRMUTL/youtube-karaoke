@@ -866,3 +866,23 @@ def test_only_songs_below_the_chosen_quality_that_youtube_has_sharper_are_upgrad
     info = {"formats": [{"vcodec": "vp09", "height": 2160}, {"vcodec": "avc1", "height": 1080}, {"vcodec": "none", "height": None}]}
     assert ys.best_height_available(info, 1440) == 1080
     assert ys.best_height_available(info) == 2160
+
+
+def test_a_picture_upgrade_is_tried_once_not_again_and_again(tmp_path, monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_video_height", 1080)
+    # YouTube's tallest is a 1070p VP9; at 1080 the download takes the 804p H.264.
+    info = {"formats": [
+        {"vcodec": "vp09.00.40.08", "height": 1070},
+        {"vcodec": "avc1.4d401f", "height": 804, "ext": "mp4"},
+    ]}
+    assert ys.best_height_available(info, 1080) == 804
+    assert ys.best_height_available(info, 2160) == 804  # VP9 is taken only above 1080p
+    (tmp_path / "loopvid1.mp4").write_bytes(b"x")
+    ys._write_video_sidecar("loopvid1", 804, best_at={"1080": 1070})
+    assert not ys.wants_sharper_picture("loopvid1")  # tried at 1080 already
+    ys._write_video_sidecar("loopvid1", 804, best_at={})
+    monkeypatch.setattr(ys, "_upgrade_retry_at", {"loopvid1": ys.time.monotonic() + 60})
+    assert not ys.wants_sharper_picture("loopvid1")  # failed a moment ago: waits

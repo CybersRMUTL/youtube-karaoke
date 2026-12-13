@@ -339,14 +339,23 @@ def _video_format(h: int | None = None) -> str:
 
 
 def best_height_available(info: dict[str, Any], cap: int | None = None) -> int:
-    """The tallest picture YouTube has for this video, up to cap (the chosen quality)."""
+    """Height of the picture _video_format would pick for this video at quality cap: the
+    tallest H.264 up to 1080p, VP9/AV1 above 1080p when cap allows, else any codec.
+    (A 1070p VP9 next to an 804p H.264 at cap 1080 means 804p.)"""
     cap = cap or _video_height
-    heights = [
-        int(f.get("height") or 0)
+    pics = [
+        (int(f.get("height") or 0), str(f.get("vcodec") or ""), f.get("ext"))
         for f in info.get("formats") or []
         if f.get("vcodec") not in (None, "none") and f.get("height")
     ]
-    return max([h for h in heights if h <= cap] or [0])
+    sharp = [h for h, c, _ in pics if 1080 < h <= cap and c.startswith(("vp09", "vp9", "av01"))]
+    if sharp:
+        return max(sharp)
+    for ok in (lambda c, e: c.startswith("avc1"), lambda c, e: e == "mp4", lambda c, e: True):
+        fit = [h for h, c, e in pics if h <= min(cap, 1080) and ok(c, e)]
+        if fit:
+            return max(fit)
+    return max([h for h, _, _ in pics if h <= cap] or [0])
 
 
 def _video_sidecar(video_id: str) -> Path:
@@ -397,6 +406,8 @@ def _write_video_sidecar(video_id: str, height: int, **extra: Any) -> None:
 # the lyric timing made from it stay exact.
 
 _upgrading: set[str] = set()
+_UPGRADE_RETRY_S = 1800  # after a failed try (bot check, network) or while the song played
+_upgrade_retry_at: dict[str, float] = {}
 
 
 def is_upgrading(video_id: str | None = None) -> bool:
@@ -408,11 +419,15 @@ def wants_sharper_picture(video_id: str) -> bool:
     to have nothing better at this quality)."""
     if video_id in _upgrading or not is_media_cached(video_id):
         return False
+    if time.monotonic() < _upgrade_retry_at.get(video_id, 0.0):
+        return False
     have = cached_video_height(video_id)
     if not have or have >= _video_height:
         return False
+    # best_at: quality -> tallest picture found for it (one try per quality, whatever
+    # it gave: never download the same song again and again).
     best = _read_sidecar(video_id).get("best_at", {}).get(str(_video_height))
-    return best is None or int(best) > have
+    return best is None
 
 
 def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
@@ -428,13 +443,15 @@ def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
                 info = await get_video_info(video_id)
                 best = best_height_available(info)
                 have = cached_video_height(video_id)
-                marks = {**_read_sidecar(video_id).get("best_at", {}), str(_video_height): best}
-                _write_video_sidecar(video_id, have, best_at=marks)
-                if best <= have:
+                if best <= have:  # nothing sharper: don't ask again at this quality
+                    marks = {**_read_sidecar(video_id).get("best_at", {}), str(_video_height): best}
+                    _write_video_sidecar(video_id, have, best_at=marks)
                     return
                 print(f"[Video] {video_id}: sharper picture {have}p -> {best}p", flush=True)
-                await asyncio.to_thread(_upgrade_picture_sync, video_id, can_replace)
+                if not await asyncio.to_thread(_upgrade_picture_sync, video_id, can_replace):
+                    _upgrade_retry_at[video_id] = time.monotonic() + _UPGRADE_RETRY_S
         except Exception as exc:
+            _upgrade_retry_at[video_id] = time.monotonic() + _UPGRADE_RETRY_S
             print(f"[Video] {video_id}: picture upgrade failed: {exc}", flush=True)
         finally:
             _upgrading.discard(video_id)
@@ -446,7 +463,9 @@ def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
         pass
 
 
-def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> None:
+def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> bool:
+    """Download the sharper picture and swap it in. False if the song was playing by then
+    (try again later); True once done."""
     mp4 = CACHE_DIR / f"{video_id}.mp4"
     tpl = str(CACHE_DIR / f"{video_id}.up.%(ext)s")
     merged = CACHE_DIR / f"{video_id}.upmerged.mp4"
@@ -474,12 +493,13 @@ def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> 
             raise RuntimeError(f"new picture is {new_len}s long, the song {old_len}s")
         if not can_replace(video_id):
             print(f"[Video] {video_id}: playing now, keeping the old picture", flush=True)
-            return
+            return False
+        marks = _read_sidecar(video_id).get("best_at", {})
         os.replace(merged, mp4)
         _video_sidecar(video_id).unlink(missing_ok=True)
-        marks = {}
         h = cached_video_height(video_id)
-        _write_video_sidecar(video_id, h, best_at=marks)
+        _write_video_sidecar(video_id, h, best_at={**marks, str(_video_height): h})
+        return True
     finally:
         merged.unlink(missing_ok=True)
         for p in CACHE_DIR.glob(f"{video_id}.up.*"):

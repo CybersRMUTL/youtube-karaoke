@@ -34,7 +34,7 @@ def _reset_state():
             "vocal_cut": False,
             "vocal_cut_strength": 1.0,
             "guide_vocal": False,
-            "guide_vocal_level": 0.6,
+            "guide_vocal_level": 0.5,
             "pitch_semitones": 0,
             "eq_preset": "bass",
             "eq_bands": [7.0, 4.0, 0.0, 1.0, 2.0],
@@ -775,6 +775,22 @@ def test_foreign_lyrics_setting_is_host_only_and_in_state():
     assert snap["foreign_lyrics"] == "original"
     assert host.post("/api/foreign-lyrics", json={"mode": "klingon"}).status_code == 422
     assert host.post("/api/foreign-lyrics", json={"mode": "en"}).json()["foreign_lyrics"] == "en"
+
+
+def test_listen_mode_still_separates_songs_to_time_their_lyrics(monkeypatch):
+    _reset_state()
+    queued = []
+    monkeypatch.setattr(app_main, "_queue_ai", lambda v: queued.append(v))
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: True)
+    state.listen_mode = True
+    state.queue.extend([
+        {"video_id": "listen00001", "queue_id": "q1", "title": "a", "is_karaoke": False},
+        {"video_id": "karaoke0001", "queue_id": "q2", "title": "b", "is_karaoke": True},
+    ])
+    app_main._prepare_upcoming()
+    assert queued == ["listen00001"]
+    state.listen_mode = False
+    _reset_state()
 
 
 def test_picture_quality_setting_is_host_only_and_in_state(monkeypatch, tmp_path):
