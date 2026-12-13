@@ -12,6 +12,9 @@ see a certificate warning.
 
     python -m app.serve [--port 8000] [--https-port 8443] [--host 192.168.1.50]
     --https-port 0 (or KARAOKE_HTTPS_PORT=0) turns HTTPS off.
+
+A port another program holds is not taken over: the server moves to the next free one
+(8001, 8002, ... and 8444, ...), says so in Thai, and every link and QR code follows.
 """
 
 from __future__ import annotations
@@ -28,12 +31,58 @@ import uvicorn
 from app.netinfo import primary_ip
 
 
+PORT_SPAN = 20  # how far a busy port moves; app/cli.py looks this far for a server to stop
+
+
 def _listen(host: str, port: int) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((host, port))
+    if os.name == "nt":
+        # SO_REUSEADDR on Windows lets a socket share a port another program listens on.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        raise
     sock.set_inheritable(True)
     return sock
+
+
+def _bind(hosts: list[str], port: int) -> list[socket.socket]:
+    """One listening socket per host on this port, or OSError (and none left open)."""
+    sockets: list[socket.socket] = []
+    try:
+        for h in hosts:
+            sockets.append(_listen(h, port))
+    except OSError:
+        for sock in sockets:
+            sock.close()
+        raise
+    return sockets
+
+
+def pick_port(
+    hosts: list[str], first: int, taken: dict[int, set[int]], avoid: int = 0
+) -> tuple[int, list[socket.socket]] | None:
+    """The first port from `first` (up to PORT_SPAN ports) that nothing listens on and that
+    binds on every host, with its sockets. `taken` is app.cli.listeners(): a bind alone can
+    succeed next to another program's wildcard listener on macOS."""
+    for port in range(first, first + PORT_SPAN):
+        if port == avoid or port in taken or port > 65535:
+            continue
+        try:
+            return port, _bind(hosts, port)
+        except OSError:
+            continue
+    return None
+
+
+def _who(port: int, taken: dict[int, set[int]]) -> str:
+    from app.cli import describe
+
+    return describe(taken.get(port, set()))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -60,17 +109,33 @@ def main(argv: list[str] | None = None) -> None:
     if host not in ("127.0.0.1", "0.0.0.0"):
         hosts.append("127.0.0.1")  # the Stage on this machine (key shifting)
 
-    try:
-        sockets = [_listen(h, args.port) for h in hosts]
-    except OSError as exc:
-        print(f"karaoke: can't listen on port {args.port}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    from app.cli import listeners
 
-    https = _https_server(hosts, args.https_port) if args.https_port else None
+    taken = listeners()
+    picked = pick_port(hosts, args.port, taken)
+    if picked is None:
+        print(
+            f"\nkaraoke: เปิดระบบไม่ได้ พอร์ต {args.port} ถึง {args.port + PORT_SPAN - 1} ถูกใช้หมด\n"
+            f"  พอร์ต {args.port} ใช้โดย {_who(args.port, taken)}\n"
+            f"  สิ่งที่ต้องทำ: ปิดโปรแกรมที่ไม่ใช้ แล้วสั่ง karaoke อีกครั้ง หรือเลือกพอร์ตอื่น เช่น  karaoke --port 9000",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    port, sockets = picked
+    if port != args.port:
+        print(
+            f"\nkaraoke: พอร์ต {args.port} ถูกโปรแกรมอื่นใช้อยู่ ({_who(args.port, taken)})\n"
+            f"  ไม่เป็นไร ระบบเปิดที่พอร์ต {port} แทน ลิงก์และ QR บนจอเปลี่ยนตามแล้ว\n"
+            f"  แขกและหน้าเวทีบนเครื่องอื่นที่เคยเปิดลิงก์เดิมไว้ ให้สแกน QR หรือเปิดลิงก์ใหม่\n"
+            f"  ถ้าต้องการใช้พอร์ต {args.port} เหมือนเดิม ให้ปิดโปรแกรมนั้น แล้วสั่ง karaoke อีกครั้ง\n"
+        )
+    args.port = port
+
+    https = _https_server(hosts, args.https_port, taken, avoid=port) if args.https_port else None
 
     os.environ["KARAOKE_SERVE_HOST"] = host  # links, QR codes and the startup banner
     os.environ["KARAOKE_PORT"] = str(args.port)
-    os.environ["KARAOKE_HTTPS_PORT"] = str(args.https_port if https else 0)
+    os.environ["KARAOKE_HTTPS_PORT"] = str(https[2] if https else 0)
     config = uvicorn.Config("app.main:app", port=args.port, log_level="info")
     server = _Main(config)
     if https is None:
@@ -83,7 +148,7 @@ def main(argv: list[str] | None = None) -> None:
 
     async def both() -> None:
         # One process, one app: the room state is in memory and both ports must see it.
-        https_server, https_sockets = https
+        https_server, https_sockets, _ = https
         task = asyncio.create_task(https_server.serve(sockets=https_sockets))
         try:
             await server.serve(sockets=sockets)  # owns Ctrl+C and the app's startup/shutdown
@@ -119,8 +184,11 @@ class _NoSignals(uvicorn.Server):
         return contextlib.nullcontext()
 
 
-def _https_server(hosts: list[str], port: int) -> tuple[uvicorn.Server, list[socket.socket]] | None:
-    """The HTTPS server for the Stage, or None (with the reason) when it can't run."""
+def _https_server(
+    hosts: list[str], wanted: int, taken: dict[int, set[int]], avoid: int
+) -> tuple[uvicorn.Server, list[socket.socket], int] | None:
+    """The HTTPS server for the Stage with its sockets and port, or None (with the reason)
+    when it can't run. A busy port moves up like the HTTP one."""
     try:
         from app import tls
         from app.tls import ensure_server_cert
@@ -133,10 +201,23 @@ def _https_server(hosts: list[str], port: int) -> tuple[uvicorn.Server, list[soc
         return None
     try:
         cert, key = ensure_server_cert(hosts + [primary_ip() or ""])
-        sockets = [_listen(h, port) for h in hosts]
     except (OSError, ValueError) as exc:
-        print(f"karaoke: HTTPS off: can't serve on port {port}: {exc}", file=sys.stderr)
+        print(f"karaoke: HTTPS off: can't make the certificate: {exc}", file=sys.stderr)
         return None
+    picked = pick_port(hosts, wanted, taken, avoid=avoid)
+    if picked is None:
+        print(
+            f"karaoke: ปิด HTTPS ไว้ เพราะพอร์ต {wanted} ถึง {wanted + PORT_SPAN - 1} ไม่ว่าง "
+            "ระบบยังใช้ได้ตามปกติ แต่หน้าเวทีบนเครื่องอื่นจะเปลี่ยนคีย์เพลงไม่ได้",
+            file=sys.stderr,
+        )
+        return None
+    port, sockets = picked
+    if port != wanted:
+        print(
+            f"karaoke: พอร์ต HTTPS {wanted} ถูกโปรแกรมอื่นใช้อยู่ ({_who(wanted, taken)}) "
+            f"ใช้พอร์ต {port} แทน หน้าเวทีบนเครื่องอื่นให้เปิดลิงก์ใหม่ที่ขึ้นบนจอ\n"
+        )
     config = uvicorn.Config(
         "app.main:app",
         port=port,
@@ -147,7 +228,7 @@ def _https_server(hosts: list[str], port: int) -> tuple[uvicorn.Server, list[soc
     )
     config.load()  # builds the TLS context now, so a new certificate can be loaded into it
     tls.set_live(config.ssl, hosts + [primary_ip() or ""])
-    return _NoSignals(config), sockets
+    return _NoSignals(config), sockets, port
 
 
 if __name__ == "__main__":

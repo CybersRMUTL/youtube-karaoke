@@ -26,7 +26,7 @@ def test_is_ours():
 
 def test_stop_leaves_another_program_alone(monkeypatch):
     killed = []
-    monkeypatch.setattr(cli, "listening_pids", lambda _port: {111})
+    monkeypatch.setattr(cli, "listeners", lambda: {8000: {111}})
     monkeypatch.setattr(cli, "command_line", lambda _pid: "nginx: master process")
     monkeypatch.setattr(cli, "_kill", lambda pids, force: killed.append(pids))
     assert cli.stop_server(8000) is False
@@ -36,7 +36,7 @@ def test_stop_leaves_another_program_alone(monkeypatch):
 def test_stop_ends_our_server_and_its_reloader(monkeypatch):
     killed = []
     alive = {"up": True}
-    monkeypatch.setattr(cli, "listening_pids", lambda _port: {200} if alive["up"] else set())
+    monkeypatch.setattr(cli, "listeners", lambda: {8000: {200}} if alive["up"] else {})
     monkeypatch.setattr(
         cli, "command_line",
         lambda pid: {200: "python -m uvicorn app.main:app --reload", 150: "python -m uvicorn app.main:app --reload"}.get(pid, ""),
@@ -52,9 +52,23 @@ def test_stop_ends_our_server_and_its_reloader(monkeypatch):
     assert killed == [([150, 200], False)]  # asked to quit, no force needed
 
 
-def test_stop_with_nothing_on_the_port(monkeypatch):
-    monkeypatch.setattr(cli, "listening_pids", lambda _port: set())
+def test_stop_finds_our_server_on_a_moved_port(monkeypatch):
+    """Another program has 8000, so our server moved to 8002: stop still finds it, and only it."""
+    killed = []
+    monkeypatch.setattr(cli, "listeners", lambda: {8000: {111}, 8002: {300}, 8030: {400}} if not killed else {8000: {111}})
+    monkeypatch.setattr(
+        cli, "command_line",
+        lambda pid: {111: "nginx", 300: "python -m app.serve --port 8000", 400: "python -m app.serve"}.get(pid, "launchd"),
+    )
+    monkeypatch.setattr(cli, "parent_pid", lambda pid: 1)
+    monkeypatch.setattr(cli, "_kill", lambda pids, force: killed.append(sorted(pids)))
     assert cli.stop_server(8000) is True
+    assert killed == [[300]]  # not nginx, not the server outside 8000-8019
+
+
+def test_stop_with_nothing_on_the_port(monkeypatch):
+    monkeypatch.setattr(cli, "listeners", lambda: {})
+    assert cli.stop_server(8000) is False
 
 
 def test_stop_command_does_not_start(monkeypatch):
@@ -65,6 +79,19 @@ def test_stop_command_does_not_start(monkeypatch):
     assert started == []
     assert cli.main(["--port", "8123"]) == 0
     assert started == [8123]
+
+
+def test_start_with_another_program_on_the_port(monkeypatch):
+    """app.serve moves to a free port, so start goes ahead; uvicorn directly can't, so it stops."""
+    started = []
+    monkeypatch.setattr(cli, "stop_server", lambda port: False)
+    monkeypatch.setattr(cli, "listeners", lambda: {8000: {111}})
+    monkeypatch.setattr(cli, "command_line", lambda _pid: "nginx")
+    monkeypatch.setattr(cli, "_start", lambda args, port: started.append(port) or 0)
+    assert cli.main([]) == 0
+    assert started == [8000]
+    assert cli.main(["--reload"]) == 1
+    assert started == [8000]
 
 
 def test_windows_netstat_parsing(monkeypatch):
@@ -80,3 +107,10 @@ Active Connections
 """
     monkeypatch.setattr(cli, "_run", lambda cmd: netstat)
     assert cli.listening_pids(8000) == {4242}
+    assert cli.listeners() == {8000: {4242}, 18000: {77}}
+
+
+def test_lsof_parsing(monkeypatch):
+    monkeypatch.setattr(cli, "WINDOWS", False)
+    monkeypatch.setattr(cli, "_run", lambda cmd: "p10\nf5\nn*:8000\nf6\nn[::1]:8443\np20\nf3\nn127.0.0.1:631\n")
+    assert cli.listeners() == {8000: {10}, 8443: {10}, 631: {20}}

@@ -1,14 +1,15 @@
 """The `karaoke` command, the same on macOS, Linux and Windows.
 
-    karaoke                   stop the karaoke server already on the port, then start a new one
+    karaoke                   stop the karaoke server already running, then start a new one
     karaoke stop              only stop it
     karaoke --port 8080       start on another port (KARAOKE_PORT works too)
     karaoke stop --port 8080
     karaoke --https-port 0    no HTTPS for the Stage (default: HTTPS on 8443)
     karaoke --reload          other options go to uvicorn itself
 
-Only a karaoke server (app.serve or app.main:app) is ever stopped: a port used by another
-program is reported and left alone. The wrappers (scripts/karaoke, karaoke.cmd from
+Only a karaoke server (app.serve or app.main:app) is ever stopped, never another program.
+When another program holds the port, app.serve moves to the next free one (8001, 8002, ...)
+and says so; `karaoke` and `karaoke stop` look for our server on those ports too. The wrappers (scripts/karaoke, karaoke.cmd from
 install.ps1) run this with the project's own Python.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 OURS = ("app.serve", "app.main:app")
 WINDOWS = os.name == "nt"
+PORT_SPAN = 20  # a busy port moves up to 19 ports up (app/serve.py), and stop looks there too
 
 
 def port_from(args: list[str], default: int) -> int:
@@ -58,19 +60,41 @@ def _run(cmd: list[str]) -> str:
         return ""
 
 
-def listening_pids(port: int) -> set[int]:
-    """Processes listening on this TCP port."""
+def listeners() -> dict[int, set[int]]:
+    """Every listening TCP port on this machine, with the processes listening on it."""
+    found: dict[int, set[int]] = {}
     if WINDOWS:
-        pids = set()
         for line in _run(["netstat", "-ano", "-p", "TCP"]).splitlines():
             parts = line.split()
             # Proto  Local Address  Foreign Address  State  PID
-            if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].rsplit(":", 1)[-1] == str(port):
-                if parts[4].isdigit():
-                    pids.add(int(parts[4]))
-        return pids
-    out = _run(["lsof", "-nP", f"-tiTCP:{port}", "-sTCP:LISTEN"])
-    return {int(p) for p in out.split() if p.isdigit()}
+            if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[4].isdigit():
+                port = parts[1].rsplit(":", 1)[-1]
+                if port.isdigit():
+                    found.setdefault(int(port), set()).add(int(parts[4]))
+        return found
+    pid = None
+    for line in _run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            port = line.rsplit(":", 1)[-1]
+            if port.isdigit():
+                found.setdefault(int(port), set()).add(pid)
+    return found
+
+
+def listening_pids(port: int) -> set[int]:
+    """Processes listening on this TCP port."""
+    return listeners().get(port, set())
+
+
+def describe(pids: set[int]) -> str:
+    """'pid: command' of the first process, for telling the user who holds a port."""
+    if not pids:
+        return "?"
+    pid = min(pids)
+    cmd = command_line(pid) or "?"
+    return f"pid {pid}: {cmd[:80]}"
 
 
 def command_line(pid: int) -> str:
@@ -97,10 +121,6 @@ def is_ours(cmd: str) -> bool:
     return any(mark in cmd for mark in OURS)
 
 
-def _port_busy(port: int) -> bool:
-    return bool(listening_pids(port))
-
-
 def _kill(pids: list[int], force: bool) -> None:
     for pid in pids:
         if WINDOWS:
@@ -114,35 +134,32 @@ def _kill(pids: list[int], force: bool) -> None:
 
 
 def stop_server(port: int) -> bool:
-    """Stop the karaoke server on this port. False (and nothing stopped) when the port
-    belongs to another program."""
-    pids = listening_pids(port)
-    if not pids:
-        return True
+    """Stop our karaoke server, on this port or one it moved to (port .. port+19), and
+    leave every other program alone. True when one was stopped."""
+    span = range(port, port + PORT_SPAN)
+    held = {p: pids for p, pids in listeners().items() if p in span}
     ours: list[int] = []
-    other: list[str] = []
-    for pid in sorted(pids):
-        cmd = command_line(pid)
-        if is_ours(cmd):
+    ports: set[int] = set()
+    for p, pids in held.items():
+        for pid in sorted(pids):
+            if pid in ours or not is_ours(command_line(pid)):
+                continue
             ours.append(pid)
+            ports.add(p)
             # With --reload the listening worker has a reloader parent: stop that too.
             ppid = parent_pid(pid)
             if ppid and ppid not in ours and is_ours(command_line(ppid)):
                 ours.append(ppid)
-        else:
-            other.append(f"{pid}: {cmd or '?'}")
-    if other:
-        print(f"karaoke: port {port} is used by another program, not stopping it:", file=sys.stderr)
-        for line in other:
-            print(f"  {line}", file=sys.stderr)
+    if not ours:
         return False
-    print(f"karaoke: stopping the server on port {port} (pid {' '.join(map(str, ours))})")
+    where = ", ".join(map(str, sorted(ports)))
+    print(f"karaoke: ปิดระบบคาราโอเกะที่เปิดอยู่ (พอร์ต {where})")
     _kill(ours, force=False)
     for _ in range(50):  # up to 10 s for a clean shutdown
-        if not _port_busy(port):
+        if not any(set(ours) & listening_pids(p) for p in ports):
             return True
         time.sleep(0.2)
-    print("karaoke: still running after 10 s, forcing it to stop", file=sys.stderr)
+    print("karaoke: ยังไม่ปิดหลังรอ 10 วินาที จึงบังคับปิด", file=sys.stderr)
     _kill(ours, force=True)
     time.sleep(0.5)
     return True
@@ -185,10 +202,21 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         print("karaoke: --port needs a number", file=sys.stderr)
         return 2
-    if not stop_server(port):
-        return 1
+    stopped = stop_server(port)
     if action == "stop":
+        if not stopped:
+            print("karaoke: ไม่มีระบบคาราโอเกะเปิดอยู่")
         return 0
+    if not only_serve_options(args):
+        # uvicorn directly (e.g. --reload) can't move to another port: say what to do.
+        pids = listening_pids(port)
+        if pids:
+            print(
+                f"karaoke: พอร์ต {port} ถูกโปรแกรมอื่นใช้อยู่ ({describe(pids)})\n"
+                f"         ปิดโปรแกรมนั้น หรือเลือกพอร์ตอื่น เช่น  karaoke --port {port + 80} ...",
+                file=sys.stderr,
+            )
+            return 1
     return _start(args, port)
 
 
