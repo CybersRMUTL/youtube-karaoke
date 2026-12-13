@@ -37,7 +37,7 @@
       text-wrap: balance;
     }
     .subtitle {
-      margin: 0 0 2rem;
+      margin: 0 0 1.25rem;
       color: var(--muted);
       text-wrap: pretty;
     }
@@ -122,24 +122,30 @@
       line-height: 1.5;
       font-size: 0.95rem;
     }
+    /* Laptop screens: keep the three cards and the certificate note in one view. */
+    @media (max-height: 820px) {
+      body { padding-block: 1rem; }
+      h1 { margin-block-end: 0.25rem; }
+      .card { padding: 1.25rem 1.4rem; gap: 0.6rem; }
+      .visual { inline-size: min(100%, 150px); }
+    }
     .cert-note {
-      margin-block-start: 1.25rem;
-      padding: 1.1rem 1.4rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem 1rem;
+      margin-block-start: 1rem;
+      padding: 0.7rem 1.2rem;
       border-radius: 16px;
       background: rgba(255, 255, 255, 0.7);
       border: 1px dashed var(--border);
-      text-align: left;
-      font-size: 0.9rem;
-      line-height: 1.55;
-      color: var(--muted);
+      font-size: 0.92rem;
+      color: var(--text);
     }
     .cert-note[hidden] { display: none; }
-    .cert-note strong { color: var(--text); }
-    .cert-note p { margin: 0 0 0.6rem; }
     .cert-dl {
-      display: inline-block;
-      margin-inline-end: 0.75rem;
-      padding: 0.45rem 0.9rem;
+      padding: 0.4rem 0.9rem;
       border-radius: 999px;
       background: #0369a1;
       color: #fff;
@@ -147,10 +153,10 @@
       text-decoration: none;
     }
     .cert-dl:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 2px; }
-    .cert-note details { margin-block-start: 0.6rem; }
-    .cert-note summary { cursor: pointer; color: var(--text); font-weight: 600; }
+    .cert-note details { flex-basis: 100%; text-align: left; color: var(--muted); font-size: 0.85rem; }
+    .cert-note details:not([open]) { flex-basis: auto; }
+    .cert-note summary { cursor: pointer; color: var(--muted); }
     .cert-note ol { margin: 0.4rem 0 0; padding-inline-start: 1.3rem; }
-    .cert-note li + li { margin-block-start: 0.3rem; }
   </style>
 </head>
 <body>
@@ -237,19 +243,15 @@
       </a>
     </div>
 
-    <section class="cert-note" id="cert-note" hidden aria-labelledby="cert-note-title">
-      <p><strong id="cert-note-title">หมายเหตุ: ลิงก์ที่ขึ้นต้นด้วย https://</strong> ใช้ใบรับรองที่สร้างบนเครื่องนี้ ครั้งแรกเบราว์เซอร์จะเตือนว่าการเชื่อมต่อไม่เป็นส่วนตัว กด "ขั้นสูง" แล้ว "ไปยัง… (ไม่ปลอดภัย)" เพื่อเข้าใช้ หรือติดตั้งใบรับรองบนเครื่องนั้นครั้งเดียวเพื่อไม่ให้เตือนอีก</p>
+    <section class="cert-note" id="cert-note" hidden>
+      <span><strong>เครื่องที่เป็นจอเวที (Stage) ต้องติดตั้งใบรับรองก่อนใช้งาน</strong></span>
       <a class="cert-dl" id="cert-dl" href="/ca.crt" download>ดาวน์โหลดใบรับรอง (ca.crt)</a>
-      <span id="cert-dl-url"></span>
       <details>
-        <summary>วิธีติดตั้งใบรับรอง</summary>
+        <summary>วิธีติดตั้ง</summary>
         <ol>
-          <li><strong>Mac:</strong> ดับเบิลคลิกไฟล์ เพิ่มเข้า Keychain "System" แล้วเปิด Keychain Access ดับเบิลคลิก "YouTube Karaoke Local CA" &gt; Trust &gt; "When using this certificate" เลือก Always Trust</li>
-          <li><strong>Windows:</strong> ดับเบิลคลิกไฟล์ &gt; Install Certificate &gt; Local Machine &gt; Place all certificates in the following store &gt; Trusted Root Certification Authorities &gt; Finish</li>
-          <li><strong>iPhone / iPad:</strong> เปิดลิงก์ด้วย Safari แล้วกดอนุญาต ไปที่ ตั้งค่า &gt; ทั่วไป &gt; VPN และการจัดการอุปกรณ์ ติดตั้งโปรไฟล์ แล้วไปที่ ตั้งค่า &gt; ทั่วไป &gt; เกี่ยวกับ &gt; การตั้งค่าความเชื่อถือใบรับรอง เปิดสวิตช์ของใบนี้</li>
-          <li><strong>Android:</strong> ตั้งค่า &gt; ความปลอดภัย &gt; การเข้ารหัสและข้อมูลเข้าสู่ระบบ &gt; ติดตั้งใบรับรอง &gt; ใบรับรอง CA แล้วเลือกไฟล์ที่ดาวน์โหลด (ชื่อเมนูต่างกันไปตามรุ่น)</li>
+          <li><strong>Mac:</strong> ดับเบิลคลิกไฟล์ → Keychain "System" → เปิด Keychain Access ดับเบิลคลิก "YouTube Karaoke Local CA" → Trust → Always Trust</li>
+          <li><strong>Windows:</strong> ดับเบิลคลิกไฟล์ → Install Certificate → Local Machine → Trusted Root Certification Authorities → Finish</li>
         </ol>
-        <p style="margin-top:0.6rem">ติดตั้งแล้วปิดและเปิดเบราว์เซอร์ใหม่ ถ้ามีการสร้าง CA ใหม่ในหน้าตั้งค่า ต้องติดตั้งไฟล์ใหม่แทนไฟล์เดิม</p>
       </details>
     </section>
   </main>
@@ -267,7 +269,6 @@
         // HTTPS on: how to stop the browser's certificate warning on a device.
         if (d.https_port && d.ca_url) {
           document.getElementById("cert-dl").href = d.ca_url;
-          document.getElementById("cert-dl-url").textContent = d.ca_url;
           document.getElementById("cert-note").hidden = false;
         }
         document.getElementById("lan-control-url").textContent = d.control_url;
