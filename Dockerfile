@@ -34,7 +34,7 @@ RUN chmod +x /app/docker-entrypoint.sh \
 
 USER karaoke
 
-EXPOSE 8000
+EXPOSE 8000 8443
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "app.serve", "--host", "0.0.0.0", "--port", "8000", "--https-port", "8443"]

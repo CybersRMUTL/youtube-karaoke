@@ -4,6 +4,7 @@ services:
     container_name: youtube-karaoke
     ports:
       - "8000:8000"
+      - "8443:8443"  # HTTPS for a Stage on another machine (key shifting)
     environment:
       - KARAOKE_ADMIN_PIN=${KARAOKE_ADMIN_PIN:-}
       - AUTO_UPDATE_YTDLP=${AUTO_UPDATE_YTDLP:-false}

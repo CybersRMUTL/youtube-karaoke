@@ -371,6 +371,33 @@
               </div>
               <button type="button" class="btn-secondary set-control" id="btn-ytdlp" disabled>ตรวจอีกครั้ง</button>
             </div>
+            <div class="setting-row" id="https-mode-row" hidden>
+              <div class="setting-info">
+                <label for="https-mode">ใช้ HTTPS กับหน้าไหน</label>
+                <span class="setting-sub" id="https-mode-note">เครื่องที่ยังไม่ได้ติดตั้ง ca.crt จะเจอคำเตือนครั้งแรกที่เปิดหน้าที่เป็น HTTPS</span>
+              </div>
+              <select id="https-mode" class="set-control">
+                <option value="off">ไม่ใช้</option>
+                <option value="stage">เฉพาะจอเวที</option>
+                <option value="host">จอเวที + หน้าควบคุม</option>
+                <option value="all">ทุกหน้า</option>
+              </select>
+            </div>
+            <div class="setting-row" id="tls-server-row" hidden>
+              <div class="setting-info">
+                <span>ใบรับรอง HTTPS ของเซิร์ฟเวอร์</span>
+                <span class="setting-sub" id="tls-server-status" role="status" aria-live="polite">กำลังตรวจ…</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-tls-renew">สร้างใหม่</button>
+            </div>
+            <div class="setting-row" id="tls-ca-row" hidden>
+              <div class="setting-info">
+                <span>ใบรับรองหลัก (CA) ที่ติดตั้งบนเครื่องเวที</span>
+                <span class="setting-sub" id="tls-ca-status">กำลังตรวจ…</span>
+                <a class="setting-sub" href="/ca.crt" download>ดาวน์โหลด ca.crt</a>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-tls-new-ca">สร้าง CA ใหม่</button>
+            </div>
           </div>
         </section>
       </div>

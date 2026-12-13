@@ -1093,6 +1093,8 @@ input[type="range"] {
   display: none;
 }
 
+#tls-server-status.warn,
+#tls-ca-status.warn,
 #ytdlp-status.warn {
   color: var(--peach-text);
   font-weight: 600;

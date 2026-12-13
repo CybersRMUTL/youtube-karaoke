@@ -5,7 +5,9 @@ description: >-
   Use when adding features, fixing Web Audio DSP (vocal cut, EQ, pitch shift, enhancer),
   updating playlists, listen mode, the "reduce vocals" guide mode, AI chunked vocal
   separation, guest queue permissions, LRCLIB subtitle matching, lyric timing/highlight,
-  the Now Playing controls, or running tests in this repository.
+  the Now Playing controls, downloads and picture quality, the song library ("เคยเล่น"),
+  crowd sound effects, starting/stopping the server (`karaoke` / `karaoke stop`), or
+  running tests in this repository.
 ---
 
 # YouTube Karaoke System — Development & Architecture Skill
@@ -17,6 +19,9 @@ description: >-
   - `ai_vocal_service.py`: progressive, chunked ONNX vocal separation (`UVR-MDX-NET-Inst_HQ_3.onnx`) via `audio-separator` `separate_numpy` + `audioread` + `ffmpeg`, one asyncio worker.
   - `playlist_service.py`: Persistent atomic JSON playlists in `.cache/playlists.json` (persisted via Docker volume `karaoke_cache`).
   - `state_manager.py`: In-memory room state, queue, playback, audio FX, listen mode, WebSocket broadcast.
+  - `library_service.py`: songs ever queued here, in `.cache/library.json` (marked played when they start on stage); `GET /api/library` lists the ones still downloaded.
+  - `serve.py` + `netinfo.py`: the launcher's server (main network address + localhost), see "Running the Server".
+  - `ytdlp_version.py`: installed yt-dlp vs newest on PyPI, for Settings > ระบบ.
 - **Stage Client (`static/stage.js`, `static/pitch-shifter-worklet.js`)**:
   - All real-time audio DSP runs in the browser's Web Audio API: vocal-cut fallback, AI chunk player (instrumental + vocal stems), guide-vocal chorus chain, `AudioWorklet` pitch shifter, 5-band EQ, Audio Enhancer, and safety peak limiter.
   - Lyrics overlay: `computeLineSweepProgress()` uses a line's server `sweep` curve first, then `words`, then a linear start→end sweep.
@@ -98,18 +103,56 @@ Then two loudness-based passes, both needing a finished AI separation:
      - If too few attacks are found, split the longest sung stretch.
      - Each syllable gets an equal share of the line, lights over ≤ 350 ms from its attack, and holds through long vowels.
      - Falls back to voiced-time knots (`_sweep_knots`) when the estimate is < 2 syllables.
-   - Stage applies `SWEEP_LEAD_MS = 100` to lines that have a `sweep`.
+   - Stage runs lyrics and highlight `LYRIC_LEAD_MS = 250` ahead of the voice on every line (was `SWEEP_LEAD_MS = 100`, sweep lines only).
 - A constant-rate sweep (time-based, even inside sung segments) looked late: Thai singers rush the words and hold the last vowel, e.g. "มา" in "ดูคอนเสิร์ตมา" lit ~1 s late.
+
+### Lyric sources, language and verification (since 2026-12-13)
+- **Language first**: a song is Thai by title, YouTube's audio language, or Thai lyrics in the description. Every source must give Thai script for a Thai song and English for a foreign one (host can switch foreign songs to the original language: `/api/foreign-lyrics`). No lyrics beat wrong-language or romanised lyrics.
+- **Two listening models**, one per song by its language: Thai (`airesearch/...-th`, `.ctc.npy`) and English `jonatasgrosman/wav2vec2-large-xlsr-53-english` (`.ctc-en.npy`, loaded on first use). The Thai model loads at startup and listens to each separated chunk as it is ready, so sync lands ~1.5 s after separation. Device: cuda → mps → cpu, fp16 on GPU; `KARAOKE_ALIGN_DEVICE` overrides.
+- **Source choice**: up to 5 LRCLIB hits checked by listening, best-confirmed wins; of two "ok", the one with more lines heard wins. An official channel's own description lyrics (repeat marks like `( * , ** )` written out, one long line cut into sung phrases) beat an unconfirmed hit. LRCLIB hits that can't be checked by listening must be by the video's artist (channel, YouTube Music artist, tags, title pieces).
+- **Search terms**: YouTube's track/artist credit is searched before the title. Titles drop cover markers (`(Cover)`, `cover by ...`, keep the song after `Cover |`) and video-type words (`performance video`, `stage ver.`, `visualizer`, `M/V`, quotes around the name). Artists match by credited name ("LISA" is not "Lisa McHugh").
+- **Aligner additions**: lines written whole in one place and split elsewhere are split before matching; hard-to-hear songs (< 40% heard) are anchored by found lines that agree instead of using raw file timing (result `partial`, ranks below description lyrics); unheard lines take the nearer neighbour's timing across MV cuts. Predecessor search is numpy (pure Python took minutes on repeated choruses).
+- **Duets**: marks `(ช)/(ญ)/(พร้อม)` or `ชาย:/หญิง:` tag lines; Stage colours them and shows who sings next; Control setting turns it off.
+- **Host flags wrong subs**: "⚠ ซับไม่ตรง" bans that source for that song (`.cache/bad_subtitles.json`, keys like `lrclib:<id>`, `description`, `youtube_auto:th`) and looks for the next at once; "↺ ล้างที่แจ้ง" clears it.
+- **Listen mode still separates** vocals (room hears the original) so lyrics are timed from the singing; skipping it once left an MV's lyrics 12 s early.
+- When YouTube rate-limits (details without the player, HTTP 429 on subtitle files) subtitles aren't decided from that reply; retried after 3 minutes and Control says so.
+- Stage sweeps a wrapped line row by row (rows measured once per text and width), not one clip over the whole box.
+
+### Downloads, picture quality and cache (`app/youtube_service.py`)
+- Picture and sound are separate streams merged into one MP4 (YouTube's single-file formats stop at 360p). Settings > ภาพ: 720p / 1080p (default) / 2K / 4K, kept in `.cache/settings.json`. Up to 1080p H.264; above it VP9 first, then AV1. `KARAOKE_VIDEO_HEIGHT` caps it.
+- Queued songs below the chosen quality get only a new picture (sound kept, so stems and lyric timing stay exact), never the song playing. Expected height is the one the format picks; each quality tried once per song, a failed/deferred try waits 30 min. Switch "อัปเกรดภาพเพลงเก่า" (default on) turns upgrades off for songs already on disk.
+- **YouTube bot check**: background downloads run one at a time, 4–9 s apart; a failed prefetch backs off 15 s → 1 min → 3 min → 10 min; the room watcher asks for vocal separation only after the prefetch has the video (separation used to download it itself every 2 s and kept the block going). Playing a song still downloads at once.
+- Upcoming queued songs are downloaded and separated before their turn; playlist songs are prepared while the room is idle (≤ 1 download/min, queue first).
+- Cache limit is disk space (`KARAOKE_CACHE_GB`, default 20 GB), least recently played first, never queued/playing/playlist songs.
+- Separation: CoreML on Mac, CUDA with `onnxruntime-gpu` (`requirements-nvidia.txt`, `docker-compose.nvidia.yml`; untested on real Nvidia), CPU fallback. Two chunks at once on GPU (`KARAOKE_AI_WORKERS`, default 2), one on CPU only.
+- Stage reopens a stream that stalls mid-song and resumes from the same spot.
+- Each queue row shows its preparation step (`main._prep_step` every 2 s → `prep_status` in state): waiting, downloading, YouTube refused (retry in N min), separating (chunk bar), listening, finding lyrics, ready + lyric kind.
+
+### Control extras
+- Tab "เคยเล่น": downloaded songs played here, last played first, with count, search, play/queue/playlist buttons.
+- Playlist search finds songs across every playlist (every word must appear in title or channel); the box inside a playlist filters it.
+- Settings dialog: cards for sound, EQ, picture, subtitles, lyrics search, ระบบ (yt-dlp version, update button, dot on ⚙ when old or waiting for restart). Rows are label left, control right in an equal-width column; one column on phones.
+- Crowd SFX (`static/crowd-sfx.js` + worker): applause synthesised per press as a few hundred clappers in hall reverb; whistle, roar, scream, ovation buttons with on-screen captions.
+- Guide vocal defaults to 50%.
+- Home page (`static/index.html`): three balanced cards, each ending with its link on the main address; card 3 is the guest `/join` QR.
 
 ### Static Files & Updates
 - `/static` is served with `Cache-Control: no-cache`; do not use `?v=` cache busting. The state snapshot carries `build` (SHA-1 of static html/js/css). `static/update-banner.js` (`handleServerHello`) shows a yellow "🔄 มีการอัปเดตระบบ" reload button on open tabs when the build changes. A stale `stage.js` once made a fixed bug look unfixed.
 
 ### Running the Server (`scripts/karaoke`)
 - `karaoke` (linked once into a PATH folder: `ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke`) works from any folder.
-  - It follows its symlink back to the repo, `cd`s there and execs `.venv/bin/uvicorn app.main:app` on `0.0.0.0:8000`.
-  - `KARAOKE_HOST` / `KARAOKE_PORT` or `--port` / `--port=` override the defaults; extra args go to uvicorn.
+  - It follows its symlink back to the repo, `cd`s there and, when only `--port`/`--host` are given, execs `python -m app.serve`: it listens on the machine's main network address (`netinfo.primary_ip()`, e.g. `192.168.1.203:8000`, so every link and QR code points there) **and** on `127.0.0.1`, because the Stage's key shifting needs a secure context (localhost). No address found → localhost only.
+  - Any other option (e.g. `--reload`) execs `uvicorn app.main:app` on the main address (`KARAOKE_SERVE_HOST` exported).
+  - `KARAOKE_HOST` / `KARAOKE_PORT` or `--port` / `--port=` override the defaults. After a Wi-Fi/IP change, run `karaoke` again.
+- **Stage HTTPS (`app/tls.py`, `app/serve.py`)**: `app.serve` also serves HTTPS on `--https-port` / `KARAOKE_HTTPS_PORT` (default 8443, `0` = off) so a Stage on another machine gets a secure context (AudioWorklet pitch shift is off on plain-HTTP LAN addresses).
+  - Same process, same app object (room state is in memory): a second `uvicorn.Server` with `lifespan="off"` and no signal capture (`_NoSignals`); the HTTP server owns Ctrl+C/TERM and stops it.
+  - `.cache/tls/`: `ca.crt`/`ca.key` made once (10 years, EC P-256), `server.crt` (chain incl. CA) for localhost, hostname, 127.0.0.1 and the main IP, remade when an address isn't covered or < 30 days left (800-day validity: Apple's 825-day limit). `GET /ca.crt` serves the CA's public cert (404 when HTTPS is off).
+  - **HTTPS mode** (Control > ตั้งค่า > ระบบ, `POST /api/system/https-mode`, kept as `https_mode` in `.cache/settings.json`, default `stage`): `HTTPS_MODES` in main.py maps `off`/`stage`/`host`/`all` to the pages (`home`, `stage`, `control`, `join`) handed out as `https://<ip>:<https_port>`. `_page_url(page)` builds every link, QR code and banner line from the mode, never from the address the request came in on. Middleware `_https_redirect` 307s GET page requests over plain HTTP to HTTPS for pages in the mode, except from localhost; `/ca.crt` and the API are never redirected. Applies at once, no restart; QR responses are `no-store`.
+  - **Cert age and renew**: `GET /api/system/tls` (`tls.status()`: created/expires/days_left per cert + mode), `POST /api/system/tls/renew {new_ca}`. `app.serve` calls `config.load()` early and registers `config.ssl` with `tls.set_live`, so `tls.renew` loads the new chain into the running SSLContext: new connections get it without a restart. Renew keeps the CA unless `new_ca`. Certs are backdated 1 hour (not a day) so "created" shows the real date.
+  - Checked in headless Chrome: `https://<ip>:8443/stage` with an untrusted cert bypassed → `isSecureContext` true and the pitch worklet loads; `http://<ip>:8000/stage` → no `audioWorklet`. The browser pane refuses untrusted certs, so test with headless Chrome + `--ignore-certificate-errors` over CDP.
 - `karaoke` **restarts**: it first stops the karaoke server listening on that port, then starts a new one. `karaoke stop` only stops it.
-  - It stops only `app.main:app` processes, plus a `--reload` parent: TERM first, KILL after 10 s.
+  - It stops only `app.serve` / `app.main:app` processes, plus a `--reload` parent: TERM first, KILL after 10 s.
+  - A server on another port is stopped with that port: `karaoke stop --port 8080` or `KARAOKE_PORT=8080 karaoke stop`. `Ctrl+C` in the terminal running it also works.
   - If the port is held by another program, it reports it and exits 1 without touching it.
 - The user's server runs without `--reload`. Python changes take effect only after `karaoke` (the static build banner alone won't load new server code). A restart clears the in-memory queue.
   - Before telling the user a fix is live, check that the server's start time (`ps -o lstart= -p $(lsof -tiTCP:8000 -sTCP:LISTEN)`) is after the commit. A "still broken" report was once just an unrestarted server.
@@ -130,7 +173,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 58 tests as of the wrong-song guard):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 112 tests as of 2026-12-13):
    ```bash
    .venv/bin/pytest -q
    ```

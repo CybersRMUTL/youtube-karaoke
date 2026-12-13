@@ -12,6 +12,7 @@ uvicorn[standard]>=0.30.0
 yt-dlp>=2025.1.1
 httpx>=0.27.0
 qrcode>=8.0
+cryptography>=42  # certificate for the Stage's HTTPS port (app/tls.py)
 # Vocal separation on the GPU: onnxruntime-gpu instead of onnxruntime.
 audio-separator[gpu]>=0.30.0
 onnxruntime-gpu[cuda,cudnn]>=1.20

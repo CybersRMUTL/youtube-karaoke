@@ -310,6 +310,15 @@ def set_video_height(height: int) -> None:
     _save_setting("video_height", height)
 
 
+def read_settings() -> dict[str, Any]:
+    """Settings kept in .cache/settings.json (also used by main for the HTTPS mode)."""
+    return _read_settings()
+
+
+def save_setting(key: str, value: Any) -> None:
+    _save_setting(key, value)
+
+
 def _save_setting(key: str, value: Any) -> None:
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)

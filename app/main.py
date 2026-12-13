@@ -16,7 +16,7 @@ from typing import Any, Literal
 import qrcode
 import qrcode.image.svg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,7 @@ from app.auth import (
 from app import lyric_align_service
 from app.library_service import Library
 from app import ytdlp_version
+from app import youtube_service as yt_settings
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
@@ -99,11 +100,15 @@ async def lifespan(_app: FastAPI):
     print(f"  [HOST CONTROL PIN] : {pin}")
     print("  (กำหนดเองได้ผ่าน env: KARAOKE_ADMIN_PIN=...)")
     base = f"http://{_get_lan_ip()}:{os.environ.get('KARAOKE_PORT') or 8000}"
-    print(f"  หน้าแรก   : {base}/")
-    print(f"  ควบคุม    : {base}/control")
-    print(f"  ขอเพลง    : {base}/join")
+    print(f"  หน้าแรก   : {_page_url('home')}")
+    print(f"  ควบคุม    : {_page_url('control')}")
+    print(f"  ขอเพลง    : {_page_url('join')}")
     print("  เวที(เครื่องนี้, ปรับคีย์ได้): http://localhost:"
           f"{os.environ.get('KARAOKE_PORT') or 8000}/stage")
+    if _https_port():
+        print(f"  เวที(เครื่องอื่น)         : {_page_url('stage')}")
+        print(f"  HTTPS: {_https_mode} (เปลี่ยนได้ที่ ควบคุม > ตั้งค่า > ระบบ)"
+              f" · ไม่ให้ขึ้นคำเตือน: ติดตั้ง {base}/ca.crt บนเครื่องที่ใช้")
     print(f"{'=' * 54}\n", flush=True)
     yield
     watcher.cancel()
@@ -340,18 +345,111 @@ async def join_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "join.html")
 
 
+def _https_port() -> int:
+    """The Stage's HTTPS port when app.serve runs one (0: none)."""
+    try:
+        return int(os.environ.get("KARAOKE_HTTPS_PORT") or 0)
+    except ValueError:
+        return 0
+
+
+# Which pages use HTTPS (Control > settings > ระบบ). The HTTPS port has a certificate made
+# on this machine, so a device that hasn't installed its CA sees a warning there once:
+#   off   - nothing (the HTTPS port still answers)
+#   stage - the Stage only, so another machine can shift the key (default)
+#   host  - the Stage and Control: the PIN and the host's session are encrypted
+#   all   - every page, guests' phones too
+HTTPS_MODES = {
+    "off": set(),
+    "stage": {"stage"},
+    "host": {"stage", "control"},
+    "all": {"stage", "control", "join", "home"},
+}
+_PAGE_OF_PATH = {"/": "home", "/stage": "stage", "/control": "control", "/join": "join"}
+
+
+def _initial_https_mode() -> str:
+    saved = yt_settings.read_settings().get("https_mode")
+    return saved if saved in HTTPS_MODES else "stage"
+
+
+_https_mode = _initial_https_mode()
+
+
+def _uses_https(page: str) -> bool:
+    return bool(_https_port()) and page in HTTPS_MODES[_https_mode]
+
+
+def _page_url(page: str, request: Request | None = None) -> str:
+    """The address handed out for a page (links, QR codes, banner): HTTPS when the mode
+    says so, else plain HTTP on the server's port. Not the address the request came in
+    on: a page opened over HTTPS must not send phones there."""
+    lan_ip = _get_lan_ip()
+    path = "/" if page == "home" else f"/{page}"
+    if _uses_https(page):
+        return f"https://{lan_ip}:{_https_port()}{path}"
+    if _https_port() and os.environ.get("KARAOKE_PORT"):
+        return f"http://{lan_ip}:{os.environ['KARAOKE_PORT']}{path}"
+    port = (request.url.port if request else None) or int(os.environ.get("KARAOKE_PORT") or 8000)
+    scheme = (request.url.scheme if request else None) or "http"
+    return f"{scheme}://{lan_ip}:{port}{path}"
+
+
+def _http_base(request: Request) -> str:
+    """Plain HTTP address of the server: /ca.crt must open before the CA is trusted."""
+    port = os.environ.get("KARAOKE_PORT") or request.url.port or 8000
+    return f"http://{_get_lan_ip()}:{port}"
+
+
+@app.middleware("http")
+async def _https_redirect(request: Request, call_next):
+    """A page the mode puts on HTTPS, asked for over plain HTTP, moves there. Not on this
+    machine (localhost is already a secure context and has no warning), and never
+    /ca.crt or the API, so a device can always fetch the CA and open pages keep working."""
+    page = _PAGE_OF_PATH.get(request.url.path)
+    host = request.url.hostname or ""
+    if (
+        page
+        and request.method == "GET"
+        and request.url.scheme == "http"
+        and _uses_https(page)
+        and host not in ("localhost", "127.0.0.1", "::1")
+    ):
+        target = request.url.replace(scheme="https", port=_https_port())
+        return RedirectResponse(str(target), status_code=307)
+    return await call_next(request)
+
+
 @app.get("/api/network-info")
 async def network_info(request: Request) -> dict[str, Any]:
-    lan_ip = _get_lan_ip()
-    port = request.url.port or 8000
-    scheme = request.url.scheme or "http"
+    https_port = _https_port()
     return {
-        "lan_ip": lan_ip,
-        "port": port,
-        "stage_url": f"{scheme}://{lan_ip}:{port}/stage",
-        "control_url": f"{scheme}://{lan_ip}:{port}/control",
-        "join_url": f"{scheme}://{lan_ip}:{port}/join",
+        "lan_ip": _get_lan_ip(),
+        "port": int(os.environ.get("KARAOKE_PORT") or request.url.port or 8000),
+        "home_url": _page_url("home", request),
+        "stage_url": _page_url("stage", request),
+        "control_url": _page_url("control", request),
+        "join_url": _page_url("join", request),
+        "https_port": https_port,
+        "https_mode": _https_mode if https_port else "off",
+        "ca_url": f"{_http_base(request)}/ca.crt" if https_port else None,
     }
+
+
+@app.get("/ca.crt", include_in_schema=False)
+async def ca_certificate() -> Response:
+    """This machine's certificate authority (public part only), for a Stage machine to
+    trust so the Stage's HTTPS page opens without a warning."""
+    from app.tls import ca_cert_path
+
+    path = ca_cert_path()
+    if not _https_port() or not path.exists():
+        raise HTTPException(status_code=404, detail="HTTPS is not on")
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/x-x509-ca-cert",
+        headers={"Content-Disposition": 'attachment; filename="karaoke-ca.crt"'},
+    )
 
 
 @app.get("/api/qr.svg")
@@ -359,10 +457,7 @@ async def qr_svg(
     request: Request,
     target: Literal["join", "control"] = "join",
 ) -> Response:
-    lan_ip = _get_lan_ip()
-    port = request.url.port or 8000
-    scheme = request.url.scheme or "http"
-    url = f"{scheme}://{lan_ip}:{port}/{target}"
+    url = _page_url(target, request)
 
     img = qrcode.make(
         url,
@@ -372,7 +467,9 @@ async def qr_svg(
     )
     buf = io.BytesIO()
     img.save(buf)
-    return Response(content=buf.getvalue(), media_type="image/svg+xml")
+    # The address in it follows the HTTPS mode, which can change while pages are open.
+    return Response(content=buf.getvalue(), media_type="image/svg+xml",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/search")
@@ -1102,6 +1199,53 @@ async def api_ytdlp_status(refresh: bool = Query(default=False)) -> dict[str, An
 async def api_ytdlp_update() -> dict[str, Any]:
     """Install the newest yt-dlp; the server uses it after a restart."""
     return await ytdlp_version.update()
+
+
+class TlsRenewPayload(BaseModel):
+    new_ca: bool = False
+
+
+@app.get("/api/system/tls", dependencies=[Depends(require_host)])
+async def api_tls_status() -> dict[str, Any]:
+    """The Stage's HTTPS certificate and its CA: when they were made and when they end."""
+    from app import tls
+
+    st = tls.status()
+    st["https_port"] = _https_port()
+    st["mode"] = _https_mode
+    st["modes"] = list(HTTPS_MODES)
+    return st
+
+
+class HttpsModePayload(BaseModel):
+    mode: Literal["off", "stage", "host", "all"]
+
+
+@app.post("/api/system/https-mode", dependencies=[Depends(require_host)])
+async def api_https_mode(payload: HttpsModePayload) -> dict[str, Any]:
+    """Which pages use HTTPS. Applies at once (links, QR codes, redirects); kept across
+    restarts in .cache/settings.json."""
+    global _https_mode
+    _https_mode = payload.mode
+    yt_settings.save_setting("https_mode", payload.mode)
+    return {"mode": _https_mode, "https_port": _https_port()}
+
+
+@app.post("/api/system/tls/renew", dependencies=[Depends(require_host)])
+async def api_tls_renew(payload: TlsRenewPayload) -> dict[str, Any]:
+    """Make the certificate again, for this machine's current address. Served from the
+    next connection, no restart. new_ca also replaces the CA: Stage machines that
+    installed the old one must install the new one."""
+    from app import tls
+
+    if not _https_port():
+        raise HTTPException(status_code=409, detail="HTTPS ปิดอยู่")
+    st = await asyncio.to_thread(tls.renew, payload.new_ca, [_get_lan_ip()])
+    st["https_port"] = _https_port()
+    st["mode"] = _https_mode
+    st["modes"] = list(HTTPS_MODES)
+    print(f"[TLS] new {'CA and ' if payload.new_ca else ''}server certificate", flush=True)
+    return st
 
 
 @app.get("/api/library", dependencies=[Depends(require_host)])

@@ -157,10 +157,12 @@ let pickerTargetSong = null;
 btnOpenSettings?.addEventListener("click", () => {
   settingsDialog.showModal();
   loadYtdlpStatus();
+  loadTlsStatus();
 });
 btnOpenSettingsMob?.addEventListener("click", () => {
   settingsDialog.showModal();
   loadYtdlpStatus();
+  loadTlsStatus();
 });
 btnOpenSfx?.addEventListener("click", () => sfxDialog.showModal());
 btnOpenSfxMob?.addEventListener("click", () => sfxDialog.showModal());
@@ -1247,6 +1249,136 @@ document.getElementById("btn-ytdlp")?.addEventListener("click", async (ev) => {
     renderYtdlp(null, "อัปเดตไม่สำเร็จ");
   }
 });
+// ---------------- HTTPS certificate (Control > settings > ระบบ) ----------------
+// The Stage on another machine opens https://<ip>:8443/stage with a certificate made on
+// this machine. Show when it was made and when it ends, and let the host make it again.
+function tlsDate(iso) {
+  return new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function tlsAgeText(info) {
+  const made = tlsDate(info.created);
+  const ends = tlsDate(info.expires);
+  const left = info.days_left < 0 ? "หมดอายุแล้ว" : `เหลือ ${info.days_left.toLocaleString("th-TH")} วัน`;
+  return `สร้าง ${made} · ใช้ได้ถึง ${ends} (${left})`;
+}
+
+const HTTPS_MODE_NOTES = {
+  off: "ทุกหน้าใช้ HTTP · จอเวทีเครื่องอื่นปรับคีย์ไม่ได้",
+  stage: "จอเวทีเครื่องอื่นใช้ HTTPS (ปรับคีย์ได้) · หน้าควบคุมและขอเพลงใช้ HTTP มือถือแขกไม่เจอคำเตือน",
+  host: "จอเวทีและหน้าควบคุมใช้ HTTPS (รหัส PIN ถูกเข้ารหัส) · หน้าขอเพลงใช้ HTTP มือถือแขกไม่เจอคำเตือน",
+  all: "ทุกหน้ารวมถึง QR ขอเพลงใช้ HTTPS · มือถือแขกที่ยังไม่ติดตั้ง ca.crt จะเจอคำเตือนครั้งแรก",
+};
+
+function renderHttpsMode(mode, enabled, note = "") {
+  const row = document.getElementById("https-mode-row");
+  const sel = document.getElementById("https-mode");
+  if (!row || !sel) return;
+  row.hidden = !enabled;
+  if (!enabled) return;
+  sel.value = mode;
+  sel.disabled = false;
+  const noteEl = document.getElementById("https-mode-note");
+  noteEl.textContent = (note ? `${note} · ` : "") + (HTTPS_MODE_NOTES[mode] || "");
+  noteEl.classList.toggle("warn", mode === "all");
+}
+
+document.getElementById("https-mode")?.addEventListener("change", async (ev) => {
+  const sel = ev.currentTarget;
+  const want = sel.value;
+  sel.disabled = true;
+  try {
+    const resp = await fetch("/api/system/https-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: want }),
+    });
+    const data = resp.ok ? await resp.json() : null;
+    if (!data) throw new Error("failed");
+    renderHttpsMode(data.mode, true, "✓ บันทึกแล้ว ลิงก์และ QR Code เปลี่ยนตามทันที");
+    loadNetworkInfo();
+    document.querySelectorAll('img[src^="/api/qr.svg"]').forEach((img) => {
+      img.src = `/api/qr.svg?target=join&t=${Date.now()}`;
+    });
+    // Control itself now on HTTPS: move this page there (the warning shows once if this
+    // device hasn't installed ca.crt). Leaving HTTPS needs nothing: the page keeps working.
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    const controlOnHttps = data.mode === "host" || data.mode === "all";
+    if (!local && data.https_port && controlOnHttps && location.protocol !== "https:") {
+      setTimeout(() => {
+        location.href = `https://${location.hostname}:${data.https_port}${location.pathname}`;
+      }, 1200);
+    }
+  } catch {
+    renderHttpsMode(want, true, "บันทึกไม่สำเร็จ");
+  }
+});
+
+function renderTls(st, note = "") {
+  const serverRow = document.getElementById("tls-server-row");
+  const caRow = document.getElementById("tls-ca-row");
+  const serverEl = document.getElementById("tls-server-status");
+  const caEl = document.getElementById("tls-ca-status");
+  if (!serverRow || !caRow) return;
+  serverRow.hidden = false;
+  document.getElementById("btn-tls-renew").disabled = false;
+  document.getElementById("btn-tls-new-ca").disabled = false;
+  serverEl.className = "setting-sub";
+  caEl.className = "setting-sub";
+  if (!st) {
+    caRow.hidden = true;
+    serverEl.textContent = note || "ตรวจใบรับรองไม่สำเร็จ";
+    return;
+  }
+  renderHttpsMode(st.mode, Boolean(st.enabled && st.https_port));
+  if (!st.enabled || !st.server) {
+    caRow.hidden = true;
+    serverRow.hidden = true; // HTTPS off: nothing to show
+    return;
+  }
+  caRow.hidden = !st.ca;
+  serverEl.textContent = tlsAgeText(st.server);
+  if (st.server.names?.length) serverEl.textContent += ` · สำหรับ ${st.server.names.join(", ")}`;
+  if (st.server.renew_soon) serverEl.classList.add("warn");
+  if (st.ca) {
+    caEl.textContent = tlsAgeText(st.ca);
+    if (st.ca.renew_soon) caEl.classList.add("warn");
+  }
+  if (note) serverEl.textContent = `${note} · ${serverEl.textContent}`;
+}
+
+async function loadTlsStatus() {
+  try {
+    const resp = await fetch("/api/system/tls");
+    renderTls(resp.ok ? await resp.json() : null);
+  } catch {
+    renderTls(null);
+  }
+}
+
+async function renewTls(newCa) {
+  const msg = newCa
+    ? "สร้าง CA ใหม่?\n\nเครื่องเวทีที่ติดตั้ง ca.crt ตัวเดิมไว้จะขึ้นคำเตือนอีก ต้องดาวน์โหลด ca.crt ใหม่ไปติดตั้งแทน (และลบตัวเดิมออก)"
+    : "สร้างใบรับรอง HTTPS ใหม่?\n\nใช้ CA ตัวเดิม เครื่องเวทีที่ติดตั้ง ca.crt ไว้แล้วใช้ต่อได้เลย เครื่องเวทีที่เปิดอยู่จะใช้ใบใหม่เมื่อโหลดหน้าใหม่";
+  if (!window.confirm(msg)) return;
+  document.getElementById("btn-tls-renew").disabled = true;
+  document.getElementById("btn-tls-new-ca").disabled = true;
+  document.getElementById("tls-server-status").textContent = "กำลังสร้างใบรับรอง…";
+  try {
+    const resp = await fetch("/api/system/tls/renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_ca: newCa }),
+    });
+    renderTls(resp.ok ? await resp.json() : null, resp.ok ? "✓ สร้างใหม่แล้ว" : "สร้างใหม่ไม่สำเร็จ");
+  } catch {
+    renderTls(null, "สร้างใหม่ไม่สำเร็จ");
+  }
+}
+
+document.getElementById("btn-tls-renew")?.addEventListener("click", () => renewTls(false));
+document.getElementById("btn-tls-new-ca")?.addEventListener("click", () => renewTls(true));
+
 connectWebSocket();
 
 // ---------------- Playlists & Picker ----------------

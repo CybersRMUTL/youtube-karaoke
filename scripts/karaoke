@@ -4,6 +4,7 @@
 #   karaoke stop             -> only stop it
 #   karaoke --port 8080      -> extra arguments go to uvicorn (later ones win)
 #   KARAOKE_PORT=8080 karaoke
+#   karaoke --https-port 0   -> no HTTPS for the Stage (default: https on port 8443)
 set -euo pipefail
 
 # Follow symlinks (e.g. ~/.local/bin/karaoke) back to the repository.
@@ -80,14 +81,14 @@ fi
 
 cd "$repo"  # app imports and .cache/ are relative to the repository
 
-# Only --port / --host given: serve on the main network address (+ localhost for the
-# Stage's key shifting), see app/serve.py. Any other option (e.g. --reload) goes to
+# Only --port / --host / --https-port given: serve on the main network address (+ localhost
+# and HTTPS on 8443 for the Stage's key shifting), see app/serve.py. Any other option (e.g. --reload) goes to
 # uvicorn itself, still on the main network address unless --host says otherwise.
 plain=1
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[$i]}" in
-    --port | --host) i=$((i + 1)) ;;
-    --port=* | --host=*) ;;
+    --port | --host | --https-port) i=$((i + 1)) ;;
+    --port=* | --host=* | --https-port=*) ;;
     *) plain=0 ;;
   esac
 done

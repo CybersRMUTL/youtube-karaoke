@@ -130,7 +130,7 @@
     <p class="subtitle">เลือกบทบาทของเครื่องนี้ (ต่อโปรเจ็คเตอร์ หรือ เครื่องควบคุมคิวและเสียง) หรือให้เพื่อนสแกน QR เพื่อขอเพลง</p>
 
     <div class="cards">
-      <a class="card" href="/stage">
+      <a class="card" href="/stage" id="stage-card">
         <span class="tag">1. FRONTEND (STAGE)</span>
         <h2>หน้าจอเวที / โปรเจ็คเตอร์</h2>
         <p>สำหรับเครื่องที่ต่อภาพออกโปรเจ็คเตอร์และต่อเสียงออกเครื่องเสียง รองรับตัดเสียงร้อง ปรับคีย์ และเนื้อเพลงวิ่งแบบคาราโอเกะ</p>
@@ -213,7 +213,12 @@
     fetch("/api/network-info")
       .then((r) => r.json())
       .then((d) => {
-        document.getElementById("stage-url").textContent = d.stage_url;
+        // Another machine as the Stage: its HTTPS page, where the key can be shifted.
+        // On this machine /stage over localhost already can.
+        const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+        const stageUrl = local ? location.origin + "/stage" : d.stage_url;
+        document.getElementById("stage-url").textContent = stageUrl;
+        document.getElementById("stage-card").href = stageUrl;
         document.getElementById("lan-control-url").textContent = d.control_url;
         document.getElementById("lan-join-url").textContent = d.join_url;
       })
