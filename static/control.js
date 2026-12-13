@@ -1032,7 +1032,7 @@ async function refreshSubtitleMeta(videoId, lrcId) {
   renderSubMark();
 }
 
-// Under the song playing: where its subtitles come from, "⚠ ซับไม่ตรง" to never use that
+// Under the song playing: where its subtitles come from, "⚠ เนื้อเพลงผิด หาใหม่" to never use that
 // source for this song again (the next best is looked for at once), and a way back.
 function renderSubMark(busyText = "") {
   if (!npSubs) return;
