@@ -46,6 +46,7 @@ class KaraokeStateManager:
         }
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
+            "duet_colors": True,  # duet lines coloured by who sings them
             "lang": None,
             "offset_ms": 0,
             "lrc_id": None,
@@ -399,10 +400,13 @@ class KaraokeStateManager:
         offset_ms: int | None = None,
         lrc_id: int | None = None,
         reset_lrc: bool = False,
+        duet_colors: bool | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if mode in ("auto", "always", "off"):
                 self.lyrics["mode"] = mode
+            if duet_colors is not None:
+                self.lyrics["duet_colors"] = bool(duet_colors)
             if lang is not None:
                 self.lyrics["lang"] = lang or None
             if offset_ms is not None:

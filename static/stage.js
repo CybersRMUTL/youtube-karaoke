@@ -36,6 +36,30 @@ const lyricCurrentEl = document.getElementById("lyric-current");
 const lyricCurrentBase = document.getElementById("lyric-current-base");
 const lyricCurrentFill = document.getElementById("lyric-current-fill");
 const lyricNextEl = document.getElementById("lyric-next");
+const singerTagEl = document.getElementById("singer-tag");
+
+// Duets: lines marked (ช)/(ญ)/(พร้อม) in the lyrics are coloured by who sings them.
+const SINGER_LABELS = { m: "♂ ชาย", f: "♀ หญิง", both: "♂♀ ร้องพร้อมกัน" };
+
+function setSinger(el, singer) {
+  if (singer) el.dataset.singer = singer;
+  else delete el.dataset.singer;
+}
+
+function showSingers(line, nextLine) {
+  const on = currentLyricsConfig.duet_colors !== false;
+  const cur = on && line ? line.singer || null : null;
+  const nxt = on && nextLine ? nextLine.singer || null : null;
+  setSinger(lyricCurrentEl, cur);
+  setSinger(lyricNextEl, nxt);
+  // The tag names the current singer; before a line starts it names who comes in next.
+  const tag = cur || (!line ? nxt : null);
+  singerTagEl.hidden = !tag;
+  if (tag) {
+    singerTagEl.textContent = SINGER_LABELS[tag];
+    setSinger(singerTagEl, tag);
+  }
+}
 
 let ws = null;
 let audioCtx = null;
@@ -1054,6 +1078,7 @@ function updateLyricsFrame() {
         }
         lyricCurrentEl.style.setProperty("--sweep", `${(progress * 100).toFixed(2)}%`);
         lyricNextEl.textContent = nextLine ? nextLine.text : "";
+        showSingers(line, nextLine);
         lyricsOverlay.hidden = false;
       } else {
         // Show upcoming line during intro or instrumental gaps (up to 30s)
@@ -1063,6 +1088,7 @@ function updateLyricsFrame() {
           lyricCurrentFill.textContent = "♪ ... ♪";
           lyricCurrentEl.style.setProperty("--sweep", "0%");
           lyricNextEl.textContent = upcoming.text;
+          showSingers(null, upcoming);
           lyricsOverlay.hidden = false;
         } else {
           lyricsOverlay.hidden = true;

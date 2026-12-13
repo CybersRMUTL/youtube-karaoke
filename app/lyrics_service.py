@@ -45,6 +45,55 @@ def _ts_to_ms(minutes: str, seconds: str, frac: str | None) -> int:
     return (m * 60 + s) * 1000 + ms
 
 
+# Who sings a line in a duet, as lyric sheets mark it: "(ช)", "(ญ)", "(พร้อม)", "ชาย: ...",
+# "หญิง: ...", "[M]", "F:", "(Both)" ... The mark holds for the following lines until the
+# next one; a mark alone on a line only switches the singer.
+_SINGER_WORDS = {
+    "m": ("ช", "ชาย", "ผช", "ผู้ชาย", "m", "male", "man", "boy"),
+    "f": ("ญ", "หญิง", "ผญ", "ผู้หญิง", "f", "female", "woman", "girl"),
+    "both": (
+        "พร้อม", "ร้องพร้อม", "พร้อมกัน", "ร่วม", "ทั้งคู่", "คู่", "ช+ญ", "ญ+ช", "ช/ญ", "ญ/ช",
+        "ช,ญ", "ชญ", "all", "both", "duet", "m+f", "f+m", "m/f", "together",
+    ),
+}
+_SINGER_OF = {w: k for k, words in _SINGER_WORDS.items() for w in words}
+_SINGER_MARK_RE = re.compile(
+    r"^\s*(?:[(\[（【]\s*(?P<a>[^)\]）】]{1,14}?)\s*[)\]）】]|(?P<b>[^\s:：()]{1,8})\s*[:：])\s*"
+)
+
+
+def split_singer_mark(text: str) -> tuple[str | None, str]:
+    """("m" | "f" | "both" | None, text without the mark)."""
+    m = _SINGER_MARK_RE.match(text or "")
+    if not m:
+        return None, text
+    token = re.sub(r"\s+", "", (m.group("a") or m.group("b") or "")).lower()
+    singer = _SINGER_OF.get(token)
+    if singer is None:
+        return None, text
+    return singer, text[m.end():].strip()
+
+
+def apply_singer_marks(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip duet marks from line texts and tag each line with "singer". Lines of a song
+    without marks are returned as they are."""
+    if not any(split_singer_mark(ln.get("text") or "")[0] for ln in lines):
+        return lines
+    out: list[dict[str, Any]] = []
+    current: str | None = None
+    for ln in lines:
+        singer, rest = split_singer_mark(ln.get("text") or "")
+        if singer:
+            current = singer
+            if not rest:
+                continue  # a mark on its own line
+        new = {**ln, "text": rest}
+        if current:
+            new["singer"] = current
+        out.append(new)
+    return out
+
+
 def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list[dict[str, Any]]:
     """Parse standard and enhanced LRC text into karaoke lines."""
     entries: list[dict[str, Any]] = []
@@ -116,7 +165,7 @@ def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list[dict[
                 entries[i]["end_ms"],
             )
 
-    return entries
+    return apply_singer_marks(entries)
 
 
 def _classify_duration_match(lrc_dur: int | None, target_dur: int | None) -> tuple[str, int | None]:

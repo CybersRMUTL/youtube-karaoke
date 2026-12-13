@@ -45,6 +45,7 @@ const btnToggleAutoScore = document.getElementById("btn-toggle-auto-score");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const foreignLyrics = document.getElementById("foreign-lyrics");
+const duetColors = document.getElementById("duet-colors");
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
 const btnOffsetPlus = document.getElementById("btn-offset-plus");
@@ -281,6 +282,9 @@ function renderState(st) {
   const lyr = st.lyrics || {};
   if (lyr.mode) {
     lyricsMode.value = lyr.mode;
+  }
+  if (duetColors && document.activeElement !== duetColors) {
+    duetColors.value = lyr.duet_colors === false ? "off" : "on";
   }
   const subsOn = lyr.mode !== "off";
   btnToggleSubs.setAttribute("aria-pressed", String(subsOn));
@@ -783,6 +787,10 @@ btnKeyDown.addEventListener("click", () => {
 btnKeyUp.addEventListener("click", () => {
   const cur = roomState?.audio_fx?.pitch_semitones || 0;
   postJson("/api/audio-fx", { pitch_semitones: Math.min(10, cur + 1) });
+});
+
+duetColors?.addEventListener("change", () => {
+  postJson("/api/lyrics", { duet_colors: duetColors.value === "on" });
 });
 
 foreignLyrics?.addEventListener("change", () => {

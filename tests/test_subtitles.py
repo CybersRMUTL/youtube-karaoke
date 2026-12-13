@@ -429,7 +429,7 @@ def test_cache_pruning_keeps_songs_in_the_room(monkeypatch, tmp_path):
     from app import youtube_service as ys
 
     monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(ys, "_MAX_CACHE_FILES", 2)
+    monkeypatch.setattr(ys, "_cache_limit_bytes", lambda: 2)  # room for two 1-byte songs
     monkeypatch.setattr("app.ai_vocal_service.remove_ai_cache", lambda _v: None)
     import os, time as _t
 
@@ -457,6 +457,29 @@ def test_cache_pruning_keeps_songs_in_the_room(monkeypatch, tmp_path):
     left = sorted(p.stem for p in tmp_path.glob("*.mp4"))
     # Oldest unprotected files go first; the queued song stays although it is the oldest.
     assert left == ["newsong0001", "queued00001"]
+
+
+def test_cache_limit_counts_disk_space_of_everything_a_song_made(monkeypatch, tmp_path):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    removed_ai: list[str] = []
+    monkeypatch.setattr("app.ai_vocal_service.remove_ai_cache", removed_ai.append)
+    import os, time as _t
+
+    sizes = {"oldbig00001": 600, "inplaylist1": 300, "recent00001": 100}
+    for i, (vid, n) in enumerate(sizes.items()):
+        p = tmp_path / f"{vid}.mp4"
+        p.write_bytes(b"x" * 10)
+        (tmp_path / f"{vid}.ai").mkdir()
+        (tmp_path / f"{vid}.ai" / "c0.flac").write_bytes(b"x" * n)  # stems count too
+        os.utime(p, (_t.time() - 100 + i, _t.time() - 100 + i))
+    monkeypatch.setattr(ys, "_cache_protector", lambda: {"inplaylist1"})
+    monkeypatch.setattr(ys, "_cache_limit_bytes", lambda: 700)
+    # 1030 bytes in use: removing the big old song is enough; the playlist song stays.
+    assert ys.prune_cache() == ["oldbig00001"]
+    assert removed_ai == ["oldbig00001"]
+    assert ys.prune_cache() == []  # under the limit now
 
 
 def test_description_lyrics_skip_blurbs_credits_and_links():
@@ -594,3 +617,41 @@ def test_failed_prefetch_waits_before_retrying(monkeypatch):
     assert calls == ["botcheck001"]
     assert ys._prefetch_failures["botcheck001"][0] == 1
     ys._prefetch_failures.clear()
+
+
+def test_duet_marks_tag_lines_and_leave_clean_text():
+    from app.lyrics_service import parse_lrc, split_singer_mark
+
+    assert split_singer_mark("(ช) ฉันยังรอ") == ("m", "ฉันยังรอ")
+    assert split_singer_mark("หญิง: เธออยู่ไหน") == ("f", "เธออยู่ไหน")
+    assert split_singer_mark("( พร้อม )") == ("both", "")
+    assert split_singer_mark("[M] hello") == ("m", "hello")
+    assert split_singer_mark("(ซ้ำ *)")[0] is None
+    assert split_singer_mark("ทำนอง: ใครสักคน")[0] is None  # a credit, not a singer
+
+    lrc = """[00:01.00](ช) บรรทัดแรกของผู้ชาย
+[00:05.00]บรรทัดสองของผู้ชาย
+[00:09.00](ญ)
+[00:10.00]บรรทัดของผู้หญิง
+[00:14.00]พร้อม: ร้องด้วยกัน"""
+    lines = parse_lrc(lrc)
+    assert [(ln["text"], ln.get("singer")) for ln in lines] == [
+        ("บรรทัดแรกของผู้ชาย", "m"),
+        ("บรรทัดสองของผู้ชาย", "m"),
+        ("บรรทัดของผู้หญิง", "f"),
+        ("ร้องด้วยกัน", "both"),
+    ]
+    # A solo song is untouched.
+    assert "singer" not in parse_lrc("[00:01.00]เพลงเดี่ยว")[0]
+
+
+def test_description_keeps_duet_marks():
+    from app.youtube_service import description_lyric_lines
+
+    desc = """ชาย: ท่อนแรกของผู้ชาย
+ท่อนต่อของผู้ชาย
+(ญ)
+ท่อนของผู้หญิง
+คำร้อง: ใครสักคน"""
+    texts = [t for t, _p in description_lyric_lines(desc)]
+    assert texts == ["ชาย: ท่อนแรกของผู้ชาย", "ท่อนต่อของผู้ชาย", "(ญ)", "ท่อนของผู้หญิง"]

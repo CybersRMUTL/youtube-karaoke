@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import os
 import re
 import shutil
 import time
@@ -19,7 +20,9 @@ from app.lyrics_service import (
     get_lrclib_by_id,
     parse_lrc,
     refine_lines_with_vocals,
+    apply_singer_marks,
     search_lrclib,
+    split_singer_mark,
     text_in_script,
 )
 
@@ -46,7 +49,18 @@ _info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _sub_cache: dict[tuple[str, str | None, int | None], tuple[float, dict[str, Any]]] = {}
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
-_MAX_CACHE_FILES = 20
+
+
+def _cache_limit_bytes() -> int:
+    """Disk space the song cache may use (video, separated stems, lyric timing). A song
+    takes ~50 MB, so the default 10 GB keeps ~200 songs. KARAOKE_CACHE_GB overrides."""
+    try:
+        gb = float(os.environ.get("KARAOKE_CACHE_GB", "") or 10)
+    except ValueError:
+        gb = 10.0
+    return int(max(gb, 0.5) * 1024**3)
+
+
 _download_locks: dict[str, asyncio.Lock] = {}
 
 
@@ -263,22 +277,53 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
     downloaded = candidates[0]
     downloaded.replace(dest_path)
 
-    # Prune oldest cached files if over limit, but never a song that is playing or queued:
-    # it would have to download and separate again when its turn comes.
-    keep = _cache_protector() if _cache_protector else set()
-    mp4_files = sorted(
-        (p for p in CACHE_DIR.glob("*.mp4") if p.stem not in keep),
-        key=lambda p: p.stat().st_mtime,
-    )
-    excess = len(list(CACHE_DIR.glob("*.mp4"))) - _MAX_CACHE_FILES
-    while excess > 0 and mp4_files:
-        oldest = mp4_files.pop(0)
-        excess -= 1
-        if oldest != dest_path:
-            oldest.unlink(missing_ok=True)
-            from app.ai_vocal_service import remove_ai_cache
+    prune_cache(keep_also={video_id})
 
-            remove_ai_cache(oldest.stem)
+
+def _song_cache_bytes(video_id: str) -> int:
+    """Disk space one song takes: its video plus everything made from it."""
+    total = 0
+    for p in CACHE_DIR.glob(f"{video_id}.*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+            elif p.is_dir():
+                total += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+        except OSError:
+            pass
+    return total
+
+
+def prune_cache(keep_also: set[str] | None = None) -> list[str]:
+    """Free space when the cache is over its limit: remove the songs played longest ago,
+    but never one that is playing, queued or in a playlist (it would have to download,
+    separate and sync again). Returns the removed video ids."""
+    keep = set(_cache_protector() if _cache_protector else set()) | set(keep_also or ())
+    songs = [p for p in CACHE_DIR.glob("*.mp4") if VIDEO_ID_RE.match(p.stem)]
+    sizes = {p.stem: _song_cache_bytes(p.stem) for p in songs}
+    total = sum(sizes.values())
+    limit = _cache_limit_bytes()
+    removed: list[str] = []
+    if total <= limit:
+        return removed
+    from app.ai_vocal_service import remove_ai_cache
+
+    for p in sorted(songs, key=lambda p: p.stat().st_mtime):  # least recently used first
+        if total <= limit:
+            break
+        if p.stem in keep:
+            continue
+        p.unlink(missing_ok=True)
+        remove_ai_cache(p.stem)
+        total -= sizes[p.stem]
+        removed.append(p.stem)
+    if total > limit:
+        print(
+            f"[Cache] {total / 1024**3:.1f} GB in use, over the {limit / 1024**3:.1f} GB limit, "
+            "but every remaining song is queued or in a playlist (raise KARAOKE_CACHE_GB)",
+            flush=True,
+        )
+    return removed
 
 
 async def ensure_media_cached(video_id: str) -> Path:
@@ -302,9 +347,21 @@ _prefetching: set[str] = set()
 
 
 def set_cache_protector(fn: Callable[[], set[str]] | None) -> None:
-    """Register a callable naming video ids whose files must not be pruned (the room)."""
+    """Register a callable naming video ids whose files must not be pruned (the room and
+    the playlists)."""
     global _cache_protector
     _cache_protector = fn
+
+
+def is_downloading() -> bool:
+    return bool(_prefetching)
+
+
+def downloads_backing_off() -> bool:
+    """True while a recent download failed and is waiting to retry: YouTube may be asking
+    whether we are a bot, so this is no time to fetch more."""
+    now = time.monotonic()
+    return any(retry_at > now for _n, retry_at in _prefetch_failures.values())
 
 
 def is_media_cached(video_id: str) -> bool:
@@ -721,6 +778,12 @@ def description_lyric_lines(description: str) -> list[tuple[str, int]]:
             if not line:
                 continue
         line = line.strip("*")
+        if split_singer_mark(line)[0]:
+            # "(ญ)" / "ชาย: ..." : a duet mark, kept for apply_singer_marks
+            out.append((line, para))
+            if label is not None:
+                sections[label].append(line)
+            continue
         if re.fullmatch(r"[\[【(（].*[\]】)）]", line):
             continue  # a heading such as 【เนื้อเพลง】
         if len(line) < 3 or not _THAI_RE.search(line) or _DESC_SKIP_RE.search(line):
@@ -764,6 +827,7 @@ async def _lyrics_from_official_description(
         }
         for i, (t, para) in enumerate(texts)
     ]
+    lines = apply_singer_marks(lines)
     aligned, status = await asyncio.to_thread(la.align_for_video, video_id, lines, emissions)
     if status != "ok" or not aligned:
         return None
@@ -961,7 +1025,7 @@ async def _fetch_subtitles_uncached(
             manual_pick = (en_key, "manual", (info.get("subtitles") or {})[en_key])
     if manual_pick:
         picked_lang, _src, fmts = manual_pick
-        lines = await _download_yt_subtitle_lines(fmts)
+        lines = apply_singer_marks(await _download_yt_subtitle_lines(fmts))
         if _lines_in_script(lines, script):
             return {
                 "video_id": video_id,

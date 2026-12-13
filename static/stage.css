@@ -519,6 +519,47 @@ body {
   will-change: clip-path;
 }
 
+/* Duets: who sings the line. Blue for him, pink for her, violet for both. */
+.singer-tag {
+  display: table; /* own row, centred, as wide as its text */
+  margin: 0 auto 0.35rem;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  font-size: clamp(0.8rem, 1.3vw, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #0b0d14;
+}
+.singer-tag[hidden] { display: none; }
+.singer-tag[data-singer="m"] { background: #7dd3fc; }
+.singer-tag[data-singer="f"] { background: #f9a8d4; }
+.singer-tag[data-singer="both"] { background: #c4b5fd; }
+
+.lyric-line.active[data-singer="m"] .lyric-base { color: #bae6fd; }
+.lyric-line.active[data-singer="f"] .lyric-base { color: #fbcfe8; }
+.lyric-line.active[data-singer="both"] .lyric-base { color: #ddd6fe; }
+.lyric-line.active[data-singer="m"] .lyric-fill {
+  background: linear-gradient(90deg, #38bdf8 0%, #0ea5e9 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.lyric-line.active[data-singer="f"] .lyric-fill {
+  background: linear-gradient(90deg, #f472b6 0%, #ec4899 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.lyric-line.active[data-singer="both"] .lyric-fill {
+  background: linear-gradient(90deg, #38bdf8 0%, #a78bfa 50%, #f472b6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.lyric-line.next[data-singer="m"] { color: rgba(125, 211, 252, 0.85); }
+.lyric-line.next[data-singer="f"] { color: rgba(249, 168, 212, 0.85); }
+.lyric-line.next[data-singer="both"] { color: rgba(196, 181, 253, 0.85); }
+.lyric-line.next[data-singer="m"]::before { content: "♂ "; }
+.lyric-line.next[data-singer="f"]::before { content: "♀ "; }
+.lyric-line.next[data-singer="both"]::before { content: "♂♀ "; }
+
 .lyric-line.next {
   margin-top: 0.3rem;
   font-size: clamp(1rem, 1.9vw, 1.4rem);

@@ -771,3 +771,129 @@ def test_queue_shows_search_check_until_full_check(monkeypatch):
     state.subtitle_status.clear()
     state.subtitle_hint.clear()
     _reset_state()
+
+
+def test_duet_colors_setting():
+    _reset_state()
+    host = TestClient(app)
+    _login_host(host)
+    assert host.get("/api/state").json()["lyrics"]["duet_colors"] is True
+    snap = host.post("/api/lyrics", json={"duet_colors": False}).json()
+    assert snap["lyrics"]["duet_colors"] is False
+    snap = host.post("/api/lyrics", json={"mode": "always"}).json()
+    assert snap["lyrics"]["duet_colors"] is False  # other lyric settings leave it alone
+    host.post("/api/lyrics", json={"duet_colors": True, "mode": "auto"})
+
+
+def test_playlist_songs_get_prepared_one_step_at_a_time_when_the_room_is_idle(monkeypatch):
+    calls: list[tuple[str, str]] = []
+    cached = {"cached00001"}
+    separated: set[str] = set()
+    monkeypatch.setattr(app_main, "prefetch_media", lambda v: calls.append(("download", v)))
+    monkeypatch.setattr(app_main, "_queue_ai", lambda v, background=False: calls.append(("separate", v)))
+    monkeypatch.setattr(app_main, "_request_lyric_alignment", lambda v: calls.append(("listen", v)))
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v in cached)
+    monkeypatch.setattr(app_main, "is_ai_available", lambda: True)
+    monkeypatch.setattr(app_main, "get_ai_status", lambda v: {"ready": v in separated})
+    monkeypatch.setattr(app_main, "ai_is_busy", lambda: False)
+    monkeypatch.setattr(app_main, "is_downloading", lambda: False)
+    monkeypatch.setattr(app_main, "downloads_backing_off", lambda: False)
+    monkeypatch.setattr(app_main.lyric_align_service, "is_available", lambda: True)
+    monkeypatch.setattr(
+        app_main.lyric_align_service, "get_emissions_path",
+        lambda v: type("P", (), {"exists": lambda self: False})(),
+    )
+    monkeypatch.setattr(app_main, "_last_playlist_download", 0.0)
+    _reset_state()
+    app_main._remember_playlists([
+        {"songs": [{"video_id": "new00000001"}, {"video_id": "cached00001"},
+                   {"video_id": "karaoke0001", "is_karaoke": True}]}
+    ])
+    try:
+        app_main._prepare_playlist_song()
+        assert calls == [("download", "new00000001")]
+        # Right after a download, the next download waits; cached songs go on meanwhile.
+        app_main._prepare_playlist_song()
+        assert calls[-1] == ("separate", "cached00001")
+        separated.add("cached00001")
+        app_main._prepare_playlist_song()
+        assert calls[-1] == ("listen", "cached00001")
+        n = len(calls)
+        monkeypatch.setattr(app_main, "ai_is_busy", lambda: True)  # the room comes first
+        app_main._prepare_playlist_song()
+        assert len(calls) == n
+        # Playlist songs are never pruned from the cache.
+        assert "karaoke0001" in app_main._playlist_songs
+    finally:
+        app_main._remember_playlists([])
+
+
+def test_room_songs_are_separated_before_playlist_songs(monkeypatch, tmp_path):
+    from app import ai_vocal_service as av
+
+    monkeypatch.setattr(av, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(av, "_priority_provider", None)
+    for v in ("playlist001", "roomsong001"):
+        (tmp_path / f"{v}.mp4").write_bytes(b"x")
+    monkeypatch.setattr(av, "_jobs", {"playlist001": {"background": True}, "roomsong001": {}})
+    assert av._pick_job() == "roomsong001"
+
+
+def test_two_workers_separate_different_chunks_and_finish_once(monkeypatch, tmp_path):
+    import asyncio
+    import threading
+    import time as _t
+
+    from app import ai_vocal_service as av
+
+    monkeypatch.setattr(av, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(av, "is_ai_available", lambda: True)
+    monkeypatch.setattr(av, "load_manifest", lambda _v: None)
+    monkeypatch.setattr(av, "_priority_provider", None)
+    monkeypatch.setattr(av, "_worker_count", lambda: 2)
+    monkeypatch.setattr(av, "_save_manifest", lambda *_a: None)
+    monkeypatch.setattr(av, "_finalize_sync", lambda *_a: None)
+    (tmp_path / "songsong001.mp4").write_bytes(b"x")
+
+    async def fake_media(_v):
+        return tmp_path / "songsong001.mp4"
+
+    def fake_prepare(_v, _p, job):
+        job["audio"] = None
+        job["manifest"] = {"chunks": [{"index": i, "start": i, "end": i + 1} for i in range(5)]}
+
+    seen: list[tuple[int, int]] = []
+    running = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def fake_separate(_a, chunk, _last, _i, _v, slot):
+        with lock:
+            running["now"] += 1
+            running["max"] = max(running["max"], running["now"])
+        _t.sleep(0.05)
+        with lock:
+            running["now"] -= 1
+        seen.append((chunk["index"], slot))
+        return []
+
+    monkeypatch.setattr(av, "ensure_media_cached", fake_media)
+    monkeypatch.setattr(av, "_prepare_job_sync", fake_prepare)
+    monkeypatch.setattr(av, "_separate_chunk_sync", fake_separate)
+    monkeypatch.setattr(av, "_jobs", {})
+    monkeypatch.setattr(av, "_worker_tasks", {})
+    ready: list[str] = []
+
+    async def main():
+        async def on_ready(v):
+            ready.append(v)
+
+        av.trigger_ai_separation("songsong001", on_ready=on_ready)
+        for _ in range(200):
+            if not av._worker_tasks:
+                break
+            await asyncio.sleep(0.02)
+
+    asyncio.run(main())
+    assert sorted(i for i, _s in seen) == [0, 1, 2, 3, 4]  # each chunk exactly once
+    assert {s for _i, s in seen} == {0, 1} and running["max"] == 2  # really two at once
+    assert ready == ["songsong001"]  # finished once

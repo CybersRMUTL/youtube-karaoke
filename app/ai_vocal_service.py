@@ -18,6 +18,7 @@ import os
 import platform
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -42,9 +43,21 @@ FINE_FRAME_MS = 20  # lyric line onsets / sweep
 ChunkCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 ReadyCallback = Callable[[str], Awaitable[None]]
 
-_separator_instance = None
+def _worker_count() -> int:
+    """Chunks separated at the same time. On Apple Silicon two at once finish ~25% more
+    audio per second than one (measured on an M4: 2 x 60 s in 14 s instead of 18 s);
+    the GPU/Neural Engine is shared, so more than two gains little. KARAOKE_AI_WORKERS."""
+    try:
+        n = int(os.environ.get("KARAOKE_AI_WORKERS", "") or 2)
+    except ValueError:
+        n = 2
+    return max(1, min(n, 4))
+
+
+_separators: dict[int, Any] = {}  # worker slot -> its own model session
+_separator_lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
-_worker_task: asyncio.Task | None = None
+_worker_tasks: dict[int, asyncio.Task] = {}
 _priority_provider: Callable[[], tuple[str | None, float]] | None = None
 _sec_per_audio_sec = 0.25  # measured separation speed (EMA), used to plan around the playhead
 
@@ -118,11 +131,18 @@ def load_manifest(video_id: str) -> dict[str, Any] | None:
     return data
 
 
-def _save_manifest(video_id: str, manifest: dict[str, Any]) -> None:
+_manifest_lock = threading.Lock()
+
+
+def _save_manifest(video_id: str, manifest: dict[str, Any] | str) -> None:
+    """Write the manifest (a dict, or its JSON already made on the event loop so another
+    worker can't change it halfway through)."""
+    text = manifest if isinstance(manifest, str) else json.dumps(manifest)
     path = _manifest_path(video_id)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(manifest))
-    os.replace(tmp, path)
+    with _manifest_lock:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text)
+        os.replace(tmp, path)
 
 
 def plan_chunks(duration_s: float) -> list[tuple[float, float]]:
@@ -169,28 +189,43 @@ def get_ai_status(video_id: str) -> dict[str, Any]:
 def load_vocal_stem(video_id: str):
     """The whole song's separated vocal (mono float32 at SAMPLE_RATE), or None when the
     song has no complete set of vocal stems."""
+    mono, complete = load_vocal_prefix(video_id)
+    return mono if complete else None
+
+
+def load_vocal_prefix(video_id: str):
+    """(vocal, complete): the separated vocal from the start of the song up to the first
+    chunk not separated yet (mono float32 at SAMPLE_RATE), and whether that is the whole
+    song. Lets the lyric model listen while the rest is still being separated; the samples
+    are exactly those of the finished song's vocal. (None, False) when nothing is ready."""
     manifest = load_manifest(video_id)
-    if not manifest or not manifest.get("complete"):
-        return None
+    if not manifest:
+        return None, False
     try:
         import numpy as np
         import soundfile as sf
 
         total = int(round(float(manifest["duration"]) * SAMPLE_RATE))
         mono = np.zeros(total, dtype=np.float32)
-        for c in manifest["chunks"]:
+        ready_to = 0
+        complete = True
+        for c in sorted(manifest["chunks"], key=lambda c: c["start"]):
             vp = get_chunk_path(video_id, c["index"], "vocals")
-            if not vp.exists():
-                return None
+            if not ((c.get("done") or manifest.get("complete")) and vp.exists()):
+                complete = False
+                break
             audio, _sr = sf.read(str(vp), dtype="float32", always_2d=True)
             s = int(round(c["start"] * SAMPLE_RATE))
             n = min(int(round((c["end"] - c["start"]) * SAMPLE_RATE)), len(audio), total - s)
             if n > 0:
                 mono[s : s + n] = audio[:n].mean(axis=1)
-        return mono
+            ready_to = int(round(c["end"] * SAMPLE_RATE))
+        if complete:
+            return mono, True
+        return (mono[: min(ready_to, total)] if ready_to else None), False
     except Exception as exc:  # corrupt / partial stems
         print(f"[AI Vocal] Reading vocal stems failed for {video_id}: {exc}", flush=True)
-        return None
+        return None, False
 
 
 def load_fine_vocal_db(video_id: str) -> dict | None:
@@ -255,9 +290,10 @@ def _onnx_providers() -> list[Any] | None:
     return None
 
 
-def _get_separator():
-    global _separator_instance
-    if _separator_instance is None:
+def _get_separator(slot: int = 0):
+    with _separator_lock:
+        if slot in _separators:
+            return _separators[slot]
         import logging
 
         from audio_separator.separator import Separator
@@ -281,8 +317,8 @@ def _get_separator():
         if providers:
             sep.onnx_execution_provider = providers
         sep.load_model(model_filename=MODEL_FILENAME)
-        _separator_instance = sep
-    return _separator_instance
+        _separators[slot] = sep
+        return sep
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +374,7 @@ def _write_flac(path: Path, data) -> None:
 
 
 def _separate_chunk_sync(
-    audio, chunk: dict[str, Any], is_last: bool, inst_path: Path, vocal_path: Path
+    audio, chunk: dict[str, Any], is_last: bool, inst_path: Path, vocal_path: Path, slot: int = 0
 ) -> list[float]:
     """Separate one chunk; write instrumental (stereo) and vocal (mono) FLACs.
 
@@ -353,7 +389,7 @@ def _separate_chunk_sync(
     ctx = int(round(CONTEXT_S * SAMPLE_RATE))
     in_s, in_e = max(0, s - ctx), min(total, tail + ctx)
 
-    stems = _get_separator().separate_numpy(np.ascontiguousarray(audio[in_s:in_e]), SAMPLE_RATE)
+    stems = _get_separator(slot).separate_numpy(np.ascontiguousarray(audio[in_s:in_e]), SAMPLE_RATE)
     inst = vocals = None
     for name, arr in stems.items():
         if "instrumental" in name.lower():
@@ -430,7 +466,8 @@ async def warm_up() -> None:
     if not is_ai_available():
         return
     try:
-        await asyncio.to_thread(_get_separator)
+        for slot in range(_worker_count()):
+            await asyncio.to_thread(_get_separator, slot)
     except Exception as exc:
         print(f"[AI Vocal] Model warm-up failed: {exc}", flush=True)
 
@@ -478,17 +515,42 @@ def _next_pending_chunk(
     return pending[0]
 
 
+def _free_chunks(job: dict[str, Any]) -> list[dict[str, Any]]:
+    busy = job.get("busy") or set()
+    return [c for c in job["manifest"]["chunks"] if not c.get("done") and c["index"] not in busy]
+
+
+def _job_has_work(job: dict[str, Any]) -> bool:
+    """Whether a worker could do something for this song now (another worker may be busy
+    with it: preparing it, or separating its last chunks)."""
+    if "manifest" not in job:
+        return not job.get("preparing")
+    if job.get("finalizing"):
+        return False
+    return bool(_free_chunks(job)) or not job.get("busy")
+
+
 def _pick_job() -> str | None:
-    if not _jobs:
+    ready = {v: j for v, j in _jobs.items() if _job_has_work(j)}
+    if not ready:
         return None
     vid, _pos = _playhead()
-    if vid in _jobs:
+    if vid in ready:
         return vid
-    # Prefer a job that is already prepared or whose media is already downloaded.
-    for vid, job in _jobs.items():
-        if "manifest" in job or (CACHE_DIR / f"{vid}.mp4").exists():
-            return vid
-    return next(iter(_jobs))
+    # Songs in the room before songs prepared in the background (playlists); among them,
+    # one that is already prepared or whose media is already downloaded.
+    for background in (False, True):
+        for vid, job in ready.items():
+            if bool(job.get("background")) == background and (
+                "manifest" in job or (CACHE_DIR / f"{vid}.mp4").exists()
+            ):
+                return vid
+    return next(iter(ready))
+
+
+def is_busy() -> bool:
+    """True while any song is waiting for or going through separation."""
+    return bool(_jobs)
 
 
 async def _run_callback(cb: Callable[..., Awaitable[None]] | None, *args: Any) -> None:
@@ -500,40 +562,54 @@ async def _run_callback(cb: Callable[..., Awaitable[None]] | None, *args: Any) -
         print(f"[AI Vocal] Callback failed: {exc}", flush=True)
 
 
-async def _step(video_id: str) -> None:
+async def _step(video_id: str, slot: int = 0) -> None:
     global _sec_per_audio_sec
     job = _jobs[video_id]
     if "manifest" not in job:
-        mp4_path = await ensure_media_cached(video_id)
-        await asyncio.to_thread(_prepare_job_sync, video_id, mp4_path, job)
+        job["preparing"] = True
+        try:
+            mp4_path = await ensure_media_cached(video_id)
+            await asyncio.to_thread(_prepare_job_sync, video_id, mp4_path, job)
+        finally:
+            job["preparing"] = False
+        return  # the next pick decides which chunk (the playhead may have moved)
 
     manifest = job["manifest"]
     chunks = manifest["chunks"]
+    busy: set[int] = job.setdefault("busy", set())
     on_stage, pos = _playhead()
     pending = _next_pending_chunk(
-        chunks, pos if on_stage == video_id else None, _sec_per_audio_sec
+        _free_chunks(job), pos if on_stage == video_id else None, _sec_per_audio_sec
     )
     if pending is None:
+        if busy:
+            return  # another worker is finishing this song's last chunk
+        job["finalizing"] = True
         await asyncio.to_thread(_finalize_sync, video_id, manifest)
         _jobs.pop(video_id, None)
         await _run_callback(job.get("on_ready"), video_id)
         return
 
     is_last = pending["index"] == chunks[-1]["index"]
+    busy.add(pending["index"])
     started = time.monotonic()
-    vocal_db = await asyncio.to_thread(
-        _separate_chunk_sync,
-        job["audio"],
-        pending,
-        is_last,
-        get_chunk_path(video_id, pending["index"], "inst"),
-        get_chunk_path(video_id, pending["index"], "vocals"),
-    )
+    try:
+        vocal_db = await asyncio.to_thread(
+            _separate_chunk_sync,
+            job["audio"],
+            pending,
+            is_last,
+            get_chunk_path(video_id, pending["index"], "inst"),
+            get_chunk_path(video_id, pending["index"], "vocals"),
+            slot,
+        )
+    finally:
+        busy.discard(pending["index"])
     audio_len = pending["end"] - pending["start"] + 2 * CONTEXT_S
     _sec_per_audio_sec = 0.7 * _sec_per_audio_sec + 0.3 * ((time.monotonic() - started) / audio_len)
     pending["vocal_db"] = vocal_db
     pending["done"] = True
-    await asyncio.to_thread(_save_manifest, video_id, manifest)
+    await asyncio.to_thread(_save_manifest, video_id, json.dumps(manifest))
     await _run_callback(
         job.get("on_chunk"),
         video_id,
@@ -541,36 +617,48 @@ async def _step(video_id: str) -> None:
     )
 
 
-async def _worker() -> None:
-    global _worker_task
+async def _worker(slot: int) -> None:
     try:
-        while True:
+        while _jobs:
             vid = _pick_job()
             if vid is None:
-                return
+                await asyncio.sleep(0.2)  # the other worker holds the only work left
+                continue
             try:
-                await _step(vid)
+                await _step(vid, slot)
             except Exception as exc:
                 print(f"[AI Vocal] Separation failed for {vid}: {exc}", flush=True)
                 _jobs.pop(vid, None)
     finally:
-        _worker_task = None
+        if _worker_tasks.get(slot) is asyncio.current_task():
+            _worker_tasks.pop(slot, None)
+
+
+def _start_workers(loop: asyncio.AbstractEventLoop) -> None:
+    for slot in range(_worker_count()):
+        task = _worker_tasks.get(slot)
+        if task is None or task.done():
+            _worker_tasks[slot] = loop.create_task(_worker(slot))
 
 
 def trigger_ai_separation(
     video_id: str,
     on_ready: ReadyCallback | None = None,
     on_chunk: ChunkCallback | None = None,
+    background: bool = False,
 ) -> None:
-    """Queue background AI separation for video_id (no-op if done or already queued)."""
-    global _worker_task
+    """Queue background AI separation for video_id (no-op if done or already queued).
+    background=True: only when nothing in the room needs the model (playlist songs)."""
     if not is_ai_available():
         return
     validate_video_id(video_id)
     manifest = load_manifest(video_id)
     if manifest and manifest.get("complete"):
         return
+    new_job = video_id not in _jobs
     job = _jobs.setdefault(video_id, {})
+    if new_job or not background:
+        job["background"] = background  # a song asked for by the room is never background
     if on_ready is not None:
         job["on_ready"] = on_ready
     if on_chunk is not None:
@@ -580,8 +668,7 @@ def trigger_ai_separation(
     except RuntimeError:
         _jobs.pop(video_id, None)
         return
-    if _worker_task is None or _worker_task.done():
-        _worker_task = loop.create_task(_worker())
+    _start_workers(loop)
 
 
 async def separate_now(video_id: str) -> dict[str, Any]:

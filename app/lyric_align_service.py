@@ -69,6 +69,7 @@ def get_emissions_path(video_id: str) -> Path:
 
 def remove_alignment_cache(video_id: str) -> None:
     get_emissions_path(video_id).unlink(missing_ok=True)
+    _partial.pop(video_id, None)
 
 
 def _load_model() -> tuple[Any, dict[str, int]]:
@@ -101,50 +102,77 @@ def get_vocab() -> dict[str, int]:
     return _vocab
 
 
+_RESAMPLE_MARGIN_S = 1  # resampling a partial vocal differs from the full one near its end
+_partial: dict[str, dict[str, Any]] = {}  # video_id -> emissions computed so far
+_partial_lock = threading.Lock()
+
+
+def warm_up() -> None:
+    """Load the speech model (and its vocabulary) ahead of the first song. Blocking."""
+    if is_available():
+        _load_model()
+
+
 def compute_emissions(video_id: str) -> bool:
-    """Run the CTC model over the song's vocal stem and cache log-probs. Blocking (thread)."""
+    """Run the CTC model over the song's vocal stem and cache log-probs. Blocking (thread).
+    True once the whole song's emissions are saved; while the song is still being
+    separated it listens to the part that is ready and returns False (call again)."""
     import numpy as np
     import torch
     from scipy.signal import resample_poly
 
-    from app.ai_vocal_service import SAMPLE_RATE, load_vocal_stem
+    from app.ai_vocal_service import SAMPLE_RATE, load_vocal_prefix
 
     path = get_emissions_path(video_id)
     if path.exists():
         return True
-    mono = load_vocal_stem(video_id)
-    if mono is None:
+    mono, complete = load_vocal_prefix(video_id)
+    if mono is None or len(mono) == 0:
         return False
-    started = time.monotonic()
-    model, _vocab_map = _load_model()
-    x = resample_poly(mono, MODEL_SR // 100, SAMPLE_RATE // 100).astype(np.float32)
-    hop = MODEL_SR * FRAME_MS // 1000
-    win, ctx = _WINDOW_S * MODEL_SR, _CONTEXT_S * MODEL_SR
-    dtype = next(model.parameters()).dtype
-    parts = []
-    pos = 0
-    with torch.inference_mode():
-        while pos < len(x):
-            a, b = max(0, pos - ctx), min(len(x), pos + win + ctx)
-            seg = x[a:b]
-            seg = (seg - seg.mean()) / (seg.std() + 1e-7)
-            inp = torch.from_numpy(seg)[None].to(_device, dtype=dtype)
-            logits = model(inp).logits[0].float()
-            lp = torch.log_softmax(logits, dim=-1).cpu().numpy()
-            f0 = (pos - a) // hop
-            f1 = f0 + min(win, len(x) - pos) // hop
-            parts.append(lp[f0:f1])
-            pos += win
-    emissions = np.concatenate(parts).astype(np.float16)
-    tmp = path.with_suffix(".tmp.npy")
-    np.save(tmp, emissions)
-    os.replace(tmp, path)
-    print(
-        f"[Lyric Align] {video_id}: {len(emissions)} frames in "
-        f"{time.monotonic() - started:.1f}s on {_device}",
-        flush=True,
-    )
-    return True
+    with _partial_lock:
+        started = time.monotonic()
+        model, _vocab_map = _load_model()
+        x = resample_poly(mono, MODEL_SR // 100, SAMPLE_RATE // 100).astype(np.float32)
+        hop = MODEL_SR * FRAME_MS // 1000
+        win, ctx = _WINDOW_S * MODEL_SR, _CONTEXT_S * MODEL_SR
+        # Windows already listened to are kept, so each call only does the new part. The
+        # windows are the same as for the finished song, and so are the results.
+        st = _partial.get(video_id)
+        if st is None or (complete and st["seen"] > len(x)):
+            st = _partial[video_id] = {"pos": 0, "parts": [], "seen": 0, "secs": 0.0}
+        usable = len(x) if complete else len(x) - _RESAMPLE_MARGIN_S * MODEL_SR
+        dtype = next(model.parameters()).dtype
+        with torch.inference_mode():
+            while st["pos"] < len(x):
+                pos = st["pos"]
+                a, b = max(0, pos - ctx), min(len(x), pos + win + ctx)
+                if not complete and pos + win + ctx > usable:
+                    break  # this window needs audio that isn't separated yet
+                seg = x[a:b]
+                seg = (seg - seg.mean()) / (seg.std() + 1e-7)
+                inp = torch.from_numpy(seg)[None].to(_device, dtype=dtype)
+                logits = model(inp).logits[0].float()
+                lp = torch.log_softmax(logits, dim=-1).cpu().numpy()
+                f0 = (pos - a) // hop
+                f1 = f0 + min(win, len(x) - pos) // hop
+                st["parts"].append(lp[f0:f1])
+                st["pos"] = pos + win
+        st["seen"] = len(x)
+        st["secs"] += time.monotonic() - started
+        if not complete:
+            return False
+        emissions = np.concatenate(st["parts"]).astype(np.float16)
+        tmp = path.with_suffix(".tmp.npy")
+        np.save(tmp, emissions)
+        os.replace(tmp, path)
+        _partial.pop(video_id, None)
+        print(
+            f"[Lyric Align] {video_id}: {len(emissions)} frames, "
+            f"{time.monotonic() - started:.1f}s after separation "
+            f"({st['secs']:.1f}s listening in all) on {_device}",
+            flush=True,
+        )
+        return True
 
 
 def load_emissions(video_id: str):

@@ -8,6 +8,7 @@ import io
 import os
 import random
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.ai_vocal_service import (
+    is_ai_available,
+    is_busy as ai_is_busy,
     get_ai_status,
     get_chunk_path,
     load_manifest,
@@ -43,7 +46,9 @@ from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
+    downloads_backing_off,
     ensure_media_cached,
+    is_downloading,
     get_foreign_lyrics_mode,
     get_subtitles,
     invalidate_subtitles,
@@ -65,9 +70,15 @@ async def lifespan(_app: FastAPI):
     # The AI worker always processes the song on stage first.
     set_priority_provider(state.current_playhead)
     set_alignment_requester(_request_lyric_alignment)
-    set_cache_protector(lambda: set(state.room_video_ids()))
+    set_cache_protector(lambda: set(state.room_video_ids()) | set(_playlist_songs))
+    try:
+        _remember_playlists(await playlist_service.list_playlists())
+    except Exception as exc:
+        print(f"[Playlist] reading playlists failed: {exc}", flush=True)
     if not os.environ.get("KARAOKE_SKIP_AI_WARMUP"):
         asyncio.get_running_loop().create_task(warm_up())
+        # The lyric model too: loading it took ~10 s out of the first song's wait.
+        asyncio.get_running_loop().create_task(_warm_up_lyric_model())
     watcher = asyncio.get_running_loop().create_task(_keep_room_ready())
     pin = get_host_pin()
     print(f"\n{'=' * 54}")
@@ -225,6 +236,7 @@ class LyricsPayload(BaseModel):
     offset_ms: int | None = Field(default=None, ge=-60000, le=60000)
     lrc_id: int | None = None
     reset_lrc: bool = False
+    duet_colors: bool | None = None
 
 
 def _get_lan_ip() -> str:
@@ -443,10 +455,37 @@ async def api_lyrics_search(
 
 async def _broadcast_ai_chunk(video_id: str, chunk: dict[str, Any]) -> None:
     await state.broadcast({"type": "ai_chunk_ready", "video_id": video_id, "chunk": chunk})
+    _listen_ahead(video_id)
 
 
-def _queue_ai(video_id: str) -> None:
-    trigger_ai_separation(video_id, on_ready=_broadcast_ai_ready, on_chunk=_broadcast_ai_chunk)
+_listening_ahead: set[str] = set()
+
+
+def _listen_ahead(video_id: str) -> None:
+    """Let the lyric model listen to the part of the song already separated, so that once
+    the last chunk is done only that chunk is left to listen to."""
+    if video_id in _listening_ahead or not lyric_align_service.is_available():
+        return
+    if lyric_align_service.get_emissions_path(video_id).exists():
+        return
+    _listening_ahead.add(video_id)
+
+    async def _run() -> None:
+        try:
+            async with _alignment_lock:
+                await asyncio.to_thread(lyric_align_service.compute_emissions, video_id)
+        except Exception as exc:
+            print(f"[Lyric Align] {video_id}: listening ahead failed: {exc}", flush=True)
+        finally:
+            _listening_ahead.discard(video_id)
+
+    asyncio.get_running_loop().create_task(_run())
+
+
+def _queue_ai(video_id: str, background: bool = False) -> None:
+    trigger_ai_separation(
+        video_id, on_ready=_broadcast_ai_ready, on_chunk=_broadcast_ai_chunk, background=background
+    )
 
 
 def _subtitles_changed(video_id: str) -> None:
@@ -487,6 +526,60 @@ def _prepare_upcoming() -> None:
             _queue_ai(song["video_id"])  # no-op when done or already queued
 
 
+# Playlist songs: video_id -> is_karaoke (already without vocals: nothing to separate).
+_playlist_songs: dict[str, bool] = {}
+_PLAYLIST_DOWNLOAD_GAP_S = 60.0  # between playlist downloads: many in a row look like a bot
+_last_playlist_download = 0.0
+
+
+def _remember_playlists(playlists: list[dict[str, Any]]) -> None:
+    global _playlist_songs
+    _playlist_songs = {
+        str(s["video_id"]): bool(s.get("is_karaoke"))
+        for p in playlists
+        for s in p.get("songs") or []
+        if s.get("video_id")
+    }
+
+
+def _song_prepared(video_id: str, is_karaoke: bool) -> bool:
+    """Downloaded, separated and listened to: playing it starts with synced lyrics."""
+    if not is_media_cached(video_id):
+        return False
+    if is_karaoke or not is_ai_available():
+        return True
+    if not get_ai_status(video_id)["ready"]:
+        return False
+    return (
+        not lyric_align_service.is_available()
+        or lyric_align_service.get_emissions_path(video_id).exists()
+    )
+
+
+def _prepare_playlist_song() -> None:
+    """While the room has nothing left to prepare, get one playlist song ready, a step at
+    a time (download, separate, listen), so that queuing it later costs no waiting."""
+    global _last_playlist_download
+    if is_downloading() or ai_is_busy() or _alignment_jobs or _listening_ahead:
+        return  # the room's work (or the previous playlist step) comes first
+    room = set(state.room_video_ids())
+    for vid, karaoke in list(_playlist_songs.items()):
+        if vid in room or _song_prepared(vid, karaoke):
+            continue
+        if not is_media_cached(vid):
+            now = time.monotonic()
+            if downloads_backing_off() or now - _last_playlist_download < _PLAYLIST_DOWNLOAD_GAP_S:
+                continue  # songs already downloaded can still be separated meanwhile
+            _last_playlist_download = now
+            prefetch_media(vid)
+            return
+        if not karaoke and not get_ai_status(vid)["ready"]:
+            _queue_ai(vid, background=True)  # listening follows when separation is done
+            return
+        _request_lyric_alignment(vid)
+        return
+
+
 async def _keep_room_ready() -> None:
     """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
     whether each song in the room has subtitles, so the queue can show it."""
@@ -503,6 +596,10 @@ async def _keep_room_ready() -> None:
             if v not in state.subtitle_status and failures.get(v, 0) < 3
         ]
         if not todo:
+            try:
+                _prepare_playlist_song()
+            except Exception as exc:
+                print(f"[Playlist] preparing songs failed: {exc}", flush=True)
             continue
         vid = todo[0]
         try:
@@ -522,6 +619,13 @@ async def _broadcast_ai_ready(video_id: str) -> None:
     _subtitles_changed(video_id)
     await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
     _request_lyric_alignment(video_id)
+
+
+async def _warm_up_lyric_model() -> None:
+    try:
+        await asyncio.to_thread(lyric_align_service.warm_up)
+    except Exception as exc:
+        print(f"[Lyric Align] Model warm-up failed: {exc}", flush=True)
 
 
 _alignment_jobs: set[str] = set()
@@ -755,6 +859,7 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         offset_ms=payload.offset_ms,
         lrc_id=payload.lrc_id,
         reset_lrc=payload.reset_lrc,
+        duet_colors=payload.duet_colors,
     )
 
 
@@ -788,6 +893,7 @@ async def api_listen_mode(payload: ListenModePayload) -> dict[str, Any]:
 
 
 async def _broadcast_playlists(playlists: list[dict[str, Any]]) -> None:
+    _remember_playlists(playlists)
     await state.broadcast({"type": "playlists", "playlists": playlists})
 
 
