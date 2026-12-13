@@ -149,6 +149,7 @@ karaoke
 | จอเวทีปรับคีย์ไม่ได้ | จอเวทีที่เป็นเครื่องอื่นต้องเปิดผ่าน `https://<IP>:8443/stage` ไม่ใช่ `http://` |
 | จอเวทีไม่มีเสียง | กดปุ่ม **เริ่มระบบภาพและเสียง** บนจอเวที (เบราว์เซอร์ไม่ให้เปิดเสียงเองจนกว่าจะคลิก 1 ครั้ง) |
 | ลืม PIN | ดูในหน้าต่างที่รันระบบ บรรทัด `[HOST CONTROL PIN]` |
+| Windows: `Another installation is already in progress` (รหัส 1618) | Windows กำลังติดตั้งโปรแกรมอื่นอยู่ เช่น Windows Update สคริปต์จะรอแล้วลองใหม่เองราว 2–3 นาที ถ้ายังไม่ได้ ให้รอ Windows Update เสร็จหรือรีสตาร์ทเครื่อง แล้วสั่งติดตั้งอีกครั้ง |
 | Windows: `ไม่พบ winget` | เปิด Microsoft Store ติดตั้ง/อัปเดต **App Installer** แล้วสั่งติดตั้งอีกครั้ง |
 | Windows: สั่ง `python` แล้วเด้งไป Microsoft Store | ปิด App execution aliases ของ Python ที่ Settings → Apps → Advanced app settings → App execution aliases แล้วสั่งติดตั้งอีกครั้ง |
 | อัปเดตแล้วขึ้น `อัปเดตไม่ได้ ในโฟลเดอร์มีไฟล์ที่แก้ไว้` | มีไฟล์ในโฟลเดอร์ `youtube-karaoke` ถูกแก้ไข ดูด้วย `git -C ~/youtube-karaoke status` แล้วย้อนไฟล์นั้น หรือถามผู้ดูแล |

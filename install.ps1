@@ -13,6 +13,7 @@
 
 & {
 $ErrorActionPreference = "Stop"
+try {
 
 $RepoUrl = if ($env:KARAOKE_REPO) { $env:KARAOKE_REPO } else { "https://github.com/CybersRMUTL/youtube-karaoke.git" }
 $Dir = if ($env:KARAOKE_DIR) { $env:KARAOKE_DIR } else { Join-Path $env:USERPROFILE "youtube-karaoke" }
@@ -30,37 +31,66 @@ function Refresh-Path {
 }
 
 # A Python 3.11 or newer (not the Microsoft Store placeholder, which only opens the Store).
+# Also looks where the python.org installer puts it, which is not always on PATH yet.
+function Test-Python($exe, [string[]]$pyArgs) {
+    try {
+        $path = & $exe @pyArgs -c "import sys; print(sys.executable if sys.version_info >= (3, 11) else '')" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $path -and (Test-Path $path.Trim())) { return $path.Trim() }
+    } catch { }
+    return $null
+}
+
 function Find-Python {
-    foreach ($cand in @(@("py", "-3.13"), @("py", "-3.12"), @("py", "-3.11"), @("python"))) {
-        $exe = $cand[0]
-        if (-not (Have $exe)) { continue }
-        $pyArgs = @()
-        if ($cand.Count -gt 1) { $pyArgs = $cand[1..($cand.Count - 1)] }
-        try {
-            $path = & $exe @pyArgs -c "import sys; print(sys.executable if sys.version_info >= (3, 11) else '')" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $path -and (Test-Path $path)) { return $path.Trim() }
-        } catch { }
+    if (Have "py") {
+        foreach ($v in "-3.13", "-3.12", "-3.11") {
+            $p = Test-Python "py" @($v)
+            if ($p) { return $p }
+        }
+    }
+    if (Have "python") {
+        $p = Test-Python "python" @()
+        if ($p) { return $p }
+    }
+    foreach ($v in "313", "312", "311") {
+        foreach ($exe in (Join-Path $env:LOCALAPPDATA "Programs\Python\Python$v\python.exe"),
+                         (Join-Path $env:ProgramFiles "Python$v\python.exe")) {
+            if (Test-Path $exe) {
+                $p = Test-Python $exe @()
+                if ($p) { return $p }
+            }
+        }
     }
     return $null
 }
 
-function Winget-Install($id, $name) {
+# Install with winget, then check with $found. Windows runs one installer at a time: if
+# another one is busy (Windows Update, a program installing: error 1618), wait and try again.
+function Winget-Install($id, $name, [scriptblock]$found) {
     Say "ติดตั้ง $name"
-    winget install --id $id -e --accept-source-agreements --accept-package-agreements --silent
-    if ($LASTEXITCODE -ne 0) {
-        # Also "already installed" / "no newer version": whether it is there is checked below.
-        Write-Host "  winget รหัส $LASTEXITCODE จะตรวจอีกครั้งด้านล่าง" -ForegroundColor Yellow
+    for ($try = 1; $try -le 6; $try++) {
+        winget install --id $id -e --accept-source-agreements --accept-package-agreements --silent |
+            Tee-Object -Variable out | Out-Host
+        $code = $LASTEXITCODE
+        Refresh-Path
+        if (& $found) { return }
+        if (($out | Out-String) -notmatch "1618|Another installation") {
+            Die "ติดตั้ง $name ไม่ได้ (winget รหัส $code) ลองติดตั้งเองด้วย: winget install --id $id -e"
+        }
+        if ($try -lt 6) {
+            Write-Host "  Windows กำลังติดตั้งโปรแกรมอื่นอยู่ (เช่น Windows Update) รอ 30 วินาทีแล้วลองใหม่ ($try/5)" -ForegroundColor Yellow
+            Start-Sleep -Seconds 30
+        }
     }
-    Refresh-Path
+    Die "ติดตั้ง $name ไม่ได้ เพราะ Windows ยังติดตั้งโปรแกรมอื่นค้างอยู่ รอให้ Windows Update ทำงานเสร็จ หรือรีสตาร์ทเครื่อง แล้วสั่งติดตั้งอีกครั้ง"
 }
 
 if (-not (Have "winget")) {
     Die "ไม่พบ winget เปิด Microsoft Store ติดตั้ง 'App Installer' แล้วสั่งอีกครั้ง"
 }
-if (-not (Have "git")) { Winget-Install "Git.Git" "Git" }
-if (-not (Find-Python)) { Winget-Install "Python.Python.3.13" "Python 3.13" }
-if (-not (Have "ffmpeg")) { Winget-Install "Gyan.FFmpeg" "FFmpeg" }
-if (-not (Have "node")) { Winget-Install "OpenJS.NodeJS.LTS" "Node.js" }
+if (-not (Have "git")) { Winget-Install "Git.Git" "Git" { Have "git" } }
+if (-not (Find-Python)) { Winget-Install "Python.Python.3.13" "Python 3.13" { [bool](Find-Python) } }
+if (-not (Have "ffmpeg")) { Winget-Install "Gyan.FFmpeg" "FFmpeg" { Have "ffmpeg" } }
+if (-not (Have "node")) { Winget-Install "OpenJS.NodeJS.LTS" "Node.js" { Have "node" } }
 
 $Py = Find-Python
 if (-not $Py) { Die "ไม่พบ Python 3.11 ขึ้นไป ปิดแล้วเปิด PowerShell ใหม่ แล้วสั่งอีกครั้ง" }
@@ -120,4 +150,10 @@ Write-Host "  หยุดระบบ:   karaoke stop  (หรือกด Ctrl
 Write-Host "  อัปเดต:     สั่งคำสั่งติดตั้งเดิมอีกครั้ง"
 Write-Host "`n  ครั้งแรก Windows Firewall จะถาม ให้ติ๊ก Private networks แล้วกด Allow"
 if ($PathNote) { Write-Host "`n  $PathNote" -ForegroundColor Yellow }
+} catch {
+    # Die has already said why; anything else unexpected is shown as one plain line.
+    if ("$_" -ne "karaoke install failed") {
+        Write-Host "`nติดตั้งไม่สำเร็จ: $_" -ForegroundColor Red
+    }
+}
 }
