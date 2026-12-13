@@ -1266,6 +1266,59 @@ input[type="range"] {
   padding: 0.4rem 0.3rem;
 }
 
+.eq-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--accent-border);
+}
+.eq-profiles[hidden] { display: none; }
+
+.eq-profile {
+  display: inline-flex;
+  align-items: stretch;
+  max-inline-size: 100%;
+}
+.eq-profile .eq-profile-use {
+  padding: 0.4rem 0.7rem;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eq-profile-del {
+  padding: 0 0.55rem;
+  border: 1px solid var(--accent-border);
+  border-inline-start: 0;
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
+  background: transparent;
+  color: var(--muted, #8a7380);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.eq-profile-del:hover,
+.eq-profile-del:focus-visible { color: #c2410c; background: rgba(194, 65, 12, 0.08); }
+
+.eq-save {
+  display: flex;
+  gap: 0.45rem;
+}
+.eq-save input {
+  flex: 1;
+  min-inline-size: 0;
+}
+.eq-save-msg {
+  margin: -0.4rem 0 0;
+  min-block-size: 0;
+  font-size: 0.78rem;
+  color: var(--muted, #8a7380);
+}
+.eq-save-msg:empty { display: none; }
+
 .eq-bands {
   display: flex;
   flex-direction: column;

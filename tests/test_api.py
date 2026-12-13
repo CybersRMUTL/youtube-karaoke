@@ -55,6 +55,7 @@ def _reset_state():
         }
     )
     state.lyrics.update({"mode": "auto", "lang": None, "offset_ms": 0})
+    state.eq_profiles = []
     state.guest_requests_enabled = True
     state.auto_score_enabled = True
     state.listen_mode = False
@@ -1145,3 +1146,36 @@ def test_host_turns_off_sharper_pictures_for_songs_already_downloaded(tmp_path, 
     assert not ys.wants_sharper_picture("oldsong0001")
     assert json.loads((tmp_path / "settings.json").read_text())["picture_upgrades"] is False
     assert host.post("/api/video-quality", json={"upgrades": True}).json()["picture_upgrades"] is True
+
+
+def test_eq_profiles_save_apply_delete():
+    _reset_state()
+    host_client = TestClient(app)
+    _login_host(host_client)
+    host_client.post("/api/audio-fx", json={"eq_preset": "custom", "eq_bands": [3, -1, 0, 4, 2]})
+    res = host_client.post("/api/eq-profiles", json={"name": "  ห้องใหญ่  "})
+    assert res.status_code == 200
+    body = res.json()
+    [profile] = body["eq_profiles"]
+    assert profile["name"] == "ห้องใหญ่" and profile["bands"] == [3.0, -1.0, 0.0, 4.0, 2.0]
+    assert body["audio_fx"]["eq_preset"] == f"profile:{profile['id']}"
+
+    host_client.post("/api/audio-fx", json={"eq_preset": "flat", "eq_bands": [0, 0, 0, 0, 0]})
+    applied = host_client.post(f"/api/eq-profiles/{profile['id']}/apply").json()
+    assert applied["audio_fx"]["eq_bands"] == [3.0, -1.0, 0.0, 4.0, 2.0]
+
+    # Same name (any case) replaces the bands instead of adding a second profile.
+    again = host_client.post("/api/eq-profiles", json={"name": "ห้องใหญ่", "bands": [1, 1, 1, 1, 1]}).json()
+    assert len(again["eq_profiles"]) == 1 and again["eq_profiles"][0]["bands"] == [1.0] * 5
+
+    gone = host_client.delete(f"/api/eq-profiles/{profile['id']}").json()
+    assert gone["eq_profiles"] == []
+    assert gone["audio_fx"]["eq_preset"] == "custom"  # still sounds the same
+    assert gone["audio_fx"]["eq_bands"] == [1.0] * 5
+    assert host_client.delete(f"/api/eq-profiles/{profile['id']}").status_code == 404
+    assert host_client.post("/api/eq-profiles", json={"name": "   "}).status_code == 400
+
+
+def test_eq_profiles_need_host():
+    client = TestClient(app)
+    assert client.post("/api/eq-profiles", json={"name": "x"}).status_code == 401

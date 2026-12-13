@@ -28,3 +28,30 @@ def test_unknown_saved_style_falls_back_to_alternate(tmp_path, monkeypatch):
     path.write_text(json.dumps({"lyric_line_style": "zoom"}), encoding="utf-8")
     monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
     assert KaraokeStateManager().lyrics["line_style"] == "alternate"
+
+
+def test_eq_and_profiles_survive_a_restart(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    state = KaraokeStateManager()
+    asyncio.run(state.update_audio_fx(eq_preset="custom", eq_bands=[2, 0, -3, 1, 5]))
+    asyncio.run(state.save_eq_profile("เสียงร้องชัด"))
+    pid = state.eq_profiles[0]["id"]
+
+    again = KaraokeStateManager()
+    assert again.eq_profiles == [{"id": pid, "name": "เสียงร้องชัด", "bands": [2.0, 0.0, -3.0, 1.0, 5.0]}]
+    assert again.audio_fx["eq_preset"] == f"profile:{pid}"
+    assert again.audio_fx["eq_bands"] == [2.0, 0.0, -3.0, 1.0, 5.0]
+
+
+def test_eq_profiles_are_capped(tmp_path, monkeypatch):
+    import pytest
+
+    from app.state_manager import EQ_PROFILES_MAX
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    state = KaraokeStateManager()
+    for i in range(EQ_PROFILES_MAX):
+        asyncio.run(state.save_eq_profile(f"p{i}"))
+    with pytest.raises(ValueError):
+        asyncio.run(state.save_eq_profile("one too many"))

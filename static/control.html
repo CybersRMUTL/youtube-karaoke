@@ -331,6 +331,7 @@
               <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
               <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
             </div>
+            <div class="eq-profiles" id="eq-profiles" role="group" aria-label="โปรไฟล์ EQ ที่บันทึกไว้" hidden></div>
             <div class="eq-bands">
               <div class="eq-band">
                 <label for="eq-band-0">60Hz</label>
@@ -358,6 +359,12 @@
                 <span class="eq-db" id="eq-db-4">0dB</span>
               </div>
             </div>
+            <form class="eq-save" id="eq-save-form">
+              <label class="visually-hidden" for="eq-profile-name">ชื่อโปรไฟล์ EQ</label>
+              <input type="text" id="eq-profile-name" maxlength="24" placeholder="ชื่อโปรไฟล์" autocomplete="off" enterkeyhint="done">
+              <button type="submit" class="btn-secondary" id="btn-eq-save">บันทึกโปรไฟล์</button>
+            </form>
+            <p class="eq-save-msg" id="eq-save-msg" role="status" aria-live="polite"></p>
           </div>
         </section>
 

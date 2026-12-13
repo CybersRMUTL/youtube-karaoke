@@ -62,6 +62,11 @@ const lrcSearchInput = document.getElementById("lrc-search-input");
 const btnLrcSearch = document.getElementById("btn-lrc-search");
 const lrcResultsList = document.getElementById("lrc-results");
 const eqPresetBtns = document.querySelectorAll("[data-eq-preset]");
+const eqProfilesEl = document.getElementById("eq-profiles");
+const eqSaveForm = document.getElementById("eq-save-form");
+const eqProfileName = document.getElementById("eq-profile-name");
+const eqSaveMsg = document.getElementById("eq-save-msg");
+let eqProfilesKey = "";
 const eqBandInputs = document.querySelectorAll("[data-eq-band]");
 
 const EQ_PRESETS = {
@@ -296,6 +301,7 @@ function renderState(st) {
   eqPresetBtns.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.eqPreset === eqPreset);
   });
+  renderEqProfiles(st.eq_profiles || [], eqPreset);
 
   const enhanceOn = Boolean(fx.audio_enhance);
   btnAudioEnhance.setAttribute("aria-pressed", String(enhanceOn));
@@ -1109,6 +1115,77 @@ eqPresetBtns.forEach((btn) => {
     const bands = EQ_PRESETS[preset] || EQ_PRESETS.flat;
     postJson("/api/audio-fx", { eq_preset: preset, eq_bands: bands });
   });
+});
+
+// Saved EQ profiles: tap the name to use it, ✕ to delete. Rebuilt only when the list
+// changes, so a tap isn't lost to a state update redrawing the buttons.
+function renderEqProfiles(profiles, active) {
+  if (!eqProfilesEl) return;
+  const key = JSON.stringify(profiles.map((p) => [p.id, p.name]));
+  if (key !== eqProfilesKey) {
+    eqProfilesKey = key;
+    eqProfilesEl.replaceChildren(
+      ...profiles.map((p) => {
+        const chip = document.createElement("div");
+        chip.className = "eq-profile";
+        chip.dataset.profileId = p.id;
+        const use = document.createElement("button");
+        use.type = "button";
+        use.className = "preset-btn eq-profile-use";
+        use.textContent = p.name;
+        use.title = `ใช้ EQ "${p.name}"`;
+        use.addEventListener("click", () => postJson(`/api/eq-profiles/${p.id}/apply`));
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "eq-profile-del";
+        del.textContent = "✕";
+        del.setAttribute("aria-label", `ลบโปรไฟล์ ${p.name}`);
+        del.addEventListener("click", async () => {
+          if (!window.confirm(`ลบโปรไฟล์ EQ "${p.name}"?\nเสียงที่ใช้อยู่ตอนนี้ไม่เปลี่ยน`)) return;
+          const resp = await fetch(`/api/eq-profiles/${p.id}`, { method: "DELETE" });
+          if (resp.ok) renderState(await resp.json());
+        });
+        chip.append(use, del);
+        return chip;
+      }),
+    );
+    eqProfilesEl.hidden = profiles.length === 0;
+  }
+  eqProfilesEl.querySelectorAll(".eq-profile").forEach((chip) => {
+    const on = active === `profile:${chip.dataset.profileId}`;
+    chip.classList.toggle("active", on);
+    chip.querySelector(".eq-profile-use").classList.toggle("active", on);
+  });
+}
+
+eqSaveForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = eqProfileName.value.trim().replace(/\s+/g, " ");
+  if (!name) {
+    eqSaveMsg.textContent = "ตั้งชื่อโปรไฟล์ก่อน";
+    eqProfileName.focus();
+    return;
+  }
+  const profiles = roomState?.eq_profiles || [];
+  const same = profiles.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (same && !window.confirm(`มีโปรไฟล์ "${same.name}" อยู่แล้ว บันทึกทับด้วยค่าปัจจุบัน?`)) return;
+  const bands = Array.from(eqBandInputs, (el) => Number(el.value));
+  const resp = await fetch("/api/eq-profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, bands }),
+  });
+  if (resp.ok) {
+    renderState(await resp.json());
+    eqProfileName.value = "";
+    eqSaveMsg.textContent = same ? `✓ บันทึกทับ "${name}" แล้ว` : `✓ บันทึก "${name}" แล้ว`;
+  } else {
+    const err = await resp.json().catch(() => ({}));
+    eqSaveMsg.textContent = err.detail && typeof err.detail === "string" ? err.detail : "บันทึกไม่สำเร็จ";
+  }
+});
+eqProfileName?.addEventListener("input", () => {
+  eqSaveMsg.textContent = "";
 });
 
 eqBandInputs.forEach((input) => {

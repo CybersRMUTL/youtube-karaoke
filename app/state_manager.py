@@ -23,6 +23,46 @@ from app.youtube_service import (
 LINE_STYLES = ("alternate", "slide", "instant")
 
 
+EQ_PRESETS = ("flat", "karaoke", "bass", "edm", "clear", "warm", "custom")
+EQ_PROFILES_MAX = 12
+EQ_PROFILE_NAME_MAX = 24
+
+
+def _clean_bands(bands: Any) -> list[float] | None:
+    try:
+        if len(bands) != 5:
+            return None
+        return [max(-12.0, min(12.0, round(float(b), 1))) for b in bands]
+    except (TypeError, ValueError):
+        return None
+
+
+def _saved_eq_profiles() -> list[dict[str, Any]]:
+    """EQ settings saved under a name in Control, kept in settings.json."""
+    out: list[dict[str, Any]] = []
+    for p in read_settings().get("eq_profiles") or []:
+        if not isinstance(p, dict):
+            continue
+        bands = _clean_bands(p.get("bands"))
+        name = str(p.get("name") or "").strip()[:EQ_PROFILE_NAME_MAX]
+        pid = str(p.get("id") or "")
+        if bands and name and pid.isalnum():
+            out.append({"id": pid, "name": name, "bands": bands})
+    return out[:EQ_PROFILES_MAX]
+
+
+def _saved_eq() -> tuple[str, list[float]] | None:
+    """The EQ in use when the server last stopped."""
+    eq = read_settings().get("eq")
+    if not isinstance(eq, dict):
+        return None
+    bands = _clean_bands(eq.get("bands"))
+    preset = eq.get("preset")
+    if not bands or not isinstance(preset, str):
+        return None
+    return preset, bands
+
+
 def _saved_line_style() -> str:
     style = read_settings().get("lyric_line_style")
     return style if style in LINE_STYLES else "alternate"
@@ -59,6 +99,13 @@ class KaraokeStateManager:
             "audio_enhance": True,
             "sfx_volume": 1.0,
         }
+        self.eq_profiles: list[dict[str, Any]] = _saved_eq_profiles()
+        saved_eq = _saved_eq()
+        if saved_eq:
+            preset, bands = saved_eq
+            known = preset in EQ_PRESETS or any(f"profile:{p['id']}" == preset for p in self.eq_profiles)
+            self.audio_fx["eq_preset"] = preset if known else "custom"
+            self.audio_fx["eq_bands"] = bands
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
@@ -107,6 +154,7 @@ class KaraokeStateManager:
             "playback": pb,
             "audio_fx": dict(self.audio_fx),
             "lyrics": dict(self.lyrics),
+            "eq_profiles": [dict(p) for p in self.eq_profiles],
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
             "foreign_lyrics": get_foreign_lyrics_mode(),
@@ -399,16 +447,78 @@ class KaraokeStateManager:
                 self.audio_fx["vocal_cut_strength"] = max(0.0, min(1.0, float(vocal_cut_strength)))
             if pitch_semitones is not None:
                 self.audio_fx["pitch_semitones"] = max(-10, min(10, int(pitch_semitones)))
+            eq_before = (self.audio_fx["eq_preset"], list(self.audio_fx["eq_bands"]))
             if eq_preset is not None:
                 self.audio_fx["eq_preset"] = eq_preset
             if eq_bands is not None and len(eq_bands) == 5:
-                self.audio_fx["eq_bands"] = [
-                    max(-12.0, min(12.0, float(b))) for b in eq_bands
-                ]
+                self.audio_fx["eq_bands"] = _clean_bands(eq_bands) or self.audio_fx["eq_bands"]
+            if (self.audio_fx["eq_preset"], self.audio_fx["eq_bands"]) != eq_before:
+                self._save_eq()
             if audio_enhance is not None:
                 self.audio_fx["audio_enhance"] = bool(audio_enhance)
             if sfx_volume is not None:
                 self.audio_fx["sfx_volume"] = max(0.0, min(1.5, float(sfx_volume)))
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    def _save_eq(self) -> None:
+        save_setting("eq", {"preset": self.audio_fx["eq_preset"], "bands": self.audio_fx["eq_bands"]})
+
+    def _save_eq_profiles(self) -> None:
+        save_setting("eq_profiles", self.eq_profiles)
+
+    async def save_eq_profile(self, name: str, bands: list[float] | None = None) -> dict[str, Any]:
+        """Save bands (or the EQ in use) under name, replacing a profile of the same name,
+        and make it the EQ in use. ValueError for a bad name or a full list."""
+        name = " ".join(str(name).split())[:EQ_PROFILE_NAME_MAX]
+        if not name:
+            raise ValueError("ตั้งชื่อโปรไฟล์ก่อน")
+        async with self._lock:
+            clean = _clean_bands(bands) if bands is not None else list(self.audio_fx["eq_bands"])
+            if not clean:
+                raise ValueError("ค่า EQ ไม่ถูกต้อง")
+            same = next((p for p in self.eq_profiles if p["name"].casefold() == name.casefold()), None)
+            if same:
+                same["name"] = name
+                same["bands"] = clean
+                profile = same
+            else:
+                if len(self.eq_profiles) >= EQ_PROFILES_MAX:
+                    raise ValueError(f"เก็บได้สูงสุด {EQ_PROFILES_MAX} โปรไฟล์ ลบอันเก่าก่อน")
+                profile = {"id": uuid.uuid4().hex[:8], "name": name, "bands": clean}
+                self.eq_profiles.append(profile)
+            self._save_eq_profiles()
+            self.audio_fx["eq_preset"] = f"profile:{profile['id']}"
+            self.audio_fx["eq_bands"] = list(clean)
+            self._save_eq()
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def apply_eq_profile(self, profile_id: str) -> dict[str, Any]:
+        async with self._lock:
+            profile = next((p for p in self.eq_profiles if p["id"] == profile_id), None)
+            if profile is None:
+                raise KeyError(profile_id)
+            self.audio_fx["eq_preset"] = f"profile:{profile_id}"
+            self.audio_fx["eq_bands"] = list(profile["bands"])
+            self._save_eq()
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    async def delete_eq_profile(self, profile_id: str) -> dict[str, Any]:
+        """Remove a profile. The EQ in use stays as it sounds (marked custom if it was this one)."""
+        async with self._lock:
+            before = len(self.eq_profiles)
+            self.eq_profiles = [p for p in self.eq_profiles if p["id"] != profile_id]
+            if len(self.eq_profiles) == before:
+                raise KeyError(profile_id)
+            self._save_eq_profiles()
+            if self.audio_fx["eq_preset"] == f"profile:{profile_id}":
+                self.audio_fx["eq_preset"] = "custom"
+                self._save_eq()
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap

@@ -258,7 +258,7 @@ class AudioFxPayload(BaseModel):
     guide_vocal: bool | None = None
     guide_vocal_level: float | None = Field(default=None, ge=0.0, le=1.5)
     pitch_semitones: int | None = Field(default=None, ge=-10, le=10)
-    eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "custom"] | None = None
+    eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "custom"] | None = None  # profiles: /api/eq-profiles
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
     sfx_volume: float | None = Field(default=None, ge=0.0, le=1.5)
@@ -1108,6 +1108,36 @@ async def api_playback(payload: PlaybackPayload) -> dict[str, Any]:
         seek_to=payload.seek_to,
         volume=payload.volume,
     )
+
+
+class EqProfilePayload(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
+
+
+@app.post("/api/eq-profiles", dependencies=[Depends(require_host)])
+async def api_save_eq_profile(payload: EqProfilePayload) -> dict[str, Any]:
+    """Save the EQ (the bands given, or the one in use) under a name, and use it."""
+    try:
+        return await state.save_eq_profile(payload.name, payload.bands)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/eq-profiles/{profile_id}/apply", dependencies=[Depends(require_host)])
+async def api_apply_eq_profile(profile_id: str) -> dict[str, Any]:
+    try:
+        return await state.apply_eq_profile(profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="ไม่พบโปรไฟล์นี้") from exc
+
+
+@app.delete("/api/eq-profiles/{profile_id}", dependencies=[Depends(require_host)])
+async def api_delete_eq_profile(profile_id: str) -> dict[str, Any]:
+    try:
+        return await state.delete_eq_profile(profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="ไม่พบโปรไฟล์นี้") from exc
 
 
 @app.post("/api/audio-fx", dependencies=[Depends(require_host)])
