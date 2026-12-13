@@ -361,63 +361,6 @@
           </div>
         </section>
 
-        <section class="set-group" aria-labelledby="set-system-title">
-          <h3 id="set-system-title">ระบบ</h3>
-          <div class="set-card">
-            <div class="setting-row">
-              <div class="setting-info">
-                <span>yt-dlp (ตัวดึงคลิปจาก YouTube)</span>
-                <span class="setting-sub" id="ytdlp-status" role="status" aria-live="polite">กำลังตรวจเวอร์ชัน…</span>
-              </div>
-              <button type="button" class="btn-secondary set-control" id="btn-ytdlp" disabled>ตรวจอีกครั้ง</button>
-            </div>
-            <div class="setting-row" id="https-mode-row" hidden>
-              <div class="setting-info">
-                <label for="https-mode">ใช้ HTTPS กับหน้าไหน</label>
-                <span class="setting-sub" id="https-mode-note">เครื่องที่ยังไม่ได้ติดตั้ง ca.crt จะเจอคำเตือนครั้งแรกที่เปิดหน้าที่เป็น HTTPS</span>
-              </div>
-              <select id="https-mode" class="set-control">
-                <option value="off">ไม่ใช้</option>
-                <option value="stage">เฉพาะจอเวที</option>
-                <option value="host">จอเวที + หน้าควบคุม</option>
-                <option value="all">ทุกหน้า</option>
-              </select>
-            </div>
-            <div class="setting-row" id="tls-server-row" hidden>
-              <div class="setting-info">
-                <span>ใบรับรอง HTTPS ของเซิร์ฟเวอร์</span>
-                <span class="setting-sub" id="tls-server-status" role="status" aria-live="polite">กำลังตรวจ…</span>
-              </div>
-              <button type="button" class="btn-secondary set-control" id="btn-tls-renew">สร้างใหม่</button>
-            </div>
-            <div class="setting-row" id="tls-ca-row" hidden>
-              <div class="setting-info">
-                <span>ใบรับรองหลัก (CA) ที่ติดตั้งบนเครื่องเวที</span>
-                <span class="setting-sub" id="tls-ca-status">กำลังตรวจ…</span>
-                <a class="setting-sub" href="/ca.crt" download>ดาวน์โหลด ca.crt</a>
-              </div>
-              <button type="button" class="btn-secondary set-control" id="btn-tls-new-ca">สร้าง CA ใหม่</button>
-            </div>
-            <div class="setting-row" id="cache-row">
-              <div class="setting-info">
-                <label for="cache-limit-input">พื้นที่เก็บเพลง (GB)</label>
-                <span class="setting-sub" id="cache-status" role="status" aria-live="polite">กำลังตรวจ…</span>
-                <div class="cache-meter" aria-hidden="true"><span id="cache-meter-fill"></span></div>
-              </div>
-              <input type="number" class="set-control cache-limit-input" id="cache-limit-input" min="1" max="4000" step="1" inputmode="numeric">
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span>เพลงที่เก็บไว้ในเครื่อง</span>
-                <span class="setting-sub">ดูชื่อเพลง ขนาด ความคมชัด และลบทีละเพลง</span>
-              </div>
-              <button type="button" class="btn-secondary set-control" id="btn-open-cache">จัดการเพลง…</button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div class="modal-col">
         <section class="set-group" aria-labelledby="set-picture-title">
           <h3 id="set-picture-title">ภาพ</h3>
           <div class="set-card">
@@ -436,7 +379,7 @@
             <div class="setting-row">
               <div class="setting-info">
                 <label for="picture-upgrades">อัปเกรดภาพเพลงเก่า</label>
-                <span class="setting-sub">โหลดภาพที่คมขึ้นให้เพลงที่มีในเครื่องแล้วแต่ต่ำกว่าความละเอียดที่เลือก · ปิดเพื่อลดการโหลดจาก YouTube</span>
+                <span class="setting-sub">เพลงเก่าที่ภาพต่ำกว่าที่เลือก โหลดภาพใหม่ระหว่างรอคิว</span>
               </div>
               <select id="picture-upgrades" class="set-control">
                 <option value="on">เปิด</option>
@@ -445,6 +388,31 @@
             </div>
           </div>
         </section>
+
+        <section class="set-group" aria-labelledby="set-storage-title">
+          <h3 id="set-storage-title">พื้นที่เก็บเพลง</h3>
+          <div class="set-card">
+            <div class="setting-row" id="cache-row">
+              <div class="setting-info">
+                <label for="cache-limit-input">ขนาดสูงสุด (GB)</label>
+                <span class="setting-sub" id="cache-status" role="status" aria-live="polite">กำลังตรวจ…</span>
+                <div class="cache-meter" aria-hidden="true"><span id="cache-meter-fill"></span></div>
+              </div>
+              <input type="number" class="set-control cache-limit-input" id="cache-limit-input" min="1" max="4000" step="1" inputmode="numeric">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>เพลงที่เก็บไว้ในเครื่อง</span>
+                <span class="setting-sub">ดูชื่อเพลง ขนาด ความคมชัด และลบทีละเพลง</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-open-cache">จัดการเพลง…</button>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="modal-col">
 
         <section class="set-group" aria-labelledby="set-subs-title">
           <h3 id="set-subs-title">ซับไตเติล</h3>
@@ -483,12 +451,12 @@
             <div class="setting-row">
               <div class="setting-info">
                 <label for="line-style">การเปลี่ยนบรรทัดซับ</label>
-                <span class="setting-sub">สลับบน/ล่าง: บรรทัดที่ร้องตัวใหญ่ บรรทัดรอคิวตัวเล็ก ไม่ย้ายที่</span>
+                <span class="setting-sub">ตัวใหญ่กำลังร้อง ตัวเล็กรอคิว</span>
               </div>
               <select id="line-style" class="set-control">
                 <option value="instant">ตอนนี้ (เปลี่ยนทันที)</option>
                 <option value="slide">เลื่อนขึ้นนุ่ม</option>
-                <option value="alternate">สลับบน/ล่าง</option>
+                <option value="alternate" selected>สลับบน/ล่าง</option>
               </select>
             </div>
             <div class="setting-row offset-row">
@@ -519,6 +487,46 @@
               <button type="button" class="btn-secondary" id="btn-lrc-search">หา LRC</button>
             </div>
             <ul class="lrc-results" id="lrc-results" hidden></ul>
+          </div>
+        </section>
+
+        <section class="set-group" aria-labelledby="set-system-title">
+          <h3 id="set-system-title">ระบบ</h3>
+          <div class="set-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>yt-dlp (ตัวดึงคลิปจาก YouTube)</span>
+                <span class="setting-sub" id="ytdlp-status" role="status" aria-live="polite">กำลังตรวจเวอร์ชัน…</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-ytdlp" disabled>ตรวจอีกครั้ง</button>
+            </div>
+            <div class="setting-row" id="https-mode-row" hidden>
+              <div class="setting-info">
+                <label for="https-mode">ใช้ HTTPS กับหน้าไหน</label>
+                <span class="setting-sub" id="https-mode-note">เครื่องที่ยังไม่ได้ติดตั้ง ca.crt จะเจอคำเตือนครั้งแรกที่เปิดหน้าที่เป็น HTTPS</span>
+              </div>
+              <select id="https-mode" class="set-control">
+                <option value="off">ไม่ใช้</option>
+                <option value="stage">เฉพาะจอเวที</option>
+                <option value="host">จอเวที + หน้าควบคุม</option>
+                <option value="all">ทุกหน้า</option>
+              </select>
+            </div>
+            <div class="setting-row" id="tls-server-row" hidden>
+              <div class="setting-info">
+                <span>ใบรับรอง HTTPS ของเซิร์ฟเวอร์</span>
+                <span class="setting-sub" id="tls-server-status" role="status" aria-live="polite">กำลังตรวจ…</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-tls-renew">สร้างใหม่</button>
+            </div>
+            <div class="setting-row" id="tls-ca-row" hidden>
+              <div class="setting-info">
+                <span>ใบรับรองหลัก (CA) ที่ติดตั้งบนเครื่องเวที</span>
+                <span class="setting-sub" id="tls-ca-status">กำลังตรวจ…</span>
+                <a class="setting-sub" href="/ca.crt" download>ดาวน์โหลด ca.crt</a>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-tls-new-ca">สร้าง CA ใหม่</button>
+            </div>
           </div>
         </section>
       </div>

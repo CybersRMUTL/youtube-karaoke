@@ -1482,6 +1482,7 @@ input[type="range"] {
 }
 
 .settings-modal-grid {
+  position: relative; /* keeps visually-hidden labels inside the scrolling area */
   display: grid;
   grid-template-columns: 1fr;
   gap: 1.25rem;
