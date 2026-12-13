@@ -1119,7 +1119,10 @@ async function applyState(st) {
   }
 }
 
-const SWEEP_LEAD_MS = 100;
+// Lyrics run a little ahead of the voice, on every line: the eye needs the cue as the
+// voice starts (a highlight that trails the singer is hard to sing along to), and the
+// frame reaches the screen a little after it is drawn. A new line comes up this early too.
+const LYRIC_LEAD_MS = 250;
 
 // The sweep runs along the text as it is laid out: a long line that wraps fills its first
 // row, then the second, instead of the same horizontal span of every row at once.
@@ -1223,7 +1226,7 @@ function updateLyricsFrame() {
     if (shouldShow) {
       const manualOffset = currentLyricsConfig.offset_ms || 0;
       const effectiveOffset = manualOffset !== 0 ? manualOffset : (currentLyricsData.auto_offset_ms || 0);
-      const nowMs = videoEl.currentTime * 1000 + effectiveOffset;
+      const nowMs = videoEl.currentTime * 1000 + effectiveOffset + LYRIC_LEAD_MS;
       const lines = currentLyricsData.lines || [];
 
       let activeIdx = -1;
@@ -1237,9 +1240,7 @@ function updateLyricsFrame() {
       if (activeIdx !== -1) {
         const line = lines[activeIdx];
         const nextLine = lines[activeIdx + 1] || null;
-        // Light syllables a touch early: the eye needs the cue as the voice starts, and the
-        // frame reaches the screen a little after it is drawn.
-        const progress = computeLineSweepProgress(line, nowMs + (line.sweep ? SWEEP_LEAD_MS : 0));
+        const progress = computeLineSweepProgress(line, nowMs);
 
         if (lyricCurrentBase.textContent !== line.text) {
           lyricCurrentBase.textContent = line.text;

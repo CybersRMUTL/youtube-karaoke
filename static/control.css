@@ -776,6 +776,38 @@ button.is-popped {
   font-size: 0.92rem;
 }
 
+.np-subs {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  font-size: 0.76rem;
+}
+
+.np-subs[hidden],
+.np-sub-btn[hidden] {
+  display: none;
+}
+
+.np-sub-source {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-sub-source.warn {
+  color: var(--peach-text);
+}
+
+.np-sub-btn {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  padding: 0.25rem 0.55rem;
+}
+
 .np-channel {
   font-size: 0.76rem;
   color: var(--muted);
@@ -1059,6 +1091,31 @@ input[type="range"] {
 
 .tabpanel[hidden] {
   display: none;
+}
+
+#ytdlp-status.warn {
+  color: var(--peach-text);
+  font-weight: 600;
+}
+
+#ytdlp-status.ok {
+  color: var(--mint-text);
+}
+
+/* A dot on the settings buttons when something there needs the host (an old yt-dlp). */
+.has-alert {
+  position: relative;
+}
+
+.has-alert::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--danger);
 }
 
 /* Lists and forms in the left panel set their own display; hidden must still hide them. */

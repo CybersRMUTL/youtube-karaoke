@@ -194,6 +194,14 @@
           </div>
         </div>
 
+        <div class="np-subs" id="np-subs" hidden>
+          <span class="np-sub-source" id="np-sub-source" role="status" aria-live="polite"></span>
+          <button type="button" class="btn-secondary np-sub-btn" id="btn-sub-bad"
+            title="ระบบจะไม่ใช้ซับนี้กับเพลงนี้อีก และหาซับจากแหล่งอื่นให้ทันที">⚠ ซับไม่ตรง</button>
+          <button type="button" class="btn-ghost np-sub-btn" id="btn-sub-reset" hidden
+            title="กลับไปใช้ทุกแหล่งซับสำหรับเพลงนี้"></button>
+        </div>
+
         <div class="seek-row">
           <span id="time-current">0:00</span>
           <label class="visually-hidden" for="seek-slider">ตำแหน่งเวลา</label>
@@ -349,6 +357,19 @@
                 <input type="range" id="eq-band-4" data-eq-band="4" min="-12" max="12" step="1" value="0">
                 <span class="eq-db" id="eq-db-4">0dB</span>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-group" aria-labelledby="set-system-title">
+          <h3 id="set-system-title">ระบบ</h3>
+          <div class="set-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>yt-dlp (ตัวดึงคลิปจาก YouTube)</span>
+                <span class="setting-sub" id="ytdlp-status" role="status" aria-live="polite">กำลังตรวจเวอร์ชัน…</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-ytdlp" disabled>ตรวจอีกครั้ง</button>
             </div>
           </div>
         </section>

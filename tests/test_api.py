@@ -9,6 +9,12 @@ from app.main import app, playlist_service, state
 
 
 @pytest.fixture(autouse=True)
+def _bad_subtitle_marks_in_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.youtube_service._BAD_SUBS_PATH", tmp_path / "bad_subtitles.json")
+    monkeypatch.setattr("app.youtube_service._bad_subs", None)
+
+
+@pytest.fixture(autouse=True)
 def _library_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(app_main.library, "path", tmp_path / "library.json")
     monkeypatch.setattr(app_main.library, "_songs", None)
@@ -1065,3 +1071,56 @@ def test_songs_played_and_still_downloaded_can_be_played_again(monkeypatch):
     assert songs[0]["plays"] == 1 and songs[0]["duration_text"] == "3:20"
     assert TestClient(app).get("/api/library").status_code in (401, 403)
     _reset_state()
+
+
+def test_host_marks_a_songs_subtitles_wrong_and_lyrics_reload(monkeypatch):
+    from app import youtube_service as ys
+
+    _reset_state()
+    seen = []
+
+    async def fake_get(video_id, lang=None, lrc_id=None):
+        seen.append(ys.bad_subtitle_sources(video_id))
+        return {"video_id": video_id, "has_subtitles": False, "source_key": None, "lines": []}
+
+    monkeypatch.setattr(app_main, "get_subtitles", fake_get)
+    events = []
+
+    async def fake_broadcast(msg=None):
+        events.append(msg)
+
+    monkeypatch.setattr(state, "broadcast", fake_broadcast)
+    state.current_song = {"video_id": "markbad0001", "queue_id": "q1", "title": "x"}
+    state.lyrics["lrc_id"] = 123
+    guest = TestClient(app)
+    assert guest.post("/api/subtitles/markbad0001/bad", json={"source_key": "lrclib:123"}).status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    resp = host.post("/api/subtitles/markbad0001/bad", json={"source_key": "lrclib:123"})
+    assert resp.status_code == 200 and resp.json()["lines"] == 0
+    assert seen[-1] == ["lrclib:123"]
+    assert state.lyrics["lrc_id"] is None  # the hand-picked LRC was the wrong one
+    assert {"type": "ai_vocal_ready", "video_id": "markbad0001"} in events  # Stage reloads lyrics
+    host.delete("/api/subtitles/markbad0001/bad")
+    assert seen[-1] == []
+    _reset_state()
+
+
+def test_host_sees_whether_ytdlp_is_the_newest(monkeypatch):
+    from app import ytdlp_version as yv
+
+    async def fake_latest(force=False):
+        return "2099.1.1"
+
+    monkeypatch.setattr(yv, "latest_version", fake_latest)
+    monkeypatch.setattr(yv, "installed_version", lambda: "2026.12.06")
+    monkeypatch.setattr(yv, "loaded_version", lambda: "2026.12.06")
+    assert TestClient(app).get("/api/system/ytdlp").status_code in (401, 403)
+    assert TestClient(app).post("/api/system/ytdlp/update").status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    st = host.get("/api/system/ytdlp").json()
+    assert st["outdated"] and not st["restart_needed"] and st["latest"] == "2099.1.1"
+    monkeypatch.setattr(yv, "installed_version", lambda: "2099.1.1")  # updated on disk
+    st = host.get("/api/system/ytdlp").json()
+    assert not st["outdated"] and st["restart_needed"]

@@ -52,6 +52,10 @@ const btnOffsetMinus = document.getElementById("btn-offset-minus");
 const btnOffsetPlus = document.getElementById("btn-offset-plus");
 const btnTapSync = document.getElementById("btn-tap-sync");
 const lrcSourceBadge = document.getElementById("lrc-source-badge");
+const npSubs = document.getElementById("np-subs");
+const npSubSource = document.getElementById("np-sub-source");
+const btnSubBad = document.getElementById("btn-sub-bad");
+const btnSubReset = document.getElementById("btn-sub-reset");
 const lrcSearchInput = document.getElementById("lrc-search-input");
 const btnLrcSearch = document.getElementById("btn-lrc-search");
 const lrcResultsList = document.getElementById("lrc-results");
@@ -132,6 +136,7 @@ applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
 const settingsDialog = document.getElementById("settings-dialog");
 const btnOpenSettings = document.getElementById("btn-open-settings");
 const btnOpenSettingsMob = document.getElementById("btn-open-settings-mob");
+let ytdlpState = null;
 const sfxDialog = document.getElementById("sfx-dialog");
 const btnOpenSfx = document.getElementById("btn-open-sfx");
 const btnOpenSfxMob = document.getElementById("btn-open-sfx-mob");
@@ -148,8 +153,14 @@ let historySongs = []; // played songs still downloaded (/api/library), last pla
 let historyQueueId; // the playing song when the history was last loaded
 let pickerTargetSong = null;
 
-btnOpenSettings?.addEventListener("click", () => settingsDialog.showModal());
-btnOpenSettingsMob?.addEventListener("click", () => settingsDialog.showModal());
+btnOpenSettings?.addEventListener("click", () => {
+  settingsDialog.showModal();
+  loadYtdlpStatus();
+});
+btnOpenSettingsMob?.addEventListener("click", () => {
+  settingsDialog.showModal();
+  loadYtdlpStatus();
+});
 btnOpenSfx?.addEventListener("click", () => sfxDialog.showModal());
 btnOpenSfxMob?.addEventListener("click", () => sfxDialog.showModal());
 
@@ -316,6 +327,7 @@ function renderState(st) {
     lastSubMeta = { video_id: null, lrc_id: null, first_line_ms: 0, source: null };
     lrcSourceBadge.textContent = "ไม่มีเพลง";
     lrcSourceBadge.className = "badge";
+    if (npSubs) npSubs.hidden = true;
   }
 
   subtitleStatus = st.subtitle_status || {};
@@ -907,9 +919,19 @@ async function refreshSubtitleMeta(videoId, lrcId) {
     if (!resp.ok) return;
     const data = await resp.json();
     const firstLineMs = data.lines && data.lines.length > 0 ? data.lines[0].start_ms : 0;
-    lastSubMeta = { video_id: videoId, lrc_id: lrcId, first_line_ms: firstLineMs, source: data.source };
+    lastSubMeta = {
+      video_id: videoId,
+      lrc_id: lrcId,
+      first_line_ms: firstLineMs,
+      source: data.source,
+      source_key: data.has_subtitles ? data.source_key || null : null,
+      bad_sources: data.bad_sources || 0,
+    };
 
-    if (!data.has_subtitles) {
+    if (data.limited) {
+      lrcSourceBadge.textContent = "YouTube จำกัดการเข้าถึงชั่วคราว — จะลองหาซับใหม่ภายหลัง";
+      lrcSourceBadge.className = "badge sub";
+    } else if (!data.has_subtitles) {
       lrcSourceBadge.textContent = "ไม่พบซับไตเติล";
       lrcSourceBadge.className = "badge sub";
     } else if (data.source === "lrclib") {
@@ -950,7 +972,43 @@ async function refreshSubtitleMeta(videoId, lrcId) {
   } catch {
     lrcSourceBadge.textContent = "โหลดข้อมูลซับไม่สำเร็จ";
   }
+  renderSubMark();
 }
+
+// Under the song playing: where its subtitles come from, "⚠ ซับไม่ตรง" to never use that
+// source for this song again (the next best is looked for at once), and a way back.
+function renderSubMark(busyText = "") {
+  if (!npSubs) return;
+  const meta = lastSubMeta;
+  npSubs.hidden = !meta.video_id;
+  if (!meta.video_id) return;
+  npSubSource.textContent = busyText || `ซับ: ${lrcSourceBadge.textContent}`;
+  npSubSource.classList.toggle("warn", !busyText && !meta.source_key);
+  btnSubBad.disabled = Boolean(busyText) || !meta.source_key;
+  btnSubReset.hidden = !(meta.bad_sources > 0);
+  btnSubReset.textContent = `↺ ล้างที่แจ้ง (${meta.bad_sources || 0})`;
+}
+
+btnSubBad?.addEventListener("click", async () => {
+  const meta = { ...lastSubMeta };
+  if (!meta.video_id || !meta.source_key) return;
+  popButton(btnSubBad);
+  renderSubMark("กำลังหาซับจากแหล่งอื่น…");
+  await fetch(`/api/subtitles/${encodeURIComponent(meta.video_id)}/bad`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_key: meta.source_key }),
+  });
+  await refreshSubtitleMeta(meta.video_id, null);
+});
+
+btnSubReset?.addEventListener("click", async () => {
+  const vid = lastSubMeta.video_id;
+  if (!vid) return;
+  renderSubMark("กำลังโหลดซับใหม่…");
+  await fetch(`/api/subtitles/${encodeURIComponent(vid)}/bad`, { method: "DELETE" });
+  await refreshSubtitleMeta(vid, null);
+});
 
 btnTapSync.addEventListener("click", () => {
   if (!roomState?.current_song) return;
@@ -1119,6 +1177,68 @@ function connectWebSocket() {
 loadNetworkInfo();
 loadPlaylists();
 loadLibrary();
+loadYtdlpStatus();
+
+// ---------------- yt-dlp version (Control > settings > ระบบ) ----------------
+// YouTube changes often and yt-dlp follows within days: an old one is blocked more.
+function renderYtdlp(st, note = "") {
+  ytdlpState = st;
+  const statusEl = document.getElementById("ytdlp-status");
+  const btn = document.getElementById("btn-ytdlp");
+  if (!statusEl || !btn) return;
+  const alert = Boolean(st && (st.outdated || st.restart_needed));
+  [btnOpenSettings, btnOpenSettingsMob].forEach((b) => b?.classList.toggle("has-alert", alert));
+  btn.disabled = false;
+  btn.textContent = "ตรวจอีกครั้ง";
+  statusEl.className = "setting-sub";
+  if (!st) {
+    statusEl.textContent = note || "ตรวจเวอร์ชันไม่สำเร็จ";
+    return;
+  }
+  if (st.updating) {
+    statusEl.textContent = "กำลังอัปเดต…";
+    btn.disabled = true;
+  } else if (st.restart_needed) {
+    statusEl.textContent = `ติดตั้ง ${st.installed} แล้ว — รีสตาร์ท server เพื่อเริ่มใช้ (ตอนนี้ใช้ ${st.running})`;
+    statusEl.classList.add("warn");
+  } else if (st.outdated) {
+    statusEl.textContent = `ใช้ ${st.installed} · มีเวอร์ชันใหม่ ${st.latest} (เวอร์ชันเก่าโดน YouTube บล็อกบ่อยขึ้น)`;
+    statusEl.classList.add("warn");
+    btn.textContent = "⬆ อัปเดต";
+  } else if (st.latest) {
+    statusEl.textContent = `✓ ${st.installed} เป็นเวอร์ชันล่าสุด`;
+    statusEl.classList.add("ok");
+  } else {
+    statusEl.textContent = `ใช้ ${st.installed} · ตรวจเวอร์ชันล่าสุดไม่ได้ตอนนี้`;
+  }
+  if (note) statusEl.textContent += ` · ${note}`;
+}
+
+async function loadYtdlpStatus(refresh = false) {
+  try {
+    const resp = await fetch(`/api/system/ytdlp${refresh ? "?refresh=true" : ""}`);
+    renderYtdlp(resp.ok ? await resp.json() : null);
+  } catch {
+    renderYtdlp(null);
+  }
+}
+
+document.getElementById("btn-ytdlp")?.addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  if (!(ytdlpState?.outdated && !ytdlpState.restart_needed)) {
+    loadYtdlpStatus(true);
+    return;
+  }
+  document.getElementById("ytdlp-status").textContent = "กำลังอัปเดต yt-dlp… (ไม่เกินหนึ่งนาที)";
+  try {
+    const resp = await fetch("/api/system/ytdlp/update", { method: "POST" });
+    const data = resp.ok ? await resp.json() : null;
+    renderYtdlp(data, data && !data.ok ? "อัปเดตไม่สำเร็จ" : "");
+  } catch {
+    renderYtdlp(null, "อัปเดตไม่สำเร็จ");
+  }
+});
 connectWebSocket();
 
 // ---------------- Playlists & Picker ----------------

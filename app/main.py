@@ -42,12 +42,15 @@ from app.auth import (
 )
 from app import lyric_align_service
 from app.library_service import Library
+from app import ytdlp_version
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
 from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     VIDEO_HEIGHTS,
+    clear_bad_subtitles,
+    mark_subtitles_bad,
     cached_video_height,
     download_state,
     get_video_height,
@@ -452,6 +455,44 @@ async def api_subtitles(
         raise HTTPException(status_code=502, detail=f"Subtitle extraction failed: {exc}") from exc
 
 
+class BadSubtitlesPayload(BaseModel):
+    source_key: str = Field(..., min_length=1, max_length=80)
+
+
+async def _resubtitle(video_id: str) -> dict[str, Any]:
+    """After a wrong-subtitle mark (or its removal): forget the room's hand-picked LRC for
+    the song playing, have open pages load its lyrics again, and return what is found now."""
+    _subtitles_changed(video_id)
+    if state.current_song and state.current_song["video_id"] == video_id and state.lyrics.get("lrc_id"):
+        state.lyrics["lrc_id"] = None
+        await state.broadcast()
+    await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
+    result = await get_subtitles(video_id)
+    return {k: v for k, v in result.items() if k != "lines"} | {"lines": len(result.get("lines") or [])}
+
+
+@app.post("/api/subtitles/{video_id}/bad", dependencies=[Depends(require_host)])
+async def api_mark_subtitles_bad(video_id: str, payload: BadSubtitlesPayload) -> dict[str, Any]:
+    """The host says this song's subtitles don't match it: that source is never used for
+    the song again, and the next best one is looked for now."""
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    mark_subtitles_bad(video_id, payload.source_key)
+    return await _resubtitle(video_id)
+
+
+@app.delete("/api/subtitles/{video_id}/bad", dependencies=[Depends(require_host)])
+async def api_clear_subtitles_bad(video_id: str) -> dict[str, Any]:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    clear_bad_subtitles(video_id)
+    return await _resubtitle(video_id)
+
+
 @app.get("/api/lyrics/search")
 async def api_lyrics_search(
     q: str = Query(..., min_length=1, max_length=200),
@@ -699,6 +740,7 @@ async def _keep_room_ready() -> None:
     """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
     whether each song in the room has subtitles, so the queue can show it."""
     failures: dict[str, int] = {}
+    limited_until: dict[str, float] = {}  # YouTube limiting us: check this song again later
     while True:
         await asyncio.sleep(_SUBTITLE_WATCH_INTERVAL_S)
         try:
@@ -720,7 +762,9 @@ async def _keep_room_ready() -> None:
         todo = [
             v
             for v in state.room_video_ids()
-            if v not in state.subtitle_status and failures.get(v, 0) < 3
+            if v not in state.subtitle_status
+            and failures.get(v, 0) < 3
+            and time.monotonic() >= limited_until.get(v, 0.0)
         ]
         if not todo:
             try:
@@ -734,6 +778,9 @@ async def _keep_room_ready() -> None:
         except Exception as exc:
             failures[vid] = failures.get(vid, 0) + 1
             print(f"[Subtitles] status check failed for {vid}: {exc}", flush=True)
+            continue
+        if result.get("limited"):
+            limited_until[vid] = time.monotonic() + 180
             continue
         kind = _subtitle_kind(result)
         if state.subtitle_status.get(vid) != kind:
@@ -1036,6 +1083,18 @@ async def api_listen_mode(payload: ListenModePayload) -> dict[str, Any]:
 async def _broadcast_playlists(playlists: list[dict[str, Any]]) -> None:
     _remember_playlists(playlists)
     await state.broadcast({"type": "playlists", "playlists": playlists})
+
+
+@app.get("/api/system/ytdlp", dependencies=[Depends(require_host)])
+async def api_ytdlp_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    """Installed yt-dlp vs the newest on PyPI (asked at most every 6 hours)."""
+    return await ytdlp_version.status(force=refresh)
+
+
+@app.post("/api/system/ytdlp/update", dependencies=[Depends(require_host)])
+async def api_ytdlp_update() -> dict[str, Any]:
+    """Install the newest yt-dlp; the server uses it after a restart."""
+    return await ytdlp_version.update()
 
 
 @app.get("/api/library", dependencies=[Depends(require_host)])

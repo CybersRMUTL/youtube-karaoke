@@ -50,6 +50,7 @@ KARAOKE_KEYWORDS = (
 PREFERRED_LANGS = ("th", "en", "ja", "ko", "zh", "zh-Hans", "zh-Hant")
 
 _INFO_CACHE_TTL_SEC = 900  # 15 minutes
+_LIMITED_RETRY_S = 180  # YouTube limiting this address: ask again after this long
 _info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _sub_cache: dict[tuple[str, str | None, int | None], tuple[float, dict[str, Any]]] = {}
 
@@ -229,6 +230,11 @@ def _extract_info_sync(video_id: str) -> dict[str, Any]:
         info = ydl.extract_info(url, download=False)
     if not info:
         raise RuntimeError(f"Could not extract info for {video_id}")
+    if not info.get("formats") and not info.get("duration"):
+        # YouTube is limiting this address: only the web page came back, without the
+        # player (no streams, length or subtitle tracks) and with the description in a
+        # translation. Deciding a song's language or lyrics from this gets them wrong.
+        info["_limited"] = True
     if not info.get("url"):
         # Fallback: pick a direct HTTPS format with both audio and video if available
         for fmt in reversed(info.get("formats") or []):
@@ -248,12 +254,15 @@ async def get_video_info(video_id: str) -> dict[str, Any]:
     validate_video_id(video_id)
     now = time.monotonic()
     cached = _info_cache.get(video_id)
-    if cached and (now - cached[0]) < _INFO_CACHE_TTL_SEC:
+    if cached and (now - cached[0]) < (_LIMITED_RETRY_S if cached[1].get("_limited") else _INFO_CACHE_TTL_SEC):
         return cached[1]
 
     info = await asyncio.to_thread(_extract_info_sync, video_id)
     _info_cache[video_id] = (now, info)
-    _remember_song_language(video_id, info)
+    if info.get("_limited"):
+        print(f"[YouTube] {video_id}: YouTube is limiting this address (details without the player); trying again later", flush=True)
+    else:
+        _remember_song_language(video_id, info)
     return info
 
 
@@ -1043,14 +1052,16 @@ def parse_vtt_subtitles(vtt_text: str) -> list[dict[str, Any]]:
 async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     fmt_by_ext = {f.get("ext"): f.get("url") for f in fmts if f.get("url")}
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        if "json3" in fmt_by_ext:
-            resp = await client.get(fmt_by_ext["json3"])
+        for ext, parse in (("json3", lambda r: parse_json3_subtitles(r.json())), ("vtt", lambda r: parse_vtt_subtitles(r.text))):
+            if ext not in fmt_by_ext:
+                continue
+            resp = await client.get(fmt_by_ext[ext])
             if resp.status_code == 200:
-                return parse_json3_subtitles(resp.json())
-        elif "vtt" in fmt_by_ext:
-            resp = await client.get(fmt_by_ext["vtt"])
-            if resp.status_code == 200:
-                return parse_vtt_subtitles(resp.text)
+                return parse(resp)
+            # 429: YouTube is rate-limiting this address; the next try comes when the
+            # subtitle result expires (15 min), not sooner.
+            print(f"[Subtitles] YouTube subtitle file not available now (HTTP {resp.status_code})", flush=True)
+            break
     return []
 
 
@@ -1129,6 +1140,33 @@ def _repeat_marker(line: str) -> list[str] | None:
     return None
 
 
+_LONG_LYRIC_CHARS = 70  # a description "line" longer than this is several sung lines
+_PHRASE_CHARS = 40
+
+
+def split_long_lyric(line: str) -> list[str]:
+    """Some descriptions write a whole verse on one line, its sung phrases separated only
+    by spaces. Shown as one line it stays up for half a minute and can't be timed to the
+    singing; cut it at the spaces into phrases of about one sung line each."""
+    if len(line) <= _LONG_LYRIC_CHARS or " " not in line:
+        return [line]
+    out: list[str] = []
+    cur = ""
+    for part in line.split(" "):
+        if cur and len(cur) + 1 + len(part) > _PHRASE_CHARS:
+            out.append(cur)
+            cur = part
+        else:
+            cur = f"{cur} {part}" if cur else part
+    if cur:
+        # A short tail joins the phrase before it rather than flashing up alone.
+        if out and len(cur) < 8:
+            out[-1] = f"{out[-1]} {cur}"
+        else:
+            out.append(cur)
+    return out
+
+
 def description_lyric_lines(description: str) -> list[tuple[str, int]]:
     """Candidate lyric lines from a video description, with their paragraph number (blank
     lines separate paragraphs): Thai text, no links, credits, tags or 【headings】.
@@ -1174,9 +1212,10 @@ def description_lyric_lines(description: str) -> list[tuple[str, int]]:
             continue
         if ":" in line and len(line.split(":", 1)[0]) <= 25:
             continue  # "Key: value" credits
-        out.append((line, para))
-        if label is not None:
-            sections[label].append(line)
+        for phrase in split_long_lyric(line):
+            out.append((phrase, para))
+            if label is not None:
+                sections[label].append(phrase)
     return out
 
 
@@ -1326,6 +1365,53 @@ def _drop_unreadable_lines(result: dict[str, Any]) -> dict[str, Any]:
     return {**result, "lines": kept, "dropped_unreadable": len(lines) - len(kept)}
 
 
+# --- Subtitles the host marked as wrong for a song ("ซับไม่ตรง" in Control) -------------
+# video_id -> source keys never used for that song again: "youtube_manual:th",
+# "lrclib:<id>", "description", "youtube_auto:th". Kept in .cache/bad_subtitles.json.
+_BAD_SUBS_PATH = CACHE_DIR / "bad_subtitles.json"
+_bad_subs: dict[str, list[str]] | None = None
+
+
+def _load_bad_subs() -> dict[str, list[str]]:
+    global _bad_subs
+    if _bad_subs is None:
+        try:
+            raw = json.loads(_BAD_SUBS_PATH.read_text(encoding="utf-8"))
+            _bad_subs = {k: [str(x) for x in v] for k, v in raw.items() if isinstance(v, list)}
+        except (OSError, ValueError, AttributeError):
+            _bad_subs = {}
+    return _bad_subs
+
+
+def _save_bad_subs() -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _BAD_SUBS_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_load_bad_subs(), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, _BAD_SUBS_PATH)
+    except OSError as exc:
+        print(f"[Subtitles] could not save the wrong-subtitle marks: {exc}", flush=True)
+
+
+def bad_subtitle_sources(video_id: str) -> list[str]:
+    return list(_load_bad_subs().get(video_id, []))
+
+
+def mark_subtitles_bad(video_id: str, source_key: str) -> None:
+    """Never use this source for this song again, and look for its subtitles afresh."""
+    marks = _load_bad_subs().setdefault(video_id, [])
+    if source_key and source_key not in marks:
+        marks.append(source_key)
+        _save_bad_subs()
+    invalidate_subtitles(video_id)
+
+
+def clear_bad_subtitles(video_id: str) -> None:
+    if _load_bad_subs().pop(video_id, None) is not None:
+        _save_bad_subs()
+    invalidate_subtitles(video_id)
+
+
 async def get_subtitles(
     video_id: str,
     lang: str | None = None,
@@ -1340,10 +1426,12 @@ async def get_subtitles(
     cache_key = (video_id, lang, lrc_id, _foreign_lyrics_mode)
     now = time.monotonic()
     cached_sub = _sub_cache.get(cache_key)
-    if cached_sub and (now - cached_sub[0]) < _INFO_CACHE_TTL_SEC:
+    ttl = _LIMITED_RETRY_S if cached_sub and cached_sub[1].get("limited") else _INFO_CACHE_TTL_SEC
+    if cached_sub and (now - cached_sub[0]) < ttl:
         return cached_sub[1]
 
     result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
+    result["bad_sources"] = len(bad_subtitle_sources(video_id))
     result = await _refine_with_vocals(video_id, result)
     result = _drop_unreadable_lines(result)
     _sub_cache[cache_key] = (now, result)
@@ -1356,7 +1444,22 @@ async def _fetch_subtitles_uncached(
     lrc_id: int | None = None,
 ) -> dict[str, Any]:
     info = await get_video_info(video_id)
+    if info.get("_limited") and lrc_id is None:
+        # Not "no lyrics": nothing can be decided from this reply. Asked again later.
+        return {
+            "video_id": video_id,
+            "has_subtitles": False,
+            "limited": True,
+            "language": None,
+            "source": None,
+            "duration_match": None,
+            "auto_offset_ms": 0,
+            "lrc_track": None,
+            "available_languages": [],
+            "lines": [],
+        }
     available = get_available_subtitle_tracks(info)
+    bad = set(bad_subtitle_sources(video_id))  # sources the host marked as wrong for this song
     yt_duration = int(info.get("duration") or 0)
     yt_duration_ms = yt_duration * 1000 if yt_duration else None
 
@@ -1391,6 +1494,7 @@ async def _fetch_subtitles_uncached(
                 "auto_offset_ms": auto_offset,
                 "vocal_aligned": align_info,
                 "lrc_track": f"{record['track_name']} — {record['artist_name']}",
+                "source_key": f"lrclib:{record.get('id', lrc_id)}",
                 "available_languages": available,
                 "lines": lines,
             }
@@ -1407,6 +1511,8 @@ async def _fetch_subtitles_uncached(
         en_key = _match_lang(info.get("subtitles") or {}, "en")
         if en_key:  # a foreign song shown in English: its English track, even a translation
             manual_pick = (en_key, "manual", (info.get("subtitles") or {})[en_key])
+    if manual_pick and f"youtube_manual:{manual_pick[0]}" in bad:
+        manual_pick = None
     if manual_pick:
         picked_lang, _src, fmts = manual_pick
         lines = apply_singer_marks(await _download_yt_subtitle_lines(fmts))
@@ -1416,6 +1522,7 @@ async def _fetch_subtitles_uncached(
                 "has_subtitles": True,
                 "language": picked_lang,
                 "source": "youtube_manual",
+                "source_key": f"youtube_manual:{picked_lang}",
                 "duration_match": "exact",
                 "auto_offset_ms": 0,
                 "lrc_track": None,
@@ -1442,6 +1549,7 @@ async def _fetch_subtitles_uncached(
             "auto_offset_ms": auto_offset,
             "vocal_aligned": align_info,
             "lrc_track": f"{best['track_name']} — {best['artist_name']}",
+            "source_key": f"lrclib:{best.get('id')}",
             "available_languages": available,
             "lines": lines,
         }
@@ -1451,7 +1559,11 @@ async def _fetch_subtitles_uncached(
     title = info.get("title") or ""
     channel_hint = info.get("channel") or info.get("uploader") or ""
     if title:
-        lrc_candidates = await _search_lrclib_for_video(info, yt_duration or None, script)
+        lrc_candidates = [
+            c
+            for c in await _search_lrclib_for_video(info, yt_duration or None, script)
+            if f"lrclib:{c.get('id')}" not in bad
+        ]
         from app import lyric_align_service as la
 
         emissions = (
@@ -1504,7 +1616,9 @@ async def _fetch_subtitles_uncached(
     # 4. Lyrics the official channel wrote in the video description, timed by listening.
     # The label's own text, heard being sung: better than a search hit nobody confirmed.
     desc = (
-        await _lyrics_from_official_description(video_id, info) if script != "latin" else None
+        await _lyrics_from_official_description(video_id, info)
+        if script != "latin" and "description" not in bad
+        else None
     )
     if desc:
         lines, ctc_info = desc
@@ -1513,6 +1627,7 @@ async def _fetch_subtitles_uncached(
             "has_subtitles": True,
             "language": "th",
             "source": "description",
+            "source_key": "description",
             "duration_match": "exact",
             "auto_offset_ms": 0,
             "lrc_track": f"คำอธิบายคลิป — {info.get('channel') or info.get('uploader') or ''}",
@@ -1528,6 +1643,8 @@ async def _fetch_subtitles_uncached(
     if script == "latin" and not (auto_pick and _lang_base(auto_pick[0]) == "en"):
         en_key = _match_lang(info.get("automatic_captions") or {}, "en")
         auto_pick = (en_key, "auto", info["automatic_captions"][en_key]) if en_key else None
+    if auto_pick and f"youtube_auto:{auto_pick[0]}" in bad:
+        auto_pick = None
     if auto_pick:
         picked_lang, _src, fmts = auto_pick
         lines = await _download_yt_subtitle_lines(fmts)
@@ -1538,6 +1655,7 @@ async def _fetch_subtitles_uncached(
             "has_subtitles": len(lines) > 0,
             "language": picked_lang,
             "source": "youtube_auto",
+            "source_key": f"youtube_auto:{picked_lang}",
             "duration_match": "exact",
             "auto_offset_ms": 0,
             "lrc_track": None,

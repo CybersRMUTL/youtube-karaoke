@@ -886,3 +886,92 @@ def test_a_picture_upgrade_is_tried_once_not_again_and_again(tmp_path, monkeypat
     ys._write_video_sidecar("loopvid1", 804, best_at={})
     monkeypatch.setattr(ys, "_upgrade_retry_at", {"loopvid1": ys.time.monotonic() + 60})
     assert not ys.wants_sharper_picture("loopvid1")  # failed a moment ago: waits
+
+
+def test_a_verse_written_on_one_description_line_is_cut_into_sung_phrases():
+    from app.youtube_service import description_lyric_lines, split_long_lyric
+
+    phrases = ["ก" * 20, "ข" * 25, "ค" * 18, "ง" * 22, "จ" * 30, "ฉ" * 5]
+    verse = " ".join(phrases)
+    parts = split_long_lyric(verse)
+    assert len(parts) > 1 and all(len(p) <= 60 for p in parts)
+    assert " ".join(parts) == verse  # nothing lost or reordered
+    assert not parts[-1].startswith("ฉ")  # a 5-letter tail joins the phrase before it
+    assert split_long_lyric("สั้นๆ ไม่ต้องตัด") == ["สั้นๆ ไม่ต้องตัด"]
+    lines = description_lyric_lines(f"เนื้อเพลง\n\n{verse}\nบรรทัดถัดไปของเพลง")
+    assert [t for t, _ in lines][-1] == "บรรทัดถัดไปของเพลง"
+    assert len(lines) == len(parts) + 1  # the "เนื้อเพลง" heading is not a lyric
+
+
+def test_a_subtitle_source_marked_wrong_is_skipped_for_that_song(tmp_path, monkeypatch):
+    import asyncio
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_BAD_SUBS_PATH", tmp_path / "bad.json")
+    monkeypatch.setattr(ys, "_bad_subs", None)
+    monkeypatch.setattr(ys, "_sub_cache", {})
+    info = {
+        "title": "เพลงทดสอบ", "channel": "ช่อง", "duration": 200, "description": "",
+        "subtitles": {"th": [{"ext": "json3", "url": "manual"}]},
+        "automatic_captions": {"th": [{"ext": "json3", "url": "auto"}]},
+    }
+
+    async def fake_info(_vid):
+        return info
+
+    async def fake_lines(fmts):
+        kind = fmts[0]["url"]
+        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"{kind} เนื้อเพลง {i}", "words": []} for i in range(8)]
+
+    async def no_lrc(*_a, **_k):
+        return []
+
+    async def no_desc(*_a, **_k):
+        return None
+
+    async def same(_vid, result):
+        return result
+
+    monkeypatch.setattr(ys, "get_video_info", fake_info)
+    monkeypatch.setattr(ys, "_download_yt_subtitle_lines", fake_lines)
+    monkeypatch.setattr(ys, "_search_lrclib_for_video", no_lrc)
+    monkeypatch.setattr(ys, "_lyrics_from_official_description", no_desc)
+    monkeypatch.setattr(ys, "_refine_with_vocals", same)
+
+    first = asyncio.run(ys.get_subtitles("vidbad00001"))
+    assert first["source_key"] == "youtube_manual:th" and first["bad_sources"] == 0
+    ys.mark_subtitles_bad("vidbad00001", first["source_key"])
+    second = asyncio.run(ys.get_subtitles("vidbad00001"))
+    assert second["source_key"] == "youtube_auto:th" and second["bad_sources"] == 1
+    monkeypatch.setattr(ys, "_bad_subs", None)  # read back from disk, as after a restart
+    ys.mark_subtitles_bad("vidbad00001", second["source_key"])
+    third = asyncio.run(ys.get_subtitles("vidbad00001"))
+    assert not third["has_subtitles"]  # better none than ones marked wrong
+    ys.clear_bad_subtitles("vidbad00001")
+    assert asyncio.run(ys.get_subtitles("vidbad00001"))["source_key"] == "youtube_manual:th"
+
+
+def test_youtubes_limited_reply_is_not_taken_as_no_lyrics(monkeypatch):
+    import asyncio
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_sub_cache", {})
+    calls = []
+
+    async def limited_info(_vid):
+        calls.append(1)
+        return {"title": "Song", "description": "translated", "subtitles": {}, "_limited": True}
+
+    async def same(_vid, result):
+        return result
+
+    monkeypatch.setattr(ys, "get_video_info", limited_info)
+    monkeypatch.setattr(ys, "_refine_with_vocals", same)
+    res = asyncio.run(ys.get_subtitles("limited0001"))
+    assert res["limited"] and not res["has_subtitles"]
+    asyncio.run(ys.get_subtitles("limited0001"))
+    assert len(calls) == 1  # kept for a few minutes, then asked again (not for 15)
+    t, cached = ys._sub_cache[("limited0001", None, None, ys._foreign_lyrics_mode)]
+    ys._sub_cache[("limited0001", None, None, ys._foreign_lyrics_mode)] = (t - ys._LIMITED_RETRY_S - 1, cached)
+    asyncio.run(ys.get_subtitles("limited0001"))
+    assert len(calls) == 2
