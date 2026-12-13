@@ -97,6 +97,20 @@ def remove_alignment_cache(video_id: str) -> None:
         _partial.pop((video_id, lang), None)
 
 
+def pick_device(torch: Any) -> str:
+    """Nvidia GPU ("cuda"), Apple Silicon GPU ("mps"), else the CPU.
+    KARAOKE_ALIGN_DEVICE=cpu|cuda|mps overrides it."""
+    forced = os.environ.get("KARAOKE_ALIGN_DEVICE", "").strip().lower()
+    if forced in ("cpu", "cuda", "mps"):
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def _load_model(lang: str = "th") -> tuple[Any, dict[str, int]]:
     global _device
     with _model_lock:
@@ -106,9 +120,9 @@ def _load_model(lang: str = "th") -> tuple[Any, dict[str, int]]:
                 from transformers import Wav2Vec2CTCTokenizer, Wav2Vec2ForCTC
 
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-            _device = "mps" if torch.backends.mps.is_available() else "cpu"
+            _device = pick_device(torch)
             model = Wav2Vec2ForCTC.from_pretrained(MODELS[lang]).eval()
-            if _device == "mps":
+            if _device != "cpu":  # half precision: same results, half the memory, faster
                 model = model.half()
             _models[lang] = model.to(_device)
             _vocabs[lang] = Wav2Vec2CTCTokenizer.from_pretrained(MODELS[lang]).get_vocab()

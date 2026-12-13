@@ -55,9 +55,39 @@ ln -sfn "$PWD/scripts/karaoke" ~/.local/bin/karaoke
 
 หลัง AI แยกเสียงร้องเสร็จ ระบบใช้โมเดลรู้จำเสียงพูดภาษาไทย (`airesearch/wav2vec2-large-xlsr-53-th`) ฟังเสียงร้อง แล้วหาว่าแต่ละบรรทัดของเนื้อเพลงถูกร้องตอนไหน รองรับ MV ที่ลำดับไม่ตรงกับไฟล์เนื้อเพลง (มีบทพูดคั่น ข้ามท่อน ร้องฮุกซ้ำ) และไฮไลท์ทีละตัวอักษรตามเสียงจริง
 - ครั้งแรกที่ใช้ระบบจะดาวน์โหลดโมเดลประมาณ 1.2–2.4 GB (ใน Docker เก็บไว้ใน volume `/app/.cache/huggingface`)
-- ใช้เวลาประมาณ 5–15 วินาทีต่อเพลงบน Apple Silicon (ช้ากว่าบน CPU) ผลเก็บไว้ที่ `.cache/{id}.ctc.npy`
+- ฟังไปพร้อมกับการแยกเสียง จึงเสร็จหลังแยกเสียงเสร็จเพียงไม่กี่วินาทีบน Apple Silicon หรือ Nvidia (บน CPU ช้ากว่าหลายเท่า) ผลเก็บไว้ที่ `.cache/{id}.ctc.npy`
 - ใช้ตรวจว่าเนื้อเพลงที่ค้นได้เป็นเพลงเดียวกับที่ร้องจริงด้วย ถ้าไม่ใช่จะไม่แสดง (เลือกเนื้อเพลงเองได้จากหน้า Control)
 - ปิดได้ด้วย `KARAOKE_LYRIC_ALIGN=0` (จะกลับไปใช้การจับจังหวะจากความดังเสียงร้อง)
+
+## เครื่องที่ใช้: Mac, Nvidia หรือ CPU อย่างเดียว
+
+ระบบเลือกตัวประมวลผลเองตอนเริ่ม ดูได้จาก log บรรทัด `[AI Vocal] separating vocals on ...` และ `[Lyric Align] ... on ...`
+
+| เครื่อง | แยกเสียงร้อง/ดนตรี | ฟังเสียงร้อง | ติดตั้งด้วย |
+|---|---|---|---|
+| Mac Apple Silicon | CoreML (GPU + Neural Engine) ทีละ 2 ช่วง | GPU (`mps`) | `requirements.txt` |
+| Nvidia (Linux / Windows) | CUDA ทีละ 2 ช่วง | GPU (`cuda`) | `requirements-nvidia.txt` |
+| CPU อย่างเดียว | CPU ทีละ 1 ช่วง | CPU | `requirements.txt` |
+
+**Nvidia:** ต้องมีไดรเวอร์ Nvidia รุ่น 525 ขึ้นไป ไม่ต้องลง CUDA Toolkit เพราะไลบรารี CUDA และ cuDNN มากับ pip ติดตั้งใน virtual environment ใหม่ (อย่าลงทับ `requirements.txt` เพราะ `onnxruntime` กับ `onnxruntime-gpu` ชนกัน):
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-nvidia.txt
+.venv/bin/python -c "import torch, onnxruntime as o; print(torch.cuda.is_available(), o.get_available_providers())"
+```
+
+บรรทัดสุดท้ายต้องได้ `True` และมี `CUDAExecutionProvider` ในรายการ บน Docker ใช้ (ต้องมี NVIDIA Container Toolkit):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build
+```
+
+**CPU อย่างเดียว:** ใช้ได้ทุกฟีเจอร์แต่ช้ากว่า การแยกเสียงบน CPU ช้ากว่า CoreML ราว 2.6 เท่า (วัดบน M4) เพลงยังเริ่มเล่นได้เร็วเพราะช่วงแรกสั้น แต่การเตรียมเพลงถัดไปในคิวนานขึ้น
+
+ปรับเองได้ด้วย `KARAOKE_AI_WORKERS` (จำนวนช่วงที่แยกเสียงพร้อมกัน 1–4) และ `KARAOKE_ALIGN_DEVICE=cpu|cuda|mps`
+
+**Windows:** สคริปต์ `scripts/karaoke` ใช้ได้เฉพาะ Mac/Linux บน Windows ให้สั่ง `.venv\Scripts\uvicorn app.main:app --host 0.0.0.0 --port 8000` เอง และต้องมี `ffmpeg` กับ `node` ใน `PATH`
 
 ## หน้าเว็บที่ใช้งาน
 - `/` — หน้าเลือกบทบาท แสดง URL วง LAN และ QR Code สำหรับขอเพลง

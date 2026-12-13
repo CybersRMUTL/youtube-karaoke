@@ -46,11 +46,14 @@ ReadyCallback = Callable[[str], Awaitable[None]]
 def _worker_count() -> int:
     """Chunks separated at the same time. On Apple Silicon two at once finish ~25% more
     audio per second than one (measured on an M4: 2 x 60 s in 14 s instead of 18 s);
-    the GPU/Neural Engine is shared, so more than two gains little. KARAOKE_AI_WORKERS."""
+    the GPU/Neural Engine is shared, so more than two gains little. An Nvidia GPU also
+    takes two. On CPU alone ONNX Runtime already uses every core for one chunk, so a
+    second one would only compete with it. KARAOKE_AI_WORKERS."""
+    default = 2 if _accelerator() != "cpu" else 1
     try:
-        n = int(os.environ.get("KARAOKE_AI_WORKERS", "") or 2)
+        n = int(os.environ.get("KARAOKE_AI_WORKERS", "") or default)
     except ValueError:
-        n = 2
+        n = default
     return max(1, min(n, 4))
 
 
@@ -273,22 +276,61 @@ def load_vocal_activity(video_id: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
+def _ort_providers() -> list[str]:
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return []
+    try:
+        return list(ort.get_available_providers())
+    except Exception:
+        return []
+
+
+def _accelerator() -> str:
+    """What separates the vocals: "coreml" (Apple Silicon), "cuda" (Nvidia) or "cpu".
+
+    CUDA needs onnxruntime-gpu (requirements-nvidia.txt); the plain onnxruntime package
+    only has the CPU (and on a Mac CoreML).
+    """
+    providers = _ort_providers()
+    if platform.system() == "Darwin" and "CoreMLExecutionProvider" in providers:
+        return "coreml"
+    if "CUDAExecutionProvider" in providers:
+        return "cuda"
+    return "cpu"
+
+
 def _onnx_providers() -> list[Any] | None:
     """CoreML in MLProgram format runs ~3x faster than CPU on Apple Silicon.
 
     (audio-separator's default CoreML setup uses the older NeuralNetwork format, which is
-    slower than plain CPU for this model.)
+    slower than plain CPU for this model.) On Nvidia the model runs with CUDA, falling
+    back to the CPU for anything CUDA can't run.
     """
-    try:
-        import onnxruntime as ort
-    except ImportError:
-        return None
-    if platform.system() == "Darwin" and "CoreMLExecutionProvider" in ort.get_available_providers():
+    acc = _accelerator()
+    if acc == "coreml":
         return [
             ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}),
             "CPUExecutionProvider",
         ]
+    if acc == "cuda":
+        _preload_cuda_libraries()
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
     return None
+
+
+def _preload_cuda_libraries() -> None:
+    """onnxruntime-gpu finds CUDA and cuDNN in the nvidia-* pip packages (installed with
+    its [cuda,cudnn] extras, or with PyTorch) only once they are loaded, so a machine
+    needs no separate CUDA toolkit."""
+    try:
+        import onnxruntime as ort
+
+        if hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()
+    except Exception as exc:  # the CPU fallback still works
+        print(f"[AI Vocal] could not load the CUDA libraries for onnxruntime: {exc}")
 
 
 def _get_separator(slot: int = 0):
@@ -318,6 +360,8 @@ def _get_separator(slot: int = 0):
         if providers:
             sep.onnx_execution_provider = providers
         sep.load_model(model_filename=MODEL_FILENAME)
+        if slot == 0:
+            print(f"[AI Vocal] separating vocals on {_accelerator()}, {_worker_count()} at a time")
         _separators[slot] = sep
         return sep
 

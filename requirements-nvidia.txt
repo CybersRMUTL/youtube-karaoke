@@ -1,0 +1,20 @@
+# For a machine with an Nvidia GPU (Linux or Windows, driver 525 or newer).
+# Install this instead of requirements.txt, in a fresh virtual environment:
+#   pip install -r requirements-nvidia.txt
+# The CUDA and cuDNN libraries come as pip packages, so no CUDA toolkit is needed.
+
+# PyTorch built with CUDA 12.6 (lyric listening). On Windows the plain PyPI wheel has no CUDA.
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+yt-dlp>=2025.1.1
+httpx>=0.27.0
+qrcode>=8.0
+# Vocal separation on the GPU: onnxruntime-gpu instead of onnxruntime.
+audio-separator[gpu]>=0.30.0
+onnxruntime-gpu[cuda,cudnn]>=1.20
+audioread>=3.0.0
+pytest>=8.0.0
+transformers>=4.40,<5

@@ -17,8 +17,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN python3 -m venv /opt/venv
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# requirements-nvidia.txt for an Nvidia GPU (docker-compose.nvidia.yml sets it).
+ARG REQUIREMENTS=requirements.txt
+COPY requirements.txt requirements-nvidia.txt ./
+RUN pip install --no-cache-dir -r ${REQUIREMENTS}
 
 COPY app ./app
 COPY static ./static

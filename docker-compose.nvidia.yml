@@ -1,0 +1,14 @@
+# Nvidia GPU: docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build
+# Needs the NVIDIA Container Toolkit on the host.
+services:
+  karaoke:
+    build:
+      args:
+        REQUIREMENTS: requirements-nvidia.txt
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
