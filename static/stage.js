@@ -1121,6 +1121,63 @@ async function applyState(st) {
 
 const SWEEP_LEAD_MS = 100;
 
+// The sweep runs along the text as it is laid out: a long line that wraps fills its first
+// row, then the second, instead of the same horizontal span of every row at once.
+let sweepRows = null; // [{l, t, r, b}] per visual row, relative to the line box
+let sweepRowsKey = "";
+
+function measureSweepRows() {
+  const key = `${lyricCurrentBase.textContent}|${lyricCurrentEl.clientWidth}`;
+  if (key === sweepRowsKey && sweepRows) return sweepRows;
+  const box = lyricCurrentEl.getBoundingClientRect();
+  const rows = [];
+  for (const rc of lyricCurrentBase.getClientRects()) {
+    if (rc.width < 1) continue;
+    const row = { l: rc.left - box.left, t: rc.top - box.top, r: rc.right - box.left, b: rc.bottom - box.top };
+    const last = rows[rows.length - 1];
+    // Fragments of one row (bidi runs, mixed fonts) join; a new row starts lower down.
+    if (last && Math.abs(row.t - last.t) < 2) {
+      last.l = Math.min(last.l, row.l);
+      last.r = Math.max(last.r, row.r);
+      last.b = Math.max(last.b, row.b);
+    } else {
+      rows.push(row);
+    }
+  }
+  sweepRows = rows;
+  sweepRowsKey = key;
+  return rows;
+}
+
+function setLyricSweep(progress) {
+  const rows = progress > 0 ? measureSweepRows() : [];
+  if (rows.length <= 1) {
+    lyricCurrentFill.style.clipPath = "";
+    lyricCurrentEl.style.setProperty("--sweep", `${(progress * 100).toFixed(2)}%`);
+    return;
+  }
+  const total = rows.reduce((sum, row) => sum + (row.r - row.l), 0);
+  let left = progress * total;
+  const parts = [];
+  rows.forEach((row, i) => {
+    const w = Math.min(row.r - row.l, Math.max(0, left));
+    left -= row.r - row.l;
+    if (w <= 0) return;
+    // Room above the first row and below the last for Thai marks and the glow; between
+    // rows the edge stays on the row, so the next row's marks aren't lit early.
+    const t = i === 0 ? row.t - 12 : row.t;
+    const b = i === rows.length - 1 ? row.b + 12 : row.b;
+    const x0 = row.l - 12;
+    parts.push(`M${x0.toFixed(1)} ${t.toFixed(1)}H${(row.l + w).toFixed(1)}V${b.toFixed(1)}H${x0.toFixed(1)}Z`);
+  });
+  lyricCurrentFill.style.clipPath = parts.length ? `path('${parts.join("")}')` : "inset(0 100% 0 0)";
+}
+
+const lyricSweepResize = new ResizeObserver(() => {
+  sweepRowsKey = "";
+});
+lyricSweepResize.observe(lyricCurrentEl);
+
 function computeLineSweepProgress(line, nowMs) {
   // Server-made curve [[ms, fraction], ...] that follows the singer (pauses on breaths).
   const sw = line.sweep;
@@ -1188,7 +1245,7 @@ function updateLyricsFrame() {
           lyricCurrentBase.textContent = line.text;
           lyricCurrentFill.textContent = line.text;
         }
-        lyricCurrentEl.style.setProperty("--sweep", `${(progress * 100).toFixed(2)}%`);
+        setLyricSweep(progress);
         lyricNextEl.textContent = nextLine ? nextLine.text : "";
         showSingers(line, nextLine);
         lyricsOverlay.hidden = false;
@@ -1198,7 +1255,7 @@ function updateLyricsFrame() {
         if (upcoming) {
           lyricCurrentBase.textContent = "♪ ... ♪";
           lyricCurrentFill.textContent = "♪ ... ♪";
-          lyricCurrentEl.style.setProperty("--sweep", "0%");
+          setLyricSweep(0);
           lyricNextEl.textContent = upcoming.text;
           showSingers(null, upcoming);
           lyricsOverlay.hidden = false;
