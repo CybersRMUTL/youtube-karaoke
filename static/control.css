@@ -492,6 +492,49 @@ button.is-popped {
   flex-shrink: 0;
 }
 
+.thumb-wrap {
+  position: relative;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.thumb-dur {
+  position: absolute;
+  inset-block-end: 2px;
+  inset-inline-end: 2px;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  font-size: 0.6rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.song-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-inline-size: 0;
+}
+
+.song-title-line .song-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.song-req {
+  flex: 0 0 auto; /* the title gives way first; long names stop at 40% */
+  max-inline-size: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
 .song-info {
   flex: 1 1 auto;
   min-inline-size: 0;

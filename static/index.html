@@ -81,27 +81,37 @@
       background: rgba(16, 185, 129, 0.14);
       color: #047857;
     }
-    .qr {
+    .visual {
+      margin-top: auto;
       align-self: center;
-      inline-size: min(100%, 190px);
+      inline-size: min(100%, 200px);
       aspect-ratio: 1;
-      padding: 0.5rem;
-      border-radius: 14px;
+      padding: 0.6rem;
+      border-radius: 16px;
       background: #fff;
       border: 1px solid var(--border);
     }
-    .qr img {
+    .visual svg,
+    .visual img {
       display: block;
       inline-size: 100%;
       block-size: 100%;
     }
-    .join-url {
+    .card-url {
       font-size: 0.85rem;
-      color: #047857;
       font-weight: 700;
       overflow-wrap: anywhere;
       text-align: center;
+      min-block-size: 1.3em;
     }
+    .card-url small {
+      display: block;
+      font-weight: 400;
+      color: var(--muted);
+    }
+    .stage-url { color: #0369a1; }
+    .control-url { color: var(--pink); }
+    .join-url { color: #047857; }
     .card h2 {
       margin: 0;
       font-size: 1.35rem;
@@ -111,20 +121,6 @@
       color: var(--muted);
       line-height: 1.5;
       font-size: 0.95rem;
-    }
-    .lan-box {
-      margin-top: 1.75rem;
-      padding: 1rem 1.25rem;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.85);
-      border: 1px solid var(--border);
-      font-size: 0.9rem;
-      color: var(--muted);
-    }
-    .lan-box code {
-      color: #be185d;
-      font-weight: 700;
-      overflow-wrap: anywhere;
     }
   </style>
 </head>
@@ -138,28 +134,78 @@
         <span class="tag">1. FRONTEND (STAGE)</span>
         <h2>หน้าจอเวที / โปรเจ็คเตอร์</h2>
         <p>สำหรับเครื่องที่ต่อภาพออกโปรเจ็คเตอร์และต่อเสียงออกเครื่องเสียง รองรับตัดเสียงร้อง ปรับคีย์ และเนื้อเพลงวิ่งแบบคาราโอเกะ</p>
+        <div class="visual">
+          <svg viewBox="0 0 200 200" role="img" aria-label="ภาพหน้าจอเวทีแสดงเนื้อเพลงคาราโอเกะ">
+            <rect x="14" y="22" width="172" height="112" rx="10" fill="#0b0d14"/>
+            <rect x="22" y="30" width="156" height="96" rx="6" fill="#1e1b3a"/>
+            <circle cx="150" cy="52" r="16" fill="#38bdf8" opacity="0.25"/>
+            <circle cx="46" cy="46" r="9" fill="#facc15" opacity="0.35"/>
+            <rect x="40" y="78" width="120" height="9" rx="4.5" fill="#ffffff" opacity="0.35"/>
+            <rect x="40" y="78" width="74" height="9" rx="4.5" fill="#ec4899"/>
+            <rect x="56" y="96" width="88" height="7" rx="3.5" fill="#ffffff" opacity="0.6"/>
+            <rect x="92" y="134" width="16" height="16" fill="#cbd5e1"/>
+            <rect x="66" y="150" width="68" height="7" rx="3.5" fill="#cbd5e1"/>
+            <rect x="20" y="146" width="28" height="40" rx="6" fill="#3b1d2e"/>
+            <circle cx="34" cy="160" r="6" fill="#ec4899"/>
+            <circle cx="34" cy="176" r="4" fill="#f9a8d4"/>
+            <rect x="152" y="146" width="28" height="40" rx="6" fill="#3b1d2e"/>
+            <circle cx="166" cy="160" r="6" fill="#ec4899"/>
+            <circle cx="166" cy="176" r="4" fill="#f9a8d4"/>
+            <rect x="94" y="164" width="12" height="20" rx="6" fill="#38bdf8"/>
+            <path d="M88 176a12 12 0 0 0 24 0M100 188v6" stroke="#be185d" stroke-width="3" fill="none" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <span class="card-url stage-url" id="stage-url">กำลังตรวจสอบ...</span>
       </a>
 
       <a class="card" href="/control">
         <span class="tag ctrl">2. BACKEND (CONTROLLER)</span>
         <h2>เครื่องควบคุม / จัดคิวเพลง</h2>
         <p>สำหรับค้นหาเพลง YouTube จัดคิวเพลง ตัด/เปิดเสียงร้อง เพิ่มลดคีย์ และควบคุมการเล่นแบบเรียลไทม์</p>
+        <div class="visual">
+          <svg viewBox="0 0 200 200" role="img" aria-label="ภาพแท็บเล็ตแสดงคิวเพลงและปุ่มควบคุม">
+            <rect x="28" y="12" width="144" height="176" rx="16" fill="#3b1d2e"/>
+            <rect x="36" y="22" width="128" height="156" rx="9" fill="#fff1f5"/>
+            <rect x="46" y="32" width="108" height="14" rx="7" fill="#ffffff" stroke="#f9a8d4"/>
+            <circle cx="56" cy="39" r="3.5" fill="none" stroke="#be185d" stroke-width="2"/>
+            <g>
+              <rect x="46" y="56" width="108" height="22" rx="6" fill="#ffffff"/>
+              <rect x="50" y="60" width="20" height="14" rx="3" fill="#38bdf8"/>
+              <rect x="76" y="61" width="52" height="5" rx="2.5" fill="#3b1d2e" opacity="0.7"/>
+              <rect x="76" y="69" width="34" height="4" rx="2" fill="#ec4899" opacity="0.6"/>
+              <circle cx="143" cy="67" r="6" fill="#ec4899"/>
+              <path d="M141 64v6l5-3z" fill="#fff"/>
+            </g>
+            <g>
+              <rect x="46" y="82" width="108" height="22" rx="6" fill="#ffffff"/>
+              <rect x="50" y="86" width="20" height="14" rx="3" fill="#a78bfa"/>
+              <rect x="76" y="87" width="44" height="5" rx="2.5" fill="#3b1d2e" opacity="0.7"/>
+              <rect x="76" y="95" width="28" height="4" rx="2" fill="#ec4899" opacity="0.6"/>
+            </g>
+            <g>
+              <rect x="46" y="108" width="108" height="22" rx="6" fill="#ffffff"/>
+              <rect x="50" y="112" width="20" height="14" rx="3" fill="#34d399"/>
+              <rect x="76" y="113" width="56" height="5" rx="2.5" fill="#3b1d2e" opacity="0.7"/>
+              <rect x="76" y="121" width="22" height="4" rx="2" fill="#ec4899" opacity="0.6"/>
+            </g>
+            <rect x="46" y="142" width="108" height="5" rx="2.5" fill="#f9a8d4"/>
+            <circle cx="96" cy="144.5" r="6" fill="#be185d"/>
+            <rect x="46" y="158" width="50" height="12" rx="6" fill="#ec4899"/>
+            <rect x="104" y="158" width="50" height="12" rx="6" fill="#ffffff" stroke="#f9a8d4"/>
+          </svg>
+        </div>
+        <span class="card-url control-url" id="lan-control-url">กำลังตรวจสอบ...</span>
       </a>
 
       <a class="card" href="/join">
         <span class="tag join">3. ระบบขอเพลง (GUEST)</span>
         <h2>สแกนเพื่อขอเพลง</h2>
         <p>เพื่อนสแกน QR ด้วยมือถือใน Wi-Fi เดียวกัน แล้วค้นหาเพลงและเพิ่มเข้าคิวพร้อมชื่อผู้ร้องได้เลย ไม่ต้องใช้ PIN</p>
-        <div class="qr">
-          <img src="/api/qr.svg?target=join" alt="QR Code สำหรับเปิดหน้าขอเพลง" width="190" height="190">
+        <div class="visual">
+          <img src="/api/qr.svg?target=join" alt="QR Code สำหรับเปิดหน้าขอเพลง" width="200" height="200">
         </div>
-        <span class="join-url" id="lan-join-url">กำลังตรวจสอบ...</span>
+        <span class="card-url join-url" id="lan-join-url">กำลังตรวจสอบ...</span>
       </a>
-    </div>
-
-    <div class="lan-box">
-      เปิดหน้าควบคุมจากมือถือ/แท็บเล็ตใน Wi-Fi เดียวกันได้ที่:
-      <code id="lan-control-url">กำลังตรวจสอบ...</code>
     </div>
   </main>
 
@@ -167,10 +213,12 @@
     fetch("/api/network-info")
       .then((r) => r.json())
       .then((d) => {
+        document.getElementById("stage-url").textContent = d.stage_url;
         document.getElementById("lan-control-url").textContent = d.control_url;
         document.getElementById("lan-join-url").textContent = d.join_url;
       })
       .catch(() => {
+        document.getElementById("stage-url").textContent = location.origin + "/stage";
         document.getElementById("lan-control-url").textContent = location.origin + "/control";
         document.getElementById("lan-join-url").textContent = location.origin + "/join";
       });

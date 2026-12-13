@@ -380,6 +380,32 @@ function buildSongRow(
   const title = document.createElement("div");
   title.className = "song-title";
   title.textContent = `${titlePrefix}${song.title}`;
+  title.title = `${song.title}\n${song.channel} • ${song.duration_text}`;
+
+  // Queue rows are tight: who asked for the song sits at the end of the title line and
+  // the length on the thumbnail, so neither hides behind the row's buttons.
+  let titleLine = title;
+  let thumb = img;
+  if (showRequester) {
+    const who = song.requested_by || "Host";
+    const req = document.createElement("span");
+    req.className = "song-req";
+    req.textContent = `🎤 ${who}`;
+    req.title = `ขอโดย ${who}`;
+    titleLine = document.createElement("div");
+    titleLine.className = "song-title-line";
+    titleLine.append(title, req);
+
+    thumb = document.createElement("div");
+    thumb.className = "thumb-wrap";
+    thumb.appendChild(img);
+    if (song.duration_text && song.duration_text !== "--:--") {
+      const dur = document.createElement("span");
+      dur.className = "thumb-dur";
+      dur.textContent = song.duration_text;
+      thumb.appendChild(dur);
+    }
+  }
 
   const meta = document.createElement("div");
   meta.className = "song-meta";
@@ -406,17 +432,12 @@ function buildSongRow(
   const sb = showRequester ? subtitleBadge(song) : lyricsBadge ? searchLyricsBadge(song) : null;
   if (sb) meta.appendChild(sb);
 
-  if (showRequester) {
-    const reqBadge = document.createElement("span");
-    reqBadge.className = "badge req";
-    reqBadge.textContent = `โดย ${song.requested_by || "Host"}`;
-    meta.appendChild(reqBadge);
+  if (!showRequester) {
+    const subText = document.createElement("span");
+    subText.className = "song-subtext";
+    subText.textContent = `${song.channel} • ${song.duration_text}`;
+    meta.appendChild(subText);
   }
-
-  const subText = document.createElement("span");
-  subText.className = "song-subtext";
-  subText.textContent = `${song.channel} • ${song.duration_text}`;
-  meta.appendChild(subText);
 
   const actionBox = document.createElement("div");
   actionBox.className = "row-actions";
@@ -426,9 +447,9 @@ function buildSongRow(
   bottom.className = "song-bottom";
   bottom.append(meta, actionBox);
 
-  info.append(title, bottom);
+  info.append(titleLine, bottom);
 
-  li.append(img, info);
+  li.append(thumb, info);
   return li;
 }
 
