@@ -1248,6 +1248,91 @@ async def api_tls_renew(payload: TlsRenewPayload) -> dict[str, Any]:
     return st
 
 
+@app.get("/api/system/cache", dependencies=[Depends(require_host)])
+async def api_cache_status() -> dict[str, Any]:
+    """The song cache: its limit, what it uses, the disk's free space, and every song in it
+    (title, size, picture height, when played) for Control > ตั้งค่า > ระบบ."""
+    import shutil as _shutil
+
+    from app import youtube_service as ys
+
+    files = await asyncio.to_thread(ys.cached_song_files)
+    limit_gb, limit_from = ys.cache_limit_gb()
+    current = (state.current_song or {}).get("video_id")
+    queued = set(state.room_video_ids())
+    songs = []
+    for vid, f in files.items():
+        info = library.get(vid) or {}
+        songs.append(
+            {
+                "video_id": vid,
+                "title": info.get("title") or "",
+                "channel": info.get("channel") or "",
+                "duration_text": info.get("duration_text") or "",
+                "thumbnail": info.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/default.jpg",
+                "bytes": f["bytes"],
+                "video_bytes": f["video_bytes"],
+                "has_video": f["has_video"],
+                "has_ai": f["has_ai"],
+                "height": f["height"],
+                "last_played": info.get("last_played") or 0,
+                "plays": int(info.get("plays") or 0),
+                "used": f["used"],
+                "playing": vid == current,
+                "queued": vid in queued and vid != current,
+                "in_playlist": vid in _playlist_songs,
+            }
+        )
+    songs.sort(key=lambda x: x["bytes"], reverse=True)
+    try:
+        disk = _shutil.disk_usage(ys.CACHE_DIR)
+        free, disk_total = disk.free, disk.total
+    except OSError:
+        free = disk_total = 0
+    return {
+        "limit_gb": limit_gb,
+        "limit_from": limit_from,
+        "min_gb": ys.CACHE_GB_MIN,
+        "max_gb": ys.CACHE_GB_MAX,
+        "used_bytes": sum(x["bytes"] for x in songs),
+        "disk_free_bytes": free,
+        "disk_total_bytes": disk_total,
+        "songs": songs,
+    }
+
+
+class CacheLimitPayload(BaseModel):
+    gb: float = Field(..., ge=1, le=4000)
+
+
+@app.post("/api/system/cache/limit", dependencies=[Depends(require_host)])
+async def api_cache_limit(payload: CacheLimitPayload) -> dict[str, Any]:
+    """Set how much disk the song cache may use; a smaller limit frees space now
+    (songs playing, queued or in a playlist are kept)."""
+    from app import youtube_service as ys
+
+    removed = await asyncio.to_thread(ys.set_cache_limit_gb, payload.gb)
+    print(f"[Cache] limit set to {payload.gb:g} GB; removed {len(removed)} song(s)", flush=True)
+    return {"limit_gb": ys.cache_limit_gb()[0], "removed": removed}
+
+
+@app.delete("/api/system/cache/{video_id}", dependencies=[Depends(require_host)])
+async def api_cache_delete(video_id: str) -> dict[str, Any]:
+    """Delete one song's files (video, separated vocals, lyric timing). Not the song
+    playing now. It stays in history and downloads again if played."""
+    from app import youtube_service as ys
+
+    try:
+        ys.validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if (state.current_song or {}).get("video_id") == video_id:
+        raise HTTPException(status_code=409, detail="เพลงนี้กำลังเล่นอยู่")
+    freed = await asyncio.to_thread(ys.delete_cached_song, video_id)
+    print(f"[Cache] deleted {video_id} ({freed / 1024**2:.0f} MB)", flush=True)
+    return {"freed_bytes": freed}
+
+
 @app.get("/api/library", dependencies=[Depends(require_host)])
 async def api_library() -> dict[str, Any]:
     """Songs played before that are still downloaded: they start at once."""

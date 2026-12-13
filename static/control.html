@@ -398,6 +398,21 @@
               </div>
               <button type="button" class="btn-secondary set-control" id="btn-tls-new-ca">สร้าง CA ใหม่</button>
             </div>
+            <div class="setting-row" id="cache-row">
+              <div class="setting-info">
+                <label for="cache-limit-input">พื้นที่เก็บเพลง (GB)</label>
+                <span class="setting-sub" id="cache-status" role="status" aria-live="polite">กำลังตรวจ…</span>
+                <div class="cache-meter" aria-hidden="true"><span id="cache-meter-fill"></span></div>
+              </div>
+              <input type="number" class="set-control cache-limit-input" id="cache-limit-input" min="1" max="4000" step="1" inputmode="numeric">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>เพลงที่เก็บไว้ในเครื่อง</span>
+                <span class="setting-sub">ดูชื่อเพลง ขนาด ความคมชัด และลบทีละเพลง</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-open-cache">จัดการเพลง…</button>
+            </div>
           </div>
         </section>
       </div>
@@ -596,6 +611,30 @@
         <button type="submit" class="btn-primary">+ สร้างและเพิ่ม</button>
       </form>
       <ul class="picker-list" id="picker-playlist-list"></ul>
+    </div>
+  </dialog>
+
+  <dialog id="cache-dialog" class="settings-dialog cache-dialog" closedby="any" aria-labelledby="cache-dialog-title">
+    <div class="dialog-header">
+      <h2 id="cache-dialog-title">💾 เพลงที่เก็บไว้ในเครื่อง</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่าง">✕ ปิด</button>
+      </form>
+    </div>
+    <div class="picker-body">
+      <div class="picker-song-name" id="cache-summary" role="status" aria-live="polite">กำลังโหลด…</div>
+      <div class="cache-tools">
+        <label class="visually-hidden" for="cache-filter">ค้นหาเพลงที่เก็บไว้</label>
+        <input type="search" id="cache-filter" class="list-filter" placeholder="🔎 ค้นหาชื่อเพลง / ศิลปิน..." autocomplete="off">
+        <label class="visually-hidden" for="cache-sort">เรียงตาม</label>
+        <select id="cache-sort">
+          <option value="size">ใหญ่สุดก่อน</option>
+          <option value="old">ไม่ได้เล่นนานสุดก่อน</option>
+          <option value="recent">เล่นล่าสุดก่อน</option>
+          <option value="name">ชื่อเพลง</option>
+        </select>
+      </div>
+      <ul class="picker-list" id="cache-list"></ul>
     </div>
   </dialog>
 

@@ -10,6 +10,7 @@ const btnToggleQr = document.getElementById("btn-toggle-qr");
 const cornerQr = document.getElementById("corner-qr");
 const idleQrFrame = document.getElementById("idle-qr-frame");
 const btnFullscreen = document.getElementById("btn-fullscreen");
+const stageRoot = document.getElementById("stage-root");
 
 const nowPlayingPill = document.getElementById("now-playing-pill");
 const hudSongTitle = document.getElementById("hud-song-title");
@@ -18,7 +19,6 @@ const hudModeTag = document.getElementById("hud-mode-tag");
 const hudNextPill = document.getElementById("hud-next-pill");
 const hudNextTitle = document.getElementById("hud-next-title");
 const hudNextRequester = document.getElementById("hud-next-requester");
-const hudVocalPill = document.getElementById("hud-vocal-pill");
 const hudKeyPill = document.getElementById("hud-key-pill");
 const stageToast = document.getElementById("stage-toast");
 const transitionOverlay = document.getElementById("transition-overlay");
@@ -537,14 +537,12 @@ function applyAudioFx(fx, announce = true) {
   const prev = lastAudioFx;
   lastAudioFx = { ...fx };
 
-  hudVocalPill.textContent = fx.vocal_cut
-    ? (fx.guide_vocal ? "เสียงร้อง: ไกด์เบาๆ" : "เสียงร้อง: ตัดเสียงร้อง")
-    : "เสียงร้อง: เปิด";
-  hudVocalPill.classList.toggle("active", Boolean(fx.vocal_cut));
-
+  // Top right shows only what the singer needs: the key, when it isn't the original.
+  // Vocal cut / guide changes still show as a toast.
   const keyLabel = fx.pitch_semitones > 0 ? `+${fx.pitch_semitones}` : `${fx.pitch_semitones}`;
   hudKeyPill.textContent = `Key: ${keyLabel}`;
   hudKeyPill.classList.toggle("active", fx.pitch_semitones !== 0);
+  hudKeyPill.hidden = !fx.pitch_semitones;
 
   if (announce) {
     if (fx.vocal_cut && prev.guide_vocal !== fx.guide_vocal && prev.vocal_cut === fx.vocal_cut) {
@@ -1470,6 +1468,14 @@ btnToggleQr.addEventListener("click", () => {
 });
 
 btnFullscreen.addEventListener("click", toggleFullscreen);
+
+// Operator buttons appear while the mouse moves, and hide 3 s after it stops.
+let pointerTimer = null;
+document.addEventListener("pointermove", () => {
+  stageRoot.classList.add("pointer-active");
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => stageRoot.classList.remove("pointer-active"), 3000);
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "f" || e.key === "F") {

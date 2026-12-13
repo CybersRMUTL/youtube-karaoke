@@ -65,6 +65,11 @@ class Library:
             songs[vid] = entry
             self._save()
 
+    def get(self, video_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            e = self._load().get(video_id)
+            return dict(e) if e else None
+
     def cached_songs(self, is_cached: Callable[[str], bool]) -> list[dict[str, Any]]:
         """Played songs still in the download cache, last played first."""
         with self._lock:

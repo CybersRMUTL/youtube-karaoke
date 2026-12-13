@@ -58,15 +58,39 @@ _sub_cache: dict[tuple[str, str | None, int | None], tuple[float, dict[str, Any]
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
 
 
-def _cache_limit_bytes() -> int:
-    """Disk space the song cache may use (video, separated stems, lyric timing). A song
+CACHE_GB_DEFAULT = 20.0
+CACHE_GB_MIN = 1.0
+CACHE_GB_MAX = 4000.0
+
+
+def cache_limit_gb() -> tuple[float, str]:
+    """Disk space the song cache may use, in GB, and where that comes from: "settings"
+    (set in Control > ตั้งค่า > ระบบ), "env" (KARAOKE_CACHE_GB) or "default". A song
     takes ~50 MB at 360p, ~150 MB at 1080p and ~400 MB at 4K, so the default 20 GB keeps
-    ~130 songs at 1080p or ~50 at 4K. KARAOKE_CACHE_GB overrides."""
+    ~130 songs at 1080p or ~50 at 4K."""
+    saved = _read_settings().get("cache_gb")
+    if isinstance(saved, (int, float)) and CACHE_GB_MIN <= saved <= CACHE_GB_MAX:
+        return float(saved), "settings"
     try:
-        gb = float(os.environ.get("KARAOKE_CACHE_GB", "") or 20)
+        env = float(os.environ.get("KARAOKE_CACHE_GB", "") or 0)
     except ValueError:
-        gb = 20.0
-    return int(max(gb, 0.5) * 1024**3)
+        env = 0
+    if env > 0:
+        return max(env, 0.5), "env"
+    return CACHE_GB_DEFAULT, "default"
+
+
+def _cache_limit_bytes() -> int:
+    return int(cache_limit_gb()[0] * 1024**3)
+
+
+def set_cache_limit_gb(gb: float) -> list[str]:
+    """Save a new limit; a smaller one frees space at once. Returns songs removed."""
+    gb = float(gb)
+    if not (CACHE_GB_MIN <= gb <= CACHE_GB_MAX):
+        raise ValueError(f"cache size must be {CACHE_GB_MIN:g}-{CACHE_GB_MAX:g} GB")
+    _save_setting("cache_gb", round(gb, 1))
+    return prune_cache()
 
 
 _download_locks: dict[str, asyncio.Lock] = {}
@@ -695,6 +719,58 @@ def _song_cache_bytes(video_id: str) -> int:
     return total
 
 
+def cached_song_files() -> dict[str, dict[str, Any]]:
+    """Every song with files in the cache (a video, or only what was made from it):
+    video_id -> bytes (all its files), video_bytes, has_video, has_ai, height, used
+    (when the video was last played or downloaded, epoch s)."""
+    out: dict[str, dict[str, Any]] = {}
+    for p in CACHE_DIR.iterdir():
+        vid = p.name[:11]
+        if len(p.name) < 12 or p.name[11] != "." or not VIDEO_ID_RE.match(vid):
+            continue
+        e = out.setdefault(
+            vid, {"bytes": 0, "video_bytes": 0, "has_video": False, "has_ai": False, "height": None, "used": 0}
+        )
+        try:
+            if p.is_file():
+                size = p.stat().st_size
+                e["bytes"] += size
+                if p.suffix == ".mp4":
+                    e["video_bytes"] = size
+                    e["has_video"] = size > 0
+                    e["used"] = p.stat().st_mtime
+            elif p.is_dir():
+                e["bytes"] += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+                if p.suffix == ".ai":
+                    e["has_ai"] = True
+        except OSError:
+            continue
+    for vid, e in out.items():
+        try:
+            e["height"] = json.loads(_video_sidecar(vid).read_text()).get("height")
+        except (OSError, ValueError, AttributeError):
+            pass
+    return out
+
+
+def delete_cached_song(video_id: str) -> int:
+    """Remove a song's video and everything made from it. Returns bytes freed."""
+    validate_video_id(video_id)
+    from app.ai_vocal_service import remove_ai_cache
+
+    freed = _song_cache_bytes(video_id)
+    (CACHE_DIR / f"{video_id}.mp4").unlink(missing_ok=True)
+    _video_sidecar(video_id).unlink(missing_ok=True)
+    remove_ai_cache(video_id)
+    for p in CACHE_DIR.glob(f"{video_id}.*"):  # anything else made for it
+        if p.is_file():
+            p.unlink(missing_ok=True)
+        elif p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+    _info_cache.pop(video_id, None)
+    return freed
+
+
 def prune_cache(keep_also: set[str] | None = None) -> list[str]:
     """Free space when the cache is over its limit: remove the songs played longest ago,
     but never one that is playing, queued or in a playlist (it would have to download,
@@ -722,7 +798,7 @@ def prune_cache(keep_also: set[str] | None = None) -> list[str]:
     if total > limit:
         print(
             f"[Cache] {total / 1024**3:.1f} GB in use, over the {limit / 1024**3:.1f} GB limit, "
-            "but every remaining song is queued or in a playlist (raise KARAOKE_CACHE_GB)",
+            "but every remaining song is queued or in a playlist (raise it in Control > ตั้งค่า > ระบบ)",
             flush=True,
         )
     return removed

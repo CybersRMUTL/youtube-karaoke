@@ -1648,6 +1648,97 @@ input[type="range"] {
   inline-size: min(92vw, 460px);
 }
 
+/* Song cache: limit, usage and the songs in it */
+.cache-limit-input {
+  padding: 0.4rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.86rem;
+  text-align: end;
+}
+.cache-meter {
+  block-size: 6px;
+  margin-block-start: 0.3rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.cache-meter span {
+  display: block;
+  block-size: 100%;
+  inline-size: 0;
+  background: var(--accent-strong);
+  border-radius: inherit;
+  transition: inline-size 0.3s ease;
+}
+.cache-meter.full span { background: #d97706; }
+#cache-status.warn { color: #b45309; }
+
+.cache-dialog {
+  inline-size: min(94vw, 680px);
+}
+.cache-tools {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.cache-tools .list-filter { margin: 0; flex: 1 1 auto; }
+.cache-tools select {
+  padding: 0.45rem 0.6rem;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.82rem;
+}
+.cache-item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.cache-item .song-thumb { inline-size: 64px; block-size: 40px; }
+.cache-item-text { min-inline-size: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.cache-item-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cache-item-meta { font-size: 0.74rem; color: var(--muted); }
+.cache-item-badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.cache-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.cache-badge.live { background: #dcfce7; color: #166534; }
+.cache-item-size {
+  font-weight: 700;
+  font-size: 0.86rem;
+  white-space: nowrap;
+  text-align: end;
+}
+.cache-item .btn-del {
+  min-block-size: 32px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8rem;
+}
+@media (max-width: 520px) {
+  .cache-item { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .cache-item-size { grid-column: 2; text-align: start; }
+}
+
 .picker-body {
   padding: 1rem 1.25rem;
   display: flex;

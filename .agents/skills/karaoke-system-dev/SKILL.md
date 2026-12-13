@@ -136,6 +136,8 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Settings dialog: cards for sound, EQ, picture, subtitles, lyrics search, ระบบ (yt-dlp version, update button, dot on ⚙ when old or waiting for restart). Rows are label left, control right in an equal-width column; one column on phones.
 - Crowd SFX (`static/crowd-sfx.js` + worker): applause synthesised per press as a few hundred clappers in hall reverb; whistle, roar, scream, ovation buttons with on-screen captions.
 - Guide vocal defaults to 50%.
+- **Song cache admin** (ตั้งค่า > ระบบ, since 2026-12-13): `cache_limit_gb()` = `cache_gb` in settings.json (1–4000) > `KARAOKE_CACHE_GB` > 20; `set_cache_limit_gb` saves then `prune_cache()` (protected: playing, queue, playlists). `GET /api/system/cache` lists every 11-char id with files (`cached_song_files`: bytes, video_bytes, has_video, has_ai, height from `.video.json`, mp4 mtime) joined with library title/plays/last_played and playing/queued/in_playlist flags; `POST /api/system/cache/limit {gb}`; `DELETE /api/system/cache/{id}` (`delete_cached_song`, 409 for the playing song). Control: GB box (confirm when below usage), usage bar, "จัดการเพลง…" dialog with search, sort (size / oldest / recent / name), per-song delete. Tests in `tests/test_cache_admin.py` use a tmp CACHE_DIR.
+- **Stage layout** (since 2026-12-13): lyrics band spans the full width down to the bottom edge (min 18vh, 90% opaque, blur 14px) to cover subtitles burned into videos. QR sits top right; HUD shows only `Key` when not 0 (vocal mode changes are toasts); "QR ขอเพลง"/"เต็มจอ" buttons show only while the mouse moves (`.pointer-active`, 3 s).
 - Search box (Control and Join) takes a pasted YouTube link: `video_id_from_link` reads the id locally (exact host match: youtube.com, www., m., music., youtube-nocookie, youtu.be; watch?v=, shorts/, embed/, live/); title/channel from YouTube oEmbed via httpx, picture from i.ytimg.com, no yt-dlp call; result has `from_link: true` and duration 0 (row hides the empty length). Playlist links (`playlist?list=`) are not taken.
 - Search results are kept 10 minutes per (lowercased, space-squeezed query, mode), max 200, in `_search_cache`; empty results are not kept (may be YouTube refusing). Cached answers carry `cached: true`.
 - Home page (`static/index.html`): three balanced cards, each ending with its link on the main address; card 3 is the guest `/join` QR. One note row below: Chrome recommended (always), plus the Stage cert download and install steps (only when HTTPS is on).
@@ -177,7 +179,7 @@ Then two loudness-based passes, both needing a finished AI separation:
 - Do not put `title=` on toggle buttons: it replaced their accessible name.
 
 ## 3. Verification Checklist
-1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 134 tests as of 2026-12-13):
+1. Run Python tests (note: `tests/test_api.py` mocks `prefetch_media` and `trigger_ai_separation` so tests never block on network/ONNX downloads; 141 tests as of 2026-12-13):
    ```bash
    .venv/bin/pytest -q
    ```

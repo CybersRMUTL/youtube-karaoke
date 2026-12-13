@@ -158,11 +158,13 @@ btnOpenSettings?.addEventListener("click", () => {
   settingsDialog.showModal();
   loadYtdlpStatus();
   loadTlsStatus();
+  loadCacheStatus();
 });
 btnOpenSettingsMob?.addEventListener("click", () => {
   settingsDialog.showModal();
   loadYtdlpStatus();
   loadTlsStatus();
+  loadCacheStatus();
 });
 btnOpenSfx?.addEventListener("click", () => sfxDialog.showModal());
 btnOpenSfxMob?.addEventListener("click", () => sfxDialog.showModal());
@@ -1379,6 +1381,209 @@ async function renewTls(newCa) {
 }
 
 document.getElementById("btn-tls-renew")?.addEventListener("click", () => renewTls(false));
+
+// ---------------- Song cache (ตั้งค่า > ระบบ) ----------------
+let cacheData = null;
+
+function fmtBytes(n) {
+  if (!n) return "0 MB";
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(n >= 100 * 1024 ** 3 ? 0 : 1)} GB`;
+  return `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
+}
+
+function fmtWhen(epochS) {
+  if (!epochS) return "";
+  const days = Math.floor((Date.now() / 1000 - epochS) / 86400);
+  if (days <= 0) return "วันนี้";
+  if (days === 1) return "เมื่อวาน";
+  if (days < 30) return `${days} วันก่อน`;
+  return new Date(epochS * 1000).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
+}
+
+function renderCacheStatus(d, note = "") {
+  const status = document.getElementById("cache-status");
+  const input = document.getElementById("cache-limit-input");
+  const fill = document.getElementById("cache-meter-fill");
+  if (!status) return;
+  if (!d) {
+    status.textContent = note || "ตรวจพื้นที่ไม่สำเร็จ";
+    return;
+  }
+  const limitBytes = d.limit_gb * 1024 ** 3;
+  const share = Math.min(1, d.used_bytes / limitBytes);
+  const nVideo = d.songs.filter((s) => s.has_video).length;
+  status.textContent =
+    `ใช้ ${fmtBytes(d.used_bytes)} จาก ${d.limit_gb} GB · ${nVideo} เพลง` +
+    (d.disk_free_bytes ? ` · ดิสก์ว่าง ${fmtBytes(d.disk_free_bytes)}` : "") +
+    (d.limit_from === "env" ? " · ตั้งจาก KARAOKE_CACHE_GB" : "");
+  if (note) status.textContent = `${note} · ${status.textContent}`;
+  status.classList.toggle("warn", share >= 0.95);
+  fill.style.inlineSize = `${Math.round(share * 100)}%`;
+  fill.parentElement.classList.toggle("full", share >= 0.95);
+  if (document.activeElement !== input) input.value = String(d.limit_gb);
+  input.min = String(d.min_gb);
+  input.max = String(d.max_gb);
+}
+
+async function loadCacheStatus(note = "") {
+  try {
+    const resp = await fetch("/api/system/cache");
+    cacheData = resp.ok ? await resp.json() : null;
+  } catch {
+    cacheData = null;
+  }
+  renderCacheStatus(cacheData, note);
+  if (document.getElementById("cache-dialog")?.open) renderCacheList();
+  return cacheData;
+}
+
+document.getElementById("cache-limit-input")?.addEventListener("change", async (e) => {
+  const gb = Number(e.target.value);
+  const min = Number(e.target.min) || 1;
+  const max = Number(e.target.max) || 4000;
+  if (!Number.isFinite(gb) || gb < min || gb > max) {
+    renderCacheStatus(cacheData, `ใส่ได้ ${min}–${max} GB`);
+    return;
+  }
+  const usedGb = (cacheData?.used_bytes || 0) / 1024 ** 3;
+  if (gb < usedGb && !window.confirm(
+    `ตอนนี้ใช้อยู่ ${usedGb.toFixed(1)} GB ตั้งเป็น ${gb} GB จะลบเพลงที่ไม่ได้เล่นนานที่สุดออกจนพอ\n(เพลงที่กำลังเล่น อยู่ในคิว หรืออยู่ในเพลย์ลิสต์ จะไม่ถูกลบ)`
+  )) {
+    e.target.value = String(cacheData?.limit_gb ?? "");
+    return;
+  }
+  let data = null;
+  try {
+    const resp = await fetch("/api/system/cache/limit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gb }),
+    });
+    data = resp.ok ? await resp.json() : null;
+  } catch {
+    data = null;
+  }
+  const note = data
+    ? `✓ บันทึกแล้ว${data.removed?.length ? ` ลบ ${data.removed.length} เพลง` : ""}`
+    : "บันทึกไม่สำเร็จ";
+  loadCacheStatus(note);
+});
+
+function cacheSongTitle(s) {
+  return s.title || `(ไม่ทราบชื่อ) ${s.video_id}`;
+}
+
+function renderCacheList() {
+  const list = document.getElementById("cache-list");
+  const summary = document.getElementById("cache-summary");
+  if (!list || !cacheData) return;
+  const q = (document.getElementById("cache-filter").value || "").trim().toLowerCase();
+  const sort = document.getElementById("cache-sort").value;
+  let songs = cacheData.songs.slice();
+  if (q) {
+    const words = q.split(/\s+/);
+    songs = songs.filter((s) => {
+      const hay = `${s.title} ${s.channel} ${s.video_id}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }
+  const when = (s) => s.last_played || s.used || 0;
+  if (sort === "size") songs.sort((a, b) => b.bytes - a.bytes);
+  else if (sort === "old") songs.sort((a, b) => when(a) - when(b));
+  else if (sort === "recent") songs.sort((a, b) => when(b) - when(a));
+  else songs.sort((a, b) => cacheSongTitle(a).localeCompare(cacheSongTitle(b), "th"));
+
+  summary.textContent =
+    `ใช้ ${fmtBytes(cacheData.used_bytes)} จาก ${cacheData.limit_gb} GB · ${cacheData.songs.length} รายการ` +
+    (q ? ` · พบ ${songs.length}` : "") +
+    " · เพลงที่ลบจะหายจากแท็บเคยเล่น ถ้าขอเพลงนั้นอีกจะดาวน์โหลดใหม่";
+  list.innerHTML = "";
+  if (!songs.length) {
+    const li = document.createElement("li");
+    li.className = "picker-row";
+    li.textContent = q ? "ไม่พบเพลงที่ค้นหา" : "ยังไม่มีเพลงที่เก็บไว้";
+    list.appendChild(li);
+    return;
+  }
+  for (const s of songs) {
+    const li = document.createElement("li");
+    li.className = "cache-item";
+    const img = document.createElement("img");
+    img.className = "song-thumb";
+    img.src = s.thumbnail;
+    img.alt = "";
+    img.loading = "lazy";
+    const text = document.createElement("div");
+    text.className = "cache-item-text";
+    const title = document.createElement("span");
+    title.className = "cache-item-title";
+    title.textContent = cacheSongTitle(s);
+    title.title = cacheSongTitle(s);
+    const meta = document.createElement("span");
+    meta.className = "cache-item-meta";
+    const bits = [];
+    if (s.channel) bits.push(s.channel);
+    if (s.duration_text && s.duration_text !== "--:--") bits.push(s.duration_text);
+    if (s.height) bits.push(`${s.height}p`);
+    if (s.has_ai) bits.push("แยกเสียงร้องแล้ว");
+    if (!s.has_video) bits.push("ไม่มีวิดีโอ (ไฟล์ค้าง)");
+    if (s.plays) bits.push(`เล่น ${s.plays} ครั้ง`);
+    if (when(s)) bits.push(`ล่าสุด ${fmtWhen(when(s))}`);
+    meta.textContent = bits.join(" · ");
+    const badges = document.createElement("div");
+    badges.className = "cache-item-badges";
+    const badge = (label, cls = "") => {
+      const b = document.createElement("span");
+      b.className = `cache-badge ${cls}`.trim();
+      b.textContent = label;
+      badges.appendChild(b);
+    };
+    if (s.playing) badge("กำลังเล่น", "live");
+    if (s.queued) badge("อยู่ในคิว");
+    if (s.in_playlist) badge("อยู่ในเพลย์ลิสต์");
+    text.append(title, meta);
+    if (badges.childElementCount) text.appendChild(badges);
+    const size = document.createElement("span");
+    size.className = "cache-item-size";
+    size.textContent = fmtBytes(s.bytes);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-secondary btn-del";
+    del.textContent = "ลบ";
+    del.disabled = s.playing;
+    del.title = s.playing ? "เพลงนี้กำลังเล่นอยู่" : "ลบวิดีโอ เสียงที่แยกแล้ว และเวลาเนื้อเพลงของเพลงนี้";
+    del.addEventListener("click", () => deleteCachedSong(s, del));
+    li.append(img, text, size, del);
+    list.appendChild(li);
+  }
+}
+
+async function deleteCachedSong(s, btn) {
+  const extra = s.queued || s.in_playlist
+    ? `\n\nเพลงนี้${s.queued ? "อยู่ในคิว" : "อยู่ในเพลย์ลิสต์"} ถ้าจะเล่นต้องดาวน์โหลด แยกเสียง และจับเวลาเนื้อเพลงใหม่`
+    : "";
+  if (!window.confirm(`ลบ "${cacheSongTitle(s)}" (${fmtBytes(s.bytes)}) ออกจากเครื่อง?${extra}`)) return;
+  btn.disabled = true;
+  btn.textContent = "กำลังลบ…";
+  try {
+    const resp = await fetch(`/api/system/cache/${encodeURIComponent(s.video_id)}`, { method: "DELETE" });
+    if (!resp.ok) throw new Error();
+    const d = await resp.json();
+    await loadCacheStatus(`✓ ลบแล้ว ${fmtBytes(d.freed_bytes)}`);
+  } catch {
+    btn.disabled = false;
+    btn.textContent = "ลบ";
+    window.alert("ลบไม่สำเร็จ");
+  }
+}
+
+document.getElementById("btn-open-cache")?.addEventListener("click", async () => {
+  document.getElementById("cache-dialog").showModal();
+  if (!cacheData) await loadCacheStatus();
+  renderCacheList();
+});
+document.getElementById("cache-filter")?.addEventListener("input", renderCacheList);
+document.getElementById("cache-sort")?.addEventListener("change", renderCacheList);
 document.getElementById("btn-tls-new-ca")?.addEventListener("click", () => renewTls(true));
 
 connectWebSocket();
