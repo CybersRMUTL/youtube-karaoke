@@ -714,3 +714,14 @@ def test_lyrics_that_cant_be_checked_by_ear_need_the_videos_artist():
           "tags": ["Pookie", "ปุ๊กกี้"]}
     assert _lrc_artist_confirmed({"artist_name": "ปุ๊กกี้ ปริศนา พรายแสง", "artist_score": 0}, mv)
     assert _lrc_artist_confirmed({"artist_name": "Pookie", "artist_score": 0}, {"title": "X : Pookie"})
+
+
+def test_performance_video_words_and_quotes_are_not_searched_for():
+    from app.lyrics_service import clean_song_title
+
+    assert clean_song_title("LISA - 'MONEY' EXCLUSIVE PERFORMANCE VIDEO") == "LISA - MONEY"
+    assert clean_song_title("BLACKPINK - ‘How You Like That’ DANCE PERFORMANCE VIDEO") == (
+        "BLACKPINK - How You Like That"
+    )
+    assert clean_song_title("IU - Love wins all M/V") == "IU - Love wins all"
+    assert clean_song_title("Don't Stop Me Now - Queen") == "Don't Stop Me Now - Queen"

@@ -526,7 +526,9 @@ def _prepare_upcoming() -> None:
         return
     songs = ([state.current_song] if state.current_song else []) + list(state.queue)
     for song in songs[: _READY_AHEAD + 1]:
-        if not song.get("is_karaoke"):
+        # Only once the prefetch has the video: separation would otherwise download it
+        # itself, every 2 s, past the prefetch's wait after "confirm you're not a bot".
+        if not song.get("is_karaoke") and is_media_cached(song["video_id"]):
             _queue_ai(song["video_id"])  # no-op when done or already queued
 
 

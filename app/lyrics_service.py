@@ -13,7 +13,11 @@ _NOISE_PATTERNS = (
     r"\(.*?(official|mv|music video|lyric|lyrics|audio|karaoke|คาราโอเกะ|ver\.|version|live|hd|4k).*?\)",
     r"【.*?】",
     r"\b(official\s*(music\s*)?(video|mv|audio|lyric\s*video)|lyric\s*video|lyrics|karaoke|คาราโอเกะ|4k|hd)\b",
+    r"\b((exclusive|special|official)\s+)?(dance\s+)?(performance|dance|stage)\s+(video|ver(sion|\.)?|practice|film)\b",
+    r"\b(visuali[sz]er|m/v)(?!\w)",
 )
+# Quotes around a song name ("LISA - 'MONEY'"), not apostrophes inside words (Don't).
+_QUOTES_RE = re.compile(r"[\"“”‘’「」『』]|(?<!\w)'|'(?!\w)")
 
 _LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _WORD_TIME_RE = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
@@ -25,6 +29,7 @@ def clean_song_title(raw_title: str) -> str:
     cleaned = raw_title
     for pat in _NOISE_PATTERNS:
         cleaned = re.sub(pat, " ", cleaned, flags=re.IGNORECASE)
+    cleaned = _QUOTES_RE.sub(" ", cleaned)
     # Remove trailing pipe/dash channel suffixes like " | GMM Grammy"
     cleaned = re.sub(r"\s*\|\s*.*$", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—|")

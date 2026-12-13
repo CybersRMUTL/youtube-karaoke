@@ -852,6 +852,30 @@ def test_playlist_songs_get_prepared_one_step_at_a_time_when_the_room_is_idle(mo
         app_main._remember_playlists([])
 
 
+def test_a_song_youtube_wont_give_us_is_not_downloaded_again_by_separation(monkeypatch):
+    """After "confirm you're not a bot" only the prefetch, with its growing waits, may try
+    again: separating a song that isn't downloaded would download it every 2 s."""
+    calls: list[tuple[str, str]] = []
+    cached = {"cached00001"}
+    monkeypatch.setattr(app_main, "prefetch_media", lambda v: calls.append(("download", v)))
+    monkeypatch.setattr(app_main, "_queue_ai", lambda v, background=False: calls.append(("separate", v)))
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v in cached)
+    _reset_state()
+    state.listen_mode = False
+    state.queue = [
+        {"video_id": "blocked0001", "title": "a"},
+        {"video_id": "cached00001", "title": "b"},
+    ]
+    app_main._prepare_upcoming()
+    assert ("download", "blocked0001") in calls
+    assert ("separate", "blocked0001") not in calls
+    assert ("separate", "cached00001") in calls
+    cached.add("blocked0001")  # the prefetch got it at last
+    app_main._prepare_upcoming()
+    assert ("separate", "blocked0001") in calls
+    _reset_state()
+
+
 def test_room_songs_are_separated_before_playlist_songs(monkeypatch, tmp_path):
     from app import ai_vocal_service as av
 
