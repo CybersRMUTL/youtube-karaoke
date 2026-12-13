@@ -40,12 +40,12 @@ const lyricRows = ["lyric-current", "lyric-next"].map((id) => ({
   el: document.getElementById(id),
   base: document.getElementById(`${id}-base`),
   fill: document.getElementById(`${id}-fill`),
+  tag: document.getElementById(`${id}-tag`),
 }));
 // The row being sung: the sweep draws on these.
 let lyricCurrentEl = lyricRows[0].el;
 let lyricCurrentBase = lyricRows[0].base;
 let lyricCurrentFill = lyricRows[0].fill;
-const singerTagEl = document.getElementById("singer-tag");
 
 // Duets: lines marked (ช)/(ญ)/(พร้อม) in the lyrics are coloured by who sings them.
 const SINGER_LABELS = { m: "♂ ชาย", f: "♀ หญิง", both: "♂♀ ร้องพร้อมกัน" };
@@ -61,20 +61,26 @@ function showSingers(line, nextLine, lineEl, nextEl) {
   const nxt = on && nextLine ? nextLine.singer || null : null;
   setSinger(lineEl, cur);
   setSinger(nextEl, nxt);
-  // The tag names the current singer; before a line starts it names who comes in next.
-  const tag = cur || (!line ? nxt : null);
-  singerTagEl.hidden = !tag;
-  if (tag) {
-    singerTagEl.textContent = SINGER_LABELS[tag];
-    setSinger(singerTagEl, tag);
-  }
+  // The tag sits beside the row being sung (whichever row that is), naming its singer;
+  // in a rest it sits beside the line coming next, naming who comes in.
+  const tagged = line ? lineEl : nextEl;
+  const tag = line ? cur : nxt;
+  lyricRows.forEach((row) => {
+    const show = row.el === tagged && Boolean(tag);
+    row.tag.hidden = !show;
+    row.el.classList.toggle("has-tag", show);
+    if (show) {
+      row.tag.textContent = SINGER_LABELS[tag];
+      setSinger(row.tag, tag);
+    }
+  });
 }
 
 let ws = null;
 let audioCtx = null;
 let audioReady = false;
 let pitchNode = null;
-// One step of the key (the −/+ buttons, ผู้ชาย −4, ผู้หญิง +4) is half a semitone:
+// One step of the key (the −/+ buttons, ผู้ชาย −2, ผู้หญิง +2) is half a semitone:
 // a whole semitone per step was too big a jump to find a comfortable key.
 const KEY_STEP_SEMITONES = 0.5;
 let masterGain = null;
