@@ -305,6 +305,7 @@ function renderState(st) {
 
 updateGateVisibility();
 
+  renderFeedback(st);
   const cur = st.current_song;
   nowTitle.textContent = cur
     ? `${cur.title} (โดย ${cur.requested_by || "Host"})`
@@ -490,6 +491,10 @@ function connectWs() {
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
     if (data.type === "state") renderState(data);
+    else if (data.type === "rating" && lastState?.guest_feedback?.queue_id === data.queue_id) {
+      lastState.guest_feedback.votes = data.votes;
+      renderFeedback(lastState);
+    }
   };
   ws.onclose = () => {
     connDot.classList.remove("connected");
@@ -540,3 +545,124 @@ enableQueueDragSort(queueListEl, {
     }
   },
 });
+
+
+// ----- Reactions and stars for the song on stage ----------------------------------
+
+const feedbackBar = document.getElementById("feedback-bar");
+const reactRow = document.getElementById("react-row");
+const rateLabel = document.getElementById("rate-label");
+const rateStars = document.getElementById("rate-stars");
+
+// One vote per device per song (changeable): a random id kept in this browser.
+const deviceId = (() => {
+  let id = localStorage.getItem("karaoke_device_id") || "";
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("karaoke_device_id", id);
+  }
+  return id;
+})();
+const myVotes = {}; // queue_id -> stars given from this device
+
+function isMySong(cur) {
+  const singer = (cur?.requested_by || "").trim().toLowerCase();
+  return Boolean(guestName && singer && singer !== "host" && singer === guestName.trim().toLowerCase());
+}
+
+function renderFeedback(st) {
+  const fb = st.guest_feedback || {};
+  const cur = st.current_song;
+  feedbackBar.hidden = !(fb.enabled && cur && fb.queue_id);
+  if (feedbackBar.hidden) return;
+
+  const emojis = fb.reactions || [];
+  if (reactRow.dataset.set !== emojis.join("")) {
+    reactRow.dataset.set = emojis.join("");
+    reactRow.innerHTML = "";
+    emojis.forEach((emoji) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "react-btn";
+      b.textContent = emoji;
+      b.setAttribute("aria-label", `ส่ง ${emoji} ขึ้นจอ`);
+      b.addEventListener("click", () => sendReaction(emoji));
+      reactRow.appendChild(b);
+    });
+  }
+
+  const mine = myVotes[fb.queue_id];
+  const votes = fb.votes ? ` • ${fb.votes} โหวต` : "";
+  if (st.listen_mode) {
+    rateLabel.textContent = "โหมดฟังเพลง: ไม่มีการให้คะแนน";
+    rateStars.hidden = true;
+  } else if (isMySong(cur)) {
+    rateLabel.textContent = `เพลงของคุณ — รอฟังคะแนนจากเพื่อนตอนจบเพลง${votes}`;
+    rateStars.hidden = true;
+  } else if (!fb.rating_open) {
+    rateLabel.textContent = `ให้ดาวได้ช่วง ${Math.round((fb.open_last_s || 60) / 60)} นาทีสุดท้ายของเพลง`;
+    rateStars.hidden = true;
+  } else {
+    rateLabel.textContent = mine ? `คุณให้ ${mine} ดาว (กดเปลี่ยนได้)${votes}` : `ให้คะแนนเพลงนี้${votes}`;
+    rateStars.hidden = false;
+    // Made once and only re-coloured: rebuilding them on every room update would swap
+    // a button out from under a finger that is pressing it.
+    if (rateStars.childElementCount !== 5) {
+      rateStars.innerHTML = "";
+      for (let n = 1; n <= 5; n++) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "star-btn";
+        b.textContent = "★";
+        b.setAttribute("aria-label", `${n} ดาว`);
+        b.addEventListener("click", () => {
+          const qid = lastState?.guest_feedback?.queue_id;
+          if (qid) sendVote(qid, n);
+        });
+        rateStars.appendChild(b);
+      }
+    }
+    Array.from(rateStars.children).forEach((b, i) => {
+      b.classList.toggle("on", Boolean(mine && i < mine));
+      b.setAttribute("aria-pressed", String(Boolean(mine && i + 1 === mine)));
+    });
+  }
+}
+
+async function sendReaction(emoji) {
+  try {
+    const resp = await fetch("/api/react", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emoji, name: guestName }),
+    });
+    if (resp.status === 429) showToast("ช้าลงหน่อยนะ 😄");
+  } catch {
+    // offline: nothing to show
+  }
+}
+
+async function sendVote(queueId, stars) {
+  try {
+    const resp = await fetch("/api/vote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ queue_id: queueId, device: deviceId, stars, name: guestName }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "ให้คะแนนไม่สำเร็จ");
+      return;
+    }
+    myVotes[queueId] = stars;
+    if (lastState?.guest_feedback?.queue_id === queueId) {
+      lastState.guest_feedback.votes = data.votes;
+      renderFeedback(lastState);
+    }
+    showToast(`ให้ ${stars} ดาวแล้ว ⭐`);
+  } catch {
+    showToast("ให้คะแนนไม่สำเร็จ กรุณาลองใหม่");
+  }
+}

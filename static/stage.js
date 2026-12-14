@@ -31,6 +31,10 @@ const scoreGuest = document.getElementById("score-guest");
 const scoreNumber = document.getElementById("score-number");
 const scoreSub = document.getElementById("score-sub");
 const scoreSinger = document.getElementById("score-singer");
+const scoreReactions = document.getElementById("score-reactions");
+const reactionLayer = document.getElementById("reaction-layer");
+const ratePill = document.getElementById("rate-pill");
+const ratePillVotes = document.getElementById("rate-pill-votes");
 
 const lyricsOverlay = document.getElementById("lyrics-overlay");
 // Two rows of lyrics. Which one is sung (big, sweeping) and which waits (small) depends on
@@ -117,6 +121,7 @@ let shouldBePlaying = false;
 let showCornerQr = true;
 let guestRequestsEnabled = true;
 let autoScoreEnabled = true;
+let guestFeedback = { enabled: true, queue_id: null, rating_open: false, votes: 0 };
 let listenMode = false;
 let autoScoredQueueId = null;
 
@@ -296,7 +301,15 @@ function handleSfxEvent(data) {
   if (data.effect === "score") {
     const sc = Number(data.score || 90);
     scoreNumber.textContent = String(sc);
-    if (sc >= 95) {
+    const gr = data.guest_rating;
+    if (gr && gr.votes > 0) {
+      // The guests' stars instead of the random score.
+      const avg = Number(gr.average) || 0;
+      const full = Math.round(avg);
+      scoreNumber.textContent = avg.toFixed(1);
+      scoreEmoji.textContent = avg >= 4.5 ? "👑" : avg >= 3.5 ? "🏆" : "🌟";
+      scoreSub.textContent = `${"★".repeat(full)}${"☆".repeat(5 - full)} จากเพื่อน ${gr.votes} คน`;
+    } else if (sc >= 95) {
       scoreEmoji.textContent = "👑";
       scoreSub.textContent = "คะแนน • เสียงระดับศิลปิน!";
     } else if (sc >= 88) {
@@ -315,11 +328,15 @@ function handleSfxEvent(data) {
       scoreGuest.hidden = true;
     }
     scoreSinger.textContent = data.song_title || "";
+    const totals = Object.entries(data.reactions || {}).filter(([, n]) => n > 0);
+    scoreReactions.textContent = totals.map(([e, n]) => `${e} ${n}`).join("   ");
+    scoreReactions.hidden = totals.length === 0;
+    ratePill.hidden = true;
     scoreOverlay.hidden = false;
     clearTimeout(scoreTimer);
     scoreTimer = setTimeout(() => {
       scoreOverlay.hidden = true;
-    }, 4000);
+    }, data.guest_rating ? 6000 : 4000);
   } else {
     const toastMap = {
       applause: "👏 ปรบมือให้ผู้ร้อง!",
@@ -993,6 +1010,8 @@ async function applyState(st) {
   }
   guestRequestsEnabled = st.guest_requests_enabled !== false;
   autoScoreEnabled = st.auto_score_enabled !== false;
+  guestFeedback = st.guest_feedback || guestFeedback;
+  renderRatePill();
   const nextListenMode = Boolean(st.listen_mode);
   const listenModeChanged = nextListenMode !== listenMode;
   listenMode = nextListenMode;
@@ -1451,7 +1470,7 @@ videoEl.addEventListener("timeupdate", () => {
   if (!isMasterStage) return;
   if (
     !listenMode &&
-    autoScoreEnabled &&
+    (autoScoreEnabled || guestFeedback.enabled) &&
     currentSong &&
     autoScoredQueueId !== currentSong.queue_id &&
     Number.isFinite(videoEl.duration) &&
@@ -1582,6 +1601,13 @@ function connectWebSocket() {
       syncFollowerToProgress(data);
     } else if (data.type === "sfx") {
       handleSfxEvent(data);
+    } else if (data.type === "reaction") {
+      floatReaction(data.emoji, data.name);
+    } else if (data.type === "rating") {
+      if (guestFeedback.queue_id === data.queue_id) {
+        guestFeedback.votes = data.votes;
+        renderRatePill();
+      }
     } else if (data.type === "ai_chunk_ready") {
       if (data.video_id === aiVideoId) {
         aiAddChunk(data.chunk);
@@ -1700,4 +1726,36 @@ if (new URLSearchParams(location.search).has("debug")) {
         : null,
     });
   }, 250);
+}
+
+
+// ----- Guests' reactions and stars ------------------------------------------------
+
+function renderRatePill() {
+  const show = Boolean(guestFeedback.enabled && guestFeedback.rating_open && !listenMode) && scoreOverlay.hidden;
+  ratePill.hidden = !show;
+  ratePillVotes.textContent = guestFeedback.votes ? `• ${guestFeedback.votes} โหวต` : "";
+}
+
+const MAX_FLOATING = 40; // more at once is a blur, and slows the video on small machines
+
+function floatReaction(emoji, name) {
+  if (!emoji || reactionLayer.childElementCount >= MAX_FLOATING) return;
+  const el = document.createElement("div");
+  el.className = "reaction-float";
+  el.style.left = `${70 + Math.random() * 26}%`;
+  el.style.setProperty("--drift", `${(Math.random() - 0.5) * 80}px`);
+  el.style.animationDuration = `${3.2 + Math.random() * 1.4}s`;
+  const face = document.createElement("span");
+  face.className = "reaction-emoji";
+  face.textContent = emoji;
+  el.appendChild(face);
+  if (name) {
+    const who = document.createElement("span");
+    who.className = "reaction-name";
+    who.textContent = name;
+    el.appendChild(who);
+  }
+  el.addEventListener("animationend", () => el.remove());
+  reactionLayer.appendChild(el);
 }

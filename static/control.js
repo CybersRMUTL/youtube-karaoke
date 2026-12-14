@@ -42,6 +42,7 @@ const keyPresetBtns = document.querySelectorAll("[data-key-preset]");
 const sfxBtns = document.querySelectorAll("[data-sfx]");
 const sfxVolumeSlider = document.getElementById("sfx-volume-slider");
 const btnToggleAutoScore = document.getElementById("btn-toggle-auto-score");
+const btnToggleGuestFeedback = document.getElementById("btn-toggle-guest-feedback");
 
 const lyricsMode = document.getElementById("lyrics-mode");
 const foreignLyrics = document.getElementById("foreign-lyrics");
@@ -410,6 +411,15 @@ function renderState(st) {
     btnToggleAutoScore.textContent = autoScoreOn
       ? "🏆 คะแนนอัตโนมัติ: เปิด"
       : "🏆 คะแนนอัตโนมัติ: ปิด";
+  }
+
+  const feedbackOn = st.guest_feedback?.enabled !== false;
+  if (btnToggleGuestFeedback) {
+    btnToggleGuestFeedback.setAttribute("aria-pressed", String(feedbackOn));
+    btnToggleGuestFeedback.classList.toggle("active", feedbackOn);
+    btnToggleGuestFeedback.textContent = feedbackOn
+      ? "💬 รีแอคชันและให้ดาวจาก Guest: เปิด"
+      : "💬 รีแอคชันและให้ดาวจาก Guest: ปิด";
   }
 
   const listenOn = Boolean(st.listen_mode);
@@ -938,6 +948,11 @@ sfxBtns.forEach((btn) => {
 
 sfxVolumeSlider?.addEventListener("input", () => {
   postJson("/api/audio-fx", { sfx_volume: Number(sfxVolumeSlider.value) });
+});
+
+btnToggleGuestFeedback?.addEventListener("click", () => {
+  const currentlyOn = roomState?.guest_feedback?.enabled !== false;
+  postJson("/api/guest-feedback-settings", { enabled: !currentlyOn });
 });
 
 btnToggleAutoScore?.addEventListener("click", () => {

@@ -171,6 +171,18 @@ class AutoScorePayload(BaseModel):
     enabled: bool
 
 
+class ReactionPayload(BaseModel):
+    emoji: str = Field(max_length=8)
+    name: str = Field(default="", max_length=40)
+
+
+class VotePayload(BaseModel):
+    queue_id: str = Field(max_length=64)
+    device: str = Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")
+    stars: int = Field(ge=1, le=5)
+    name: str = Field(default="", max_length=40)
+
+
 class ForeignLyricsPayload(BaseModel):
     mode: Literal["en", "original"]
 
@@ -866,6 +878,10 @@ async def _keep_room_ready() -> None:
         except Exception as exc:
             print(f"[Library] noting the song played failed: {exc}", flush=True)
         try:
+            await state.announce_rating_if_open()
+        except Exception as exc:
+            print(f"[Rating] announcing failed: {exc}", flush=True)
+        try:
             _prepare_upcoming()
         except Exception as exc:
             print(f"[Queue] preparing upcoming songs failed: {exc}", flush=True)
@@ -1193,6 +1209,56 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
 @app.post("/api/guest-settings", dependencies=[Depends(require_host)])
 async def api_guest_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
     return await state.set_guest_requests_enabled(payload.enabled)
+
+
+@app.post("/api/guest-feedback-settings", dependencies=[Depends(require_host)])
+async def api_guest_feedback_settings(payload: GuestSettingsPayload) -> dict[str, Any]:
+    return await state.set_guest_feedback_enabled(payload.enabled)
+
+
+# Reactions per address: a few a second is cheering; more is a finger held on the button
+# (the Stage screen would fill with emoji).
+_REACTION_BURST = 6
+_REACTION_PER_S = 3.0
+_reaction_buckets: dict[str, tuple[float, float]] = {}
+
+
+def _reaction_allowed(addr: str) -> bool:
+    now = time.monotonic()
+    tokens, at = _reaction_buckets.get(addr, (float(_REACTION_BURST), now))
+    tokens = min(float(_REACTION_BURST), tokens + (now - at) * _REACTION_PER_S)
+    if tokens < 1:
+        _reaction_buckets[addr] = (tokens, now)
+        return False
+    if len(_reaction_buckets) > 500:
+        _reaction_buckets.clear()
+    _reaction_buckets[addr] = (tokens - 1, now)
+    return True
+
+
+@app.post("/api/react")
+async def api_react(payload: ReactionPayload, request: Request) -> dict[str, Any]:
+    """A guest's reaction to the song on stage: it floats up the Stage screen."""
+    if not _reaction_allowed(request.client.host if request.client else "?"):
+        raise HTTPException(status_code=429, detail="ช้าลงหน่อย")
+    try:
+        return await state.add_reaction(payload.emoji, payload.name)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/vote")
+async def api_vote(payload: VotePayload) -> dict[str, Any]:
+    """A guest's stars (1-5) for the song on stage, in its last minute; one per device,
+    changeable. Shown on the Stage screen near the song's end instead of the random score."""
+    try:
+        return await state.add_vote(payload.queue_id, payload.device, payload.stars, payload.name)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/api/auto-score-settings", dependencies=[Depends(require_host)])

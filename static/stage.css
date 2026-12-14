@@ -689,3 +689,87 @@ body {
 .unlock-btn:hover {
   filter: brightness(1.08);
 }
+
+
+/* Guests' reactions: float up the right side, over the video but under the score */
+.reaction-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 24;
+}
+
+@keyframes reaction-rise {
+  0% { transform: translate(0, 0) scale(0.6); opacity: 0; }
+  12% { transform: translate(0, -6vh) scale(1.1); opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translate(var(--drift, 0), -70vh) scale(0.9); opacity: 0; }
+}
+
+.reaction-float {
+  position: absolute;
+  bottom: 12vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: reaction-rise 3.6s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.reaction-emoji {
+  font-size: clamp(2.2rem, 4.5vw, 3.6rem);
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+
+.reaction-name {
+  margin-top: 0.1rem;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(7, 8, 13, 0.6);
+  color: #ffffff;
+  font-size: clamp(0.75rem, 1.2vw, 1rem);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rate-pill {
+  position: absolute;
+  top: 1rem;
+  left: 0;
+  right: 0;
+  width: fit-content;
+  margin: 0 auto;
+  z-index: 25;
+  padding: 0.55rem 1.2rem;
+  border-radius: 999px;
+  background: rgba(18, 22, 34, 0.88);
+  border: 2px solid var(--gold);
+  color: #ffffff;
+  font-size: clamp(1rem, 1.8vw, 1.4rem);
+  font-weight: 700;
+  pointer-events: none;
+  animation: score-pop 0.4s ease-out;
+}
+
+.rate-pill[hidden] {
+  display: none;
+}
+
+.score-reactions {
+  margin-top: 0.7rem;
+  font-size: clamp(1.2rem, 2.2vw, 1.7rem);
+  font-weight: 700;
+  color: #ffffff;
+  white-space: pre;
+}
+
+.score-reactions[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reaction-float {
+    animation-duration: 1.5s !important;
+  }
+}

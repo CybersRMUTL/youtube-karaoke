@@ -578,3 +578,77 @@ button.is-popped {
   color: var(--accent-text, inherit);
   cursor: pointer;
 }
+
+
+/* Reactions and stars for the song on stage */
+.feedback-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.55rem 1rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.feedback-bar[hidden] {
+  display: none;
+}
+
+.react-row {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.react-btn {
+  width: 2.6rem;
+  height: 2.6rem;
+  font-size: 1.35rem;
+  line-height: 1;
+  border-radius: 50%;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.react-btn:active {
+  transform: scale(1.18);
+}
+
+.rate-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.rate-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.rate-stars {
+  display: flex;
+  gap: 0.15rem;
+}
+
+.rate-stars[hidden] {
+  display: none;
+}
+
+.star-btn {
+  font-size: 1.7rem;
+  line-height: 1;
+  padding: 0 0.1rem;
+  border: none;
+  background: none;
+  color: #d6c7cf;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.star-btn.on {
+  color: #f59e0b;
+}

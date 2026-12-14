@@ -1,3 +1,4 @@
+import asyncio
 import json
 """Integration tests for FastAPI routes, Host auth, queue, audio FX, and WebSocket sync."""
 
@@ -1260,3 +1261,102 @@ def test_search_on_this_machine_lists_exact_matches_before_typo_matches():
     assert lib.search("xyzxyz", lambda _v: True) == []
     assert lib.search("ลโ", lambda _v: True) != []  # short words: as typed, no typos allowed
 
+
+def _song_on_stage(singer="Ann", duration=200.0, position=0.0):
+    _reset_state()
+    state.guest_feedback_enabled = True
+    state._feedback_queue_id = None  # a new song: no reactions or votes yet
+    state._rating_announced = None
+    state.current_song = {"video_id": "rate0000001", "queue_id": "q-rate", "title": "เพลง",
+                          "requested_by": singer, "duration": duration}
+    state.playback.update({"is_playing": False, "position": position, "duration": duration})
+
+
+def test_guest_reactions_reach_the_stage_and_are_limited(monkeypatch):
+    sent = []
+
+    async def capture(msg=None):
+        sent.append(msg)
+
+    monkeypatch.setattr(state, "broadcast", capture)
+    monkeypatch.setattr(app_main, "_reaction_buckets", {})
+    _song_on_stage()
+    client = TestClient(app)
+    assert client.post("/api/react", json={"emoji": "👏", "name": "Bo"}).status_code == 200
+    assert sent[-1] == {"type": "reaction", "emoji": "👏", "name": "Bo", "queue_id": "q-rate"}
+    assert client.post("/api/react", json={"emoji": "💩"}).status_code == 409  # not one offered
+    codes = [client.post("/api/react", json={"emoji": "🔥"}).status_code for _ in range(10)]
+    assert 429 in codes  # a held finger doesn't fill the screen
+    state.guest_feedback_enabled = False
+    monkeypatch.setattr(app_main, "_reaction_buckets", {})
+    assert client.post("/api/react", json={"emoji": "👏"}).status_code == 403
+    _reset_state()
+
+
+def test_guest_stars_in_the_last_minute_replace_the_random_score(monkeypatch):
+    sent = []
+
+    async def capture(msg=None):
+        sent.append(msg)
+
+    monkeypatch.setattr(state, "broadcast", capture)
+    _song_on_stage(position=30.0)
+    client = TestClient(app)
+    vote = {"queue_id": "q-rate", "device": "device-aaaa", "stars": 5, "name": "Bo"}
+    assert client.post("/api/vote", json=vote).status_code == 409  # not the last minute yet
+    state.playback["position"] = 150.0
+    assert state.snapshot()["guest_feedback"]["rating_open"] is True
+    assert client.post("/api/vote", json=vote).json()["votes"] == 1
+    assert client.post("/api/vote", json={**vote, "stars": 4}).json()["votes"] == 1  # changed, not added
+    assert client.post("/api/vote", json={**vote, "device": "device-bbbb", "stars": 3}).json()["votes"] == 2
+    assert client.post("/api/vote", json={**vote, "device": "device-cccc", "name": "ann "}).status_code == 403  # the singer
+    assert client.post("/api/vote", json={**vote, "queue_id": "q-old"}).status_code == 409  # a song already over
+    asyncio.run(state.add_reaction("👏"))
+    event = asyncio.run(state.trigger_auto_score("q-rate"))
+    assert event["guest_rating"] == {"average": 3.5, "votes": 2} and "score" not in event
+    assert event["reactions"] == {"👏": 1}
+    _reset_state()
+
+
+def test_with_no_guest_stars_the_random_score_stays_as_before(monkeypatch):
+    async def capture(msg=None):
+        pass
+
+    monkeypatch.setattr(state, "broadcast", capture)
+    _song_on_stage(position=190.0)
+    event = asyncio.run(state.trigger_auto_score("q-rate"))
+    assert 80 <= event["score"] <= 100 and "guest_rating" not in event
+    _song_on_stage(position=190.0)
+    state.auto_score_enabled = False
+    assert asyncio.run(state.trigger_auto_score("q-rate")) is None  # nothing to show
+    _reset_state()
+
+
+def test_rating_open_is_announced_once_per_song(monkeypatch):
+    sent = []
+
+    async def capture(msg=None):
+        sent.append(msg)
+
+    monkeypatch.setattr(state, "broadcast", capture)
+    _song_on_stage(position=100.0)
+    asyncio.run(state.announce_rating_if_open())
+    assert sent == []
+    state.playback["position"] = 145.0
+    asyncio.run(state.announce_rating_if_open())
+    asyncio.run(state.announce_rating_if_open())
+    assert len(sent) == 1 and sent[0]["guest_feedback"]["rating_open"] is True
+    state.playback["position"] = 50.0  # the host seeks back: stars close again
+    asyncio.run(state.announce_rating_if_open())
+    state.playback["position"] = 160.0  # and the last minute comes again
+    asyncio.run(state.announce_rating_if_open())
+    assert [m["guest_feedback"]["rating_open"] for m in sent] == [True, False, True]
+    _reset_state()
+
+
+def test_host_turns_guest_feedback_off():
+    client = TestClient(app)
+    assert client.post("/api/guest-feedback-settings", json={"enabled": False}).status_code in (401, 403)
+    _login_host(client)
+    assert client.post("/api/guest-feedback-settings", json={"enabled": False}).json()["guest_feedback"]["enabled"] is False
+    assert client.post("/api/guest-feedback-settings", json={"enabled": True}).json()["guest_feedback"]["enabled"] is True

@@ -22,6 +22,10 @@ from app.youtube_service import (
 # like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
 LINE_STYLES = ("alternate", "slide", "instant")
 
+# Guest reactions (they float up the Stage screen) and when stars can be given.
+REACTIONS = ("👏", "❤️", "🔥", "😂", "🎉")
+RATING_OPEN_LAST_S = 60
+
 
 EQ_PRESETS = ("flat", "karaoke", "bass", "edm", "clear", "warm", "custom")
 EQ_PROFILES_MAX = 12
@@ -116,6 +120,13 @@ class KaraokeStateManager:
         }
         self.guest_requests_enabled: bool = True
         self.auto_score_enabled: bool = True
+        # Guests send reactions during a song and stars near its end (Control can turn
+        # this off). Kept for the song on stage only.
+        self.guest_feedback_enabled: bool = True
+        self._feedback_queue_id: str | None = None
+        self._votes: dict[str, int] = {}  # guest device -> stars 1-5
+        self._reaction_counts: dict[str, int] = {}
+        self._rating_announced: tuple[str, bool] | None = None  # (queue_id, open) last told
         self.listen_mode: bool = False
         # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
         self.subtitle_status: dict[str, str] = {}
@@ -157,6 +168,7 @@ class KaraokeStateManager:
             "eq_profiles": [dict(p) for p in self.eq_profiles],
             "guest_requests_enabled": self.guest_requests_enabled,
             "auto_score_enabled": self.auto_score_enabled,
+            "guest_feedback": self._feedback_snapshot(),
             "foreign_lyrics": get_foreign_lyrics_mode(),
             "video_height": get_video_height(),
             "picture_upgrades": get_picture_upgrades(),
@@ -562,6 +574,86 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
+    async def set_guest_feedback_enabled(self, enabled: bool) -> dict[str, Any]:
+        async with self._lock:
+            self.guest_feedback_enabled = bool(enabled)
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
+    # ----- Guest reactions and stars -------------------------------------------------
+
+    def _feedback_for_current(self) -> str | None:
+        """queue_id of the song on stage, with its reactions and votes (reset when the
+        song changes)."""
+        qid = self.current_song.get("queue_id") if self.current_song else None
+        if qid != self._feedback_queue_id:
+            self._feedback_queue_id = qid
+            self._votes = {}
+            self._reaction_counts = {}
+        return qid
+
+    def rating_open(self) -> bool:
+        """Stars can be given in the song's last RATING_OPEN_LAST_S seconds."""
+        if not self.guest_feedback_enabled or self.listen_mode or self.current_song is None:
+            return False
+        _vid, pos = self.current_playhead()
+        dur = float(self.playback.get("duration") or self.current_song.get("duration") or 0)
+        return dur > 0 and dur - pos <= RATING_OPEN_LAST_S
+
+    def _feedback_snapshot(self) -> dict[str, Any]:
+        qid = self._feedback_for_current()
+        return {
+            "enabled": self.guest_feedback_enabled,
+            "queue_id": qid,
+            "rating_open": self.rating_open(),
+            "votes": len(self._votes),
+            "reactions": list(REACTIONS),
+            "open_last_s": RATING_OPEN_LAST_S,
+        }
+
+    async def add_reaction(self, emoji: str, name: str = "") -> dict[str, Any]:
+        if not self.guest_feedback_enabled:
+            raise PermissionError("ผู้ควบคุมปิดรีแอคชันไว้")
+        if emoji not in REACTIONS:
+            raise ValueError("unknown reaction")
+        qid = self._feedback_for_current()
+        if qid is None:
+            raise ValueError("ยังไม่มีเพลงที่กำลังเล่น")
+        self._reaction_counts[emoji] = self._reaction_counts.get(emoji, 0) + 1
+        event = {"type": "reaction", "emoji": emoji, "name": name.strip()[:20], "queue_id": qid}
+        await self.broadcast(event)
+        return event
+
+    async def add_vote(self, queue_id: str, device: str, stars: int, name: str = "") -> dict[str, Any]:
+        qid = self._feedback_for_current()
+        if not self.guest_feedback_enabled:
+            raise PermissionError("ผู้ควบคุมปิดการให้คะแนนไว้")
+        if qid is None or queue_id != qid:
+            raise ValueError("เพลงนี้จบไปแล้ว")
+        if not self.rating_open():
+            raise ValueError(f"ให้ดาวได้ช่วง {RATING_OPEN_LAST_S} วินาทีสุดท้ายของเพลง")
+        singer = str(self.current_song.get("requested_by") or "").strip().casefold()
+        if singer and singer != "host" and name.strip().casefold() == singer:
+            raise PermissionError("ให้คะแนนเพลงของตัวเองไม่ได้")
+        self._votes[device] = max(1, min(5, int(stars)))
+        event = {"type": "rating", "queue_id": qid, "votes": len(self._votes)}
+        await self.broadcast(event)
+        return {**event, "stars": self._votes[device]}
+
+    async def announce_rating_if_open(self) -> None:
+        """Called every couple of seconds: when a song reaches its last minute, tell the
+        pages, so guests see the stars without reloading; and again if the host seeks
+        back out of it (and in again)."""
+        qid = self._feedback_for_current()
+        if not qid:
+            return
+        is_open = self.rating_open()
+        told_open = self._rating_announced == (qid, True)
+        if is_open != told_open:
+            self._rating_announced = (qid, is_open)
+            await self.broadcast(self.snapshot())
+
     async def set_auto_score_enabled(self, enabled: bool) -> dict[str, Any]:
         async with self._lock:
             self.auto_score_enabled = bool(enabled)
@@ -651,29 +743,36 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
-    async def trigger_sfx(self, effect: str) -> dict[str, Any]:
+    async def trigger_sfx(self, effect: str, **extra: Any) -> dict[str, Any]:
         event: dict[str, Any] = {
             "type": "sfx",
             "effect": effect,
             "song_title": self.current_song["title"] if self.current_song else None,
             "requester": self.current_song.get("requested_by") if self.current_song else None,
+            **extra,
         }
-        if effect == "score":
+        if effect == "score" and "guest_rating" not in event:
             event["score"] = secrets.randbelow(21) + 80
         await self.broadcast(event)
         return event
 
     async def trigger_auto_score(self, queue_id: str | None) -> dict[str, Any] | None:
-        if (
-            self.listen_mode
-            or not self.auto_score_enabled
-            or not self.current_song
-            or not queue_id
-        ):
+        """Near a song's end: the guests' stars if any guest gave them, otherwise the
+        random score (if that is on). Reaction totals go along with either."""
+        if self.listen_mode or not self.current_song or not queue_id:
             return None
         if self.current_song["queue_id"] != queue_id:
             return None
         if self._last_auto_scored_queue_id == queue_id:
             return None
+        self._feedback_for_current()
+        votes = list(self._votes.values()) if self.guest_feedback_enabled else []
+        if not votes and not self.auto_score_enabled:
+            return None
         self._last_auto_scored_queue_id = queue_id
-        return await self.trigger_sfx("score")
+        extra: dict[str, Any] = {}
+        if self.guest_feedback_enabled and self._reaction_counts:
+            extra["reactions"] = {e: n for e, n in self._reaction_counts.items() if n}
+        if votes:
+            extra["guest_rating"] = {"average": round(sum(votes) / len(votes), 1), "votes": len(votes)}
+        return await self.trigger_sfx("score", **extra)
