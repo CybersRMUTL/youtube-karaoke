@@ -300,9 +300,17 @@ scripts\karaoke.cmd
 - **ง่ายสุด:** เปิดหน้าที่เป็น HTTPS เช่น `https://<IP ของเครื่อง>:8443/stage` เบราว์เซอร์จะเตือนว่าการเชื่อมต่อไม่เป็นส่วนตัว ให้กด "ขั้นสูง" (Advanced) แล้ว "ไปยัง ... (ไม่ปลอดภัย)" (Proceed) ครั้งเดียว จากนั้นปรับคีย์ได้ (ทดสอบแล้วบน Chrome) เบราว์เซอร์อาจถามซ้ำเมื่อเวลาผ่านไปหรือเมื่อเปิดเบราว์เซอร์ใหม่
 - **ไม่ให้เตือนอีกเลย:** ติดตั้งใบรับรองของระบบเป็นที่เชื่อถือบนเครื่องนั้น ทำครั้งเดียว ใช้ได้แม้ IP ของเซิร์ฟเวอร์จะเปลี่ยน
   1. บนเครื่องนั้น เปิด `http://<IP ของเครื่อง>:8000/ca.crt` (หรือลิงก์ "ดาวน์โหลด ca.crt" ในหน้าตั้งค่า) จะได้ไฟล์ `karaoke-ca.crt`
-  2. **Mac:** ดับเบิลคลิกไฟล์ → เพิ่มเข้า Keychain "System" → เปิด Keychain Access ดับเบิลคลิก "YouTube Karaoke Local CA" → Trust → "When using this certificate" เลือก **Always Trust** แล้วปิดหน้าต่าง (ใส่รหัสผ่านเครื่อง)
-  3. **Windows:** ดับเบิลคลิกไฟล์ → Install Certificate → Local Machine → "Place all certificates in the following store" → เลือก **Trusted Root Certification Authorities** → Finish
-  4. ปิดและเปิดเบราว์เซอร์ใหม่ (Firefox ใช้ที่เก็บใบรับรองของตัวเอง ต้องนำเข้าใน Settings > Certificates)
+  2. **macOS** (ตรวจกับ macOS 27):
+     1. เปิด **Keychain Access** ด้วย Spotlight (<kbd>⌘</kbd>+<kbd>Space</kbd> พิมพ์ Keychain Access) รุ่นใหม่ไม่มีในโฟลเดอร์ Utilities แล้ว
+     2. แถบซ้ายเลือก **System** แล้วลากไฟล์ `karaoke-ca.crt` มาวางในหน้าต่าง ใส่รหัสผ่านเครื่อง (ใช้วิธีลาก ไม่ใช่ดับเบิลคลิกไฟล์ ใบรับรองจะได้อยู่ใน System แน่นอน)
+     3. แท็บ **Certificates** ค้นหา `Karaoke` ดับเบิลคลิก **YouTube Karaoke Local CA (…)** → ขยาย **Trust** → **When using this certificate** เลือก **Always Trust**
+     4. ปิดหน้าต่าง ใส่รหัสผ่าน กด **Update Settings** แล้วปิด Chrome ด้วย <kbd>⌘</kbd>+<kbd>Q</kbd> และเปิดใหม่
+     5. ถ้ายังเตือน ใช้คำสั่งใน Terminal แทน:
+        ```bash
+        sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/karaoke-ca.crt
+        ```
+  3. **Windows 11 / 10:** ดับเบิลคลิกไฟล์ (คำเตือนความปลอดภัย กด Open) → **Install Certificate…** → Store Location **Local Machine** → Next (กด Yes ที่ถามสิทธิ์) → **Place all certificates in the following store** → **Browse…** → **Trusted Root Certification Authorities** → OK → Next → **Finish** → คำเตือนการติดตั้ง กด **Yes** → ปิด Chrome หรือ Edge ทุกหน้าต่างแล้วเปิดใหม่
+  4. Chrome อาจบอกว่าดาวน์โหลดไฟล์จาก `http://` ไม่ปลอดภัย ให้กด "เก็บไว้" (Keep) เพราะไฟล์มาจากเครื่องในวงเดียวกัน Firefox ใช้ที่เก็บใบรับรองของตัวเอง ถ้ายังเตือน: Settings › Privacy & Security › Certificates › View Certificates › Authorities › Import แล้วติ๊ก "Trust this CA to identify websites"
 
 ใบรับรองนี้สร้างบนเครื่องของคุณเอง กุญแจลับ (`ca.key`) ไม่เคยออกจากเครื่อง แต่ใครได้ไฟล์ `ca.key` ไปจะปลอมเว็บให้เครื่องที่ติดตั้งใบรับรองนี้เชื่อได้ จึงอย่าส่งต่อโฟลเดอร์ `.cache/tls/` และถ้าเลิกใช้ระบบแล้ว ให้ลบใบรับรองออกจากเครื่องเวทีด้วย
 

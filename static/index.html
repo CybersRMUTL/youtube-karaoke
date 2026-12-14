@@ -156,6 +156,23 @@
     .cert-note details:not([open]) { flex-basis: auto; }
     .cert-note summary { cursor: pointer; color: var(--muted); }
     .cert-note ol { margin: 0.4rem 0 0; padding-inline-start: 1.3rem; }
+    .cert-note .cert-howto { line-height: 1.55; color: var(--text); }
+    .cert-howto li { margin-block: 0.3rem; }
+    .cert-howto li small { color: var(--muted); }
+    .cert-intro, .cert-alt { margin: 0.5rem 0; color: var(--text); }
+    .cert-note .cert-os { margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 10px; background: var(--fill); color: var(--text); }
+    .cert-os > summary { color: var(--text); font-weight: 600; }
+    .cert-howto b { color: var(--text); }
+    .cert-howto kbd, .cert-howto code {
+      font-family: inherit; font-size: 0.92em; padding: 0.05rem 0.35rem; border-radius: 5px;
+      background: var(--control); box-shadow: var(--control-shadow); color: var(--text);
+    }
+    .cert-howto pre {
+      margin: 0.35rem 0 0.2rem; padding: 0.6rem 0.75rem; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.82); color: #f5f5f7; overflow-x: auto; user-select: all;
+      font: 0.8rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    .cert-howto pre code { padding: 0; background: none; box-shadow: none; color: inherit; font: inherit; }
   </style>
 </head>
 <body>
@@ -246,12 +263,35 @@
       <span>แนะนำ <strong>Google Chrome</strong> (ระบบทดสอบกับ Chrome)</span>
       <span class="cert-part" hidden><strong>เครื่องจอเวที (Stage) ต้องติดตั้งใบรับรองก่อนใช้งาน</strong></span>
       <a class="cert-dl cert-part" id="cert-dl" href="/ca.crt" download hidden>ดาวน์โหลดใบรับรอง (ca.crt)</a>
-      <details class="cert-part" hidden>
+      <details class="cert-part cert-howto" id="cert-howto" hidden>
         <summary>วิธีติดตั้ง</summary>
-        <ol>
-          <li><strong>Mac:</strong> ดับเบิลคลิกไฟล์ → Keychain "System" → เปิด Keychain Access ดับเบิลคลิก "YouTube Karaoke Local CA" → Trust → Always Trust</li>
-          <li><strong>Windows:</strong> ดับเบิลคลิกไฟล์ → Install Certificate → Local Machine → Trusted Root Certification Authorities → Finish</li>
-        </ol>
+        <p class="cert-intro">ทำครั้งเดียวบนเครื่องที่ใช้เปิดหน้า Stage ต้องใช้รหัสผ่านผู้ดูแลเครื่อง ถ้า Chrome บอกว่า "ดาวน์โหลดไม่ปลอดภัย" ให้กด <b>เก็บไว้</b> (Keep) เพราะไฟล์มาจากเครื่องในวง Wi-Fi นี้เอง</p>
+        <details class="cert-os" data-os="mac">
+          <summary>macOS (ตรวจกับ macOS 27)</summary>
+          <ol>
+            <li>กดปุ่มดาวน์โหลดด้านบน จะได้ไฟล์ <code>karaoke-ca.crt</code> ในโฟลเดอร์ Downloads</li>
+            <li>เปิดแอป <b>Keychain Access</b>: กด <kbd>⌘</kbd> + <kbd>Space</kbd> พิมพ์ <kbd>Keychain Access</kbd> แล้วกด Return (รุ่นใหม่ไม่มีในโฟลเดอร์ Utilities แล้ว)</li>
+            <li>แถบซ้าย คลิก <b>System</b> แล้วลากไฟล์ <code>karaoke-ca.crt</code> จาก Finder มาวางในหน้าต่าง Keychain Access ใส่รหัสผ่านเครื่องเมื่อถาม<br><small>ใช้วิธีลากแทนการดับเบิลคลิกไฟล์ ใบรับรองจะได้อยู่ใน System แน่นอน</small></li>
+            <li>ด้านบนคลิกแท็บ <b>Certificates</b> พิมพ์ <kbd>Karaoke</kbd> ในช่องค้นหา แล้วดับเบิลคลิก <b>YouTube Karaoke Local CA (…)</b></li>
+            <li>คลิก <b>Trust</b> ให้ขยาย ที่ <b>When using this certificate</b> เลือก <b>Always Trust</b></li>
+            <li>ปิดหน้าต่างนั้น ใส่รหัสผ่านเครื่อง แล้วกด <b>Update Settings</b> เปิดดูอีกครั้งจะขึ้นว่า "This certificate is marked as trusted for all users"</li>
+            <li>ปิด Chrome ให้สนิทด้วย <kbd>⌘</kbd> + <kbd>Q</kbd> แล้วเปิดใหม่</li>
+          </ol>
+          <p class="cert-alt"><b>ถ้าทำตามแล้วยังเตือน</b> เปิดแอป Terminal วางคำสั่งนี้ กด Return แล้วใส่รหัสผ่านเครื่อง (ตัวอักษรจะไม่ขึ้นตอนพิมพ์ และอาจมีหน้าต่างถามรหัสผ่านอีกครั้ง):</p>
+          <pre><code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/karaoke-ca.crt</code></pre>
+        </details>
+        <details class="cert-os" data-os="win">
+          <summary>Windows 11 / 10</summary>
+          <ol>
+            <li>กดปุ่มดาวน์โหลดด้านบน แล้วเปิดโฟลเดอร์ Downloads ดับเบิลคลิก <code>karaoke-ca.crt</code> (ถ้ามีคำเตือนความปลอดภัย กด <b>Open</b>)</li>
+            <li>ในหน้าต่าง Certificate กด <b>Install Certificate…</b></li>
+            <li>Store Location เลือก <b>Local Machine</b> แล้วกด Next (กด <b>Yes</b> ที่ถามสิทธิ์ผู้ดูแล)</li>
+            <li>เลือก <b>Place all certificates in the following store</b> กด <b>Browse…</b> เลือก <b>Trusted Root Certification Authorities</b> กด OK แล้ว Next</li>
+            <li>กด <b>Finish</b> ถ้ามีคำเตือนว่าจะติดตั้งใบรับรอง กด <b>Yes</b> จะขึ้นว่า "The import was successful"</li>
+            <li>ปิด Chrome หรือ Edge ทุกหน้าต่างแล้วเปิดใหม่</li>
+          </ol>
+        </details>
+        <p class="cert-alt">Firefox ใช้ที่เก็บใบรับรองของตัวเอง ถ้ายังเตือน: Settings › Privacy &amp; Security › Certificates › View Certificates › Authorities › Import แล้วติ๊ก "Trust this CA to identify websites"</p>
       </details>
     </section>
   </main>
@@ -270,6 +310,15 @@
         if (d.https_port && d.ca_url) {
           document.getElementById("cert-dl").href = d.ca_url;
           document.querySelectorAll(".cert-part").forEach((el) => { el.hidden = false; });
+          const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+          const isWin = /Win/i.test(navigator.platform || navigator.userAgent);
+          const mine = document.querySelector(`.cert-os[data-os="${isMac ? "mac" : isWin ? "win" : ""}"]`);
+          if (mine) mine.open = true;
+          if (location.hash === "#cert-howto") {
+            const howto = document.getElementById("cert-howto");
+            howto.open = true;
+            howto.scrollIntoView({ block: "start" });
+          }
         }
         document.getElementById("lan-control-url").textContent = d.control_url;
         document.getElementById("lan-join-url").textContent = d.join_url;
