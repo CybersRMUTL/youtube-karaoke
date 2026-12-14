@@ -524,7 +524,7 @@ class LyricsCheckSong(BaseModel):
 
 
 class LyricsCheckPayload(BaseModel):
-    songs: list[LyricsCheckSong] = Field(default_factory=list, max_length=30)
+    songs: list[LyricsCheckSong] = Field(default_factory=list, max_length=40)  # 20 from YouTube + ours
 
 
 _lyrics_found: dict[str, bool] = {}

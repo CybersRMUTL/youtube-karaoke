@@ -108,3 +108,23 @@ def test_search_results_last_across_a_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(ys, "_search_cache", None)  # as after a restart: read from disk
     again = asyncio.run(ys.search_songs("song", mode="karaoke"))
     assert len(calls) == 1 and again["results"] == first["results"]
+
+
+def test_auto_search_asks_for_karaoke_and_original_clips_alike(monkeypatch, tmp_path):
+    asked = []
+
+    def fake_search(q, limit=8):
+        asked.append((q, limit))
+        kind = "karaoke" if q.endswith("karaoke") else "mv"
+        return [{"video_id": f"{kind}{i:07d}"[:11], "title": f"x {kind} {i}", "channel": "c", "duration": 1,
+                 "duration_text": "0:01", "thumbnail": "", "is_karaoke": kind == "karaoke"} for i in range(limit)]
+
+    monkeypatch.setattr(ys, "_yt_search_sync", fake_search)
+    monkeypatch.setattr(ys, "_search_cache", {})
+    monkeypatch.setattr(ys, "_SEARCH_CACHE_PATH", tmp_path / "search_cache.json")
+    r = asyncio.run(ys.search_songs("song"))
+    assert asked == [("song karaoke", 10), ("song", 10)]  # two requests, as before
+    assert len(r["results"]) == 20 and all(x["is_karaoke"] for x in r["results"][:10])
+    asked.clear()
+    assert len(asyncio.run(ys.search_songs("song", mode="karaoke"))["results"]) == 20
+    assert asked == [("song karaoke", 20)]
