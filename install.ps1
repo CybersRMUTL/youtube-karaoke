@@ -7,7 +7,8 @@
 #   2. downloads the project to %USERPROFILE%\youtube-karaoke ($env:KARAOKE_DIR to choose),
 #      or updates it
 #   3. makes its Python environment (.venv)
-#   4. installs the libraries; Nvidia GPU found -> requirements-nvidia.txt
+#   4. installs the libraries; Nvidia GPU with 4 GB or more -> requirements-nvidia.txt
+#      ($env:KARAOKE_GPU = "1" or "0" decides instead); a changed set gets a new .venv
 #   5. puts the `karaoke` command in %LOCALAPPDATA%\Programs\karaoke and adds it to your PATH
 # Run it again any time to update. Every problem is reported in Thai as: what went wrong,
 # the likely cause, and numbered steps to do next.
@@ -239,10 +240,53 @@ if (Test-Path (Join-Path $Dir ".git")) {
     Ok "ดาวน์โหลดแล้ว"
 }
 
+# ---- Which library set: GPU (Nvidia, 4 GB or more) or CPU --------------------------------
+# A small card (e.g. GeForce GT 1030, 2 GB) gains little and may not run CUDA at all, while
+# the GPU set adds several GB. $env:KARAOKE_GPU = "1" / "0" decides it instead.
+$Reqs = "requirements.txt"
+$gpuNote = ""
+if ($env:KARAOKE_GPU -eq "1") {
+    $Reqs = "requirements-nvidia.txt"; $gpuNote = "ใช้ชุดการ์ดจอ Nvidia ตามที่ตั้ง KARAOKE_GPU=1"
+} elseif ($env:KARAOKE_GPU -eq "0") {
+    $gpuNote = "ใช้ชุด CPU ตามที่ตั้ง KARAOKE_GPU=0"
+} elseif (Have "nvidia-smi") {
+    $gpu = $null
+    try {
+        $gpu = @(& nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>$null) |
+               Where-Object { $_ -match ',\s*\d+' } |
+               ForEach-Object { $n, $m = $_ -split ',\s*'; [pscustomobject]@{ Name = $n.Trim(); MiB = [int]$m } } |
+               Sort-Object MiB -Descending | Select-Object -First 1
+    } catch { }
+    if ($gpu -and $gpu.MiB -ge 3800) {
+        $Reqs = "requirements-nvidia.txt"
+        $gpuNote = "พบการ์ดจอ $($gpu.Name) ($([math]::Round($gpu.MiB / 1024, 1)) GB) จะใช้ชุดที่ใช้การ์ดจอช่วยประมวลผล"
+    } elseif ($gpu) {
+        $gpuNote = "พบการ์ดจอ $($gpu.Name) แต่หน่วยความจำมีแค่ $([math]::Round($gpu.MiB / 1024, 1)) GB (ต้อง 4 GB ขึ้นไป) จะใช้ชุด CPU ซึ่งใช้ได้ทุกฟีเจอร์และเล็กกว่าหลาย GB"
+    }
+}
+
 # ---- 3. Python environment -----------------------------------------------------------
 Step 3 "เตรียม Python environment (.venv)"
 $VenvPy = Join-Path $Dir ".venv\Scripts\python.exe"
 $Venv = Join-Path $Dir ".venv"
+$SetFile = Join-Path $Venv "karaoke-set.txt"
+if (Test-Path $VenvPy) {
+    # The GPU and CPU sets can't share one .venv (onnxruntime vs onnxruntime-gpu): when
+    # the set changes, start a new one.
+    $had = $null
+    if (Test-Path $SetFile) { $had = (Get-Content $SetFile -Raw).Trim() }
+    elseif (Get-ChildItem (Join-Path $Venv "Lib\site-packages") -Filter "onnxruntime_gpu-*" -ErrorAction SilentlyContinue) { $had = "requirements-nvidia.txt" }
+    elseif (Test-Path (Join-Path $Venv "Lib\site-packages\onnxruntime")) { $had = "requirements.txt" }
+    if ($had -and $had -ne $Reqs) {
+        $what = @{ "requirements.txt" = "ชุด CPU"; "requirements-nvidia.txt" = "ชุดการ์ดจอ Nvidia" }
+        Info "เดิมติดตั้ง$($what[$had]) รอบนี้ใช้$($what[$Reqs]) ซึ่งติดตั้งทับกันไม่ได้ จะสร้าง .venv ใหม่ (เพลงและการตั้งค่าอยู่ครบ)"
+        Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue
+        if (Test-Path $Venv) {
+            Fail "ลบ .venv เดิมไม่ได้" "ระบบคาราโอเกะอาจเปิดอยู่ ไฟล์จึงถูกใช้งาน" `
+                 @("ปิดระบบด้วยคำสั่ง  karaoke stop  หรือปิดหน้าต่างที่รันระบบอยู่")
+        }
+    }
+}
 if (Test-Path $VenvPy) {
     Ok "มีอยู่แล้ว ($(& $VenvPy --version))"
 } else {
@@ -258,15 +302,8 @@ if (Test-Path $VenvPy) {
 }
 
 # ---- 4. Libraries --------------------------------------------------------------------
-$Reqs = "requirements.txt"
-if (Have "nvidia-smi") {
-    try {
-        & nvidia-smi *> $null
-        if ($LASTEXITCODE -eq 0) { $Reqs = "requirements-nvidia.txt" }
-    } catch { }
-}
 Step 4 "ติดตั้งไลบรารี ($Reqs) ครั้งแรกใช้เวลาหลายนาที"
-if ($Reqs -eq "requirements-nvidia.txt") { Info "พบการ์ดจอ Nvidia จะใช้ชุดที่ใช้การ์ดจอช่วยประมวลผล" }
+if ($gpuNote) { Info $gpuNote }
 & $VenvPy -m pip install --upgrade pip --quiet --disable-pip-version-check
 & $VenvPy -m pip install -r (Join-Path $Dir $Reqs) --disable-pip-version-check
 if ($LASTEXITCODE -ne 0) {
@@ -277,6 +314,7 @@ if ($LASTEXITCODE -ne 0) {
          @("ตรวจว่าเครื่องต่ออินเทอร์เน็ตอยู่",
            "ตรวจว่าไดรฟ์ที่ติดตั้งว่างอย่างน้อย 10 GB")
 }
+Set-Content -Path $SetFile -Value $Reqs -Encoding ascii
 Ok "ติดตั้งไลบรารีแล้ว"
 
 # ---- 5. The karaoke command ----------------------------------------------------------

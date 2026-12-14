@@ -8,7 +8,8 @@
 #      pacman on Linux, which ask for your password)
 #   2. downloads the project to ~/youtube-karaoke (KARAOKE_DIR=... to choose), or updates it
 #   3. makes its Python environment (.venv)
-#   4. installs the libraries; Nvidia GPU found on Linux -> requirements-nvidia.txt
+#   4. installs the libraries; Nvidia GPU with 4 GB or more on Linux -> requirements-nvidia.txt
+#      (KARAOKE_GPU=1 or 0 decides instead); a changed set gets a new .venv
 #   5. puts the `karaoke` command in ~/.local/bin and adds that folder to PATH
 # Run it again any time to update. Every problem is reported in Thai as: what went wrong,
 # the likely cause, and numbered steps to do next.
@@ -164,6 +165,43 @@ install_tools_linux() {
   esac
 }
 
+# Which library set: requirements-nvidia.txt for an Nvidia GPU with 4 GB or more (Linux),
+# else requirements.txt. A small card (e.g. GeForce GT 1030, 2 GB) gains little and may not
+# run CUDA at all, while the GPU set adds several GB. KARAOKE_GPU=1 / 0 decides instead.
+# Sets REQS and GPU_NOTE.
+choose_reqs() {
+  REQS="requirements.txt" GPU_NOTE=""
+  [ "$(uname -s)" = "Linux" ] || return 0
+  case "${KARAOKE_GPU:-}" in
+    1) REQS="requirements-nvidia.txt" GPU_NOTE="ใช้ชุดการ์ดจอ Nvidia ตามที่ตั้ง KARAOKE_GPU=1"; return 0 ;;
+    0) GPU_NOTE="ใช้ชุด CPU ตามที่ตั้ง KARAOKE_GPU=0"; return 0 ;;
+  esac
+  have nvidia-smi || return 0
+  local line name mib
+  line="$(nvidia-smi --query-gpu=memory.total,name --format=csv,noheader,nounits 2>/dev/null |
+    sort -t, -k1,1 -rn | head -1 || true)"
+  mib="$(printf '%s' "$line" | cut -d, -f1 | tr -dc '0-9')"
+  name="$(printf '%s' "$line" | cut -d, -f2- | sed 's/^ *//')"
+  [ -n "$mib" ] || return 0
+  local gb
+  gb="$(awk -v m="$mib" 'BEGIN { printf "%.1f", m / 1024 }')"
+  if [ "$mib" -ge 3800 ]; then
+    REQS="requirements-nvidia.txt"
+    GPU_NOTE="พบการ์ดจอ $name ($gb GB) จะใช้ชุดที่ใช้การ์ดจอช่วยประมวลผล"
+  else
+    GPU_NOTE="พบการ์ดจอ $name แต่หน่วยความจำมีแค่ $gb GB (ต้อง 4 GB ขึ้นไป) จะใช้ชุด CPU ซึ่งใช้ได้ทุกฟีเจอร์และเล็กกว่าหลาย GB"
+  fi
+}
+
+# The set an existing .venv was made with: its karaoke-set.txt, else what is installed.
+venv_set() {
+  local venv="$1"
+  if [ -f "$venv/karaoke-set.txt" ]; then tr -d '[:space:]' <"$venv/karaoke-set.txt"
+  elif ls -d "$venv"/lib/python3*/site-packages/onnxruntime_gpu-* >/dev/null 2>&1; then echo requirements-nvidia.txt
+  elif ls -d "$venv"/lib/python3*/site-packages/onnxruntime >/dev/null 2>&1; then echo requirements.txt
+  fi
+}
+
 # Everything below runs inside main, called on the last line: with `curl ... | bash` the
 # whole script is read before anything runs, so no step can swallow the rest of it.
 main() {
@@ -275,7 +313,20 @@ else
 fi
 
 # ---- 3. Python environment -----------------------------------------------------------
+choose_reqs
 step 3 "เตรียม Python environment (.venv)"
+if [ -x "$DIR/.venv/bin/python" ]; then
+  # The GPU and CPU sets can't share one .venv (onnxruntime vs onnxruntime-gpu).
+  local had
+  had="$(venv_set "$DIR/.venv")"
+  if [ -n "$had" ] && [ "$had" != "$REQS" ]; then
+    local from="ชุด CPU" to="ชุด CPU"
+    [ "$had" = "requirements-nvidia.txt" ] && from="ชุดการ์ดจอ Nvidia"
+    [ "$REQS" = "requirements-nvidia.txt" ] && to="ชุดการ์ดจอ Nvidia"
+    info "เดิมติดตั้ง$from รอบนี้ใช้$to ซึ่งติดตั้งทับกันไม่ได้ จะสร้าง .venv ใหม่ (เพลงและการตั้งค่าอยู่ครบ)"
+    rm -rf "$DIR/.venv"
+  fi
+fi
 if [ -x "$DIR/.venv/bin/python" ]; then
   ok "มีอยู่แล้ว ($("$DIR/.venv/bin/python" --version))"
 else
@@ -289,18 +340,16 @@ else
 fi
 
 # ---- 4. Libraries --------------------------------------------------------------------
-local reqs="requirements.txt"
-if [ "$(uname -s)" = "Linux" ] && have nvidia-smi && nvidia-smi >/dev/null 2>&1; then
-  reqs="requirements-nvidia.txt"
-fi
+local reqs="$REQS"
 step 4 "ติดตั้งไลบรารี ($reqs) ครั้งแรกใช้เวลาหลายนาที"
-[ "$reqs" = "requirements-nvidia.txt" ] && info "พบการ์ดจอ Nvidia จะใช้ชุดที่ใช้การ์ดจอช่วยประมวลผล"
+if [ -n "$GPU_NOTE" ]; then info "$GPU_NOTE"; fi
 { "$DIR/.venv/bin/python" -m pip install --upgrade pip --quiet --disable-pip-version-check &&
   "$DIR/.venv/bin/python" -m pip install -r "$DIR/$reqs" --disable-pip-version-check; } ||
   fail "ติดตั้งไลบรารี Python ไม่สำเร็จ" \
     "มักเกิดจากอินเทอร์เน็ตหลุดหรือช้าระหว่างดาวน์โหลด หรือดิสก์เต็ม (ตอนนี้ว่าง $(free_gb "$DIR") GB) ดูรายละเอียดในข้อความภาษาอังกฤษด้านบน" \
     "ตรวจว่าเครื่องต่ออินเทอร์เน็ตอยู่" \
     "ตรวจว่าดิสก์ว่างอย่างน้อย 10 GB"
+printf '%s\n' "$reqs" >"$DIR/.venv/karaoke-set.txt"
 ok "ติดตั้งไลบรารีแล้ว"
 
 # ---- 5. The karaoke command ----------------------------------------------------------
