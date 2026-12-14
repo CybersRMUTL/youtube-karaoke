@@ -58,7 +58,7 @@ def test_link_skips_youtube_search(monkeypatch):
     assert [r["video_id"] for r in out["results"]] == [VID]
 
 
-def test_search_results_are_kept(monkeypatch):
+def test_search_results_are_kept(monkeypatch, tmp_path):
     calls = []
 
     def fake_search(q, limit=8):
@@ -68,6 +68,7 @@ def test_search_results_are_kept(monkeypatch):
 
     monkeypatch.setattr(ys, "_yt_search_sync", fake_search)
     monkeypatch.setattr(ys, "_search_cache", {})
+    monkeypatch.setattr(ys, "_SEARCH_CACHE_PATH", tmp_path / "search_cache.json")
     first = asyncio.run(ys.search_songs("Some  Song"))
     n = len(calls)
     again = asyncio.run(ys.search_songs("some song"))
@@ -77,7 +78,7 @@ def test_search_results_are_kept(monkeypatch):
     assert len(calls) == n + 1  # another mode is another search
 
 
-def test_empty_results_are_not_kept(monkeypatch):
+def test_empty_results_are_not_kept(monkeypatch, tmp_path):
     calls = []
 
     def fake_search(q, limit=8):
@@ -86,6 +87,24 @@ def test_empty_results_are_not_kept(monkeypatch):
 
     monkeypatch.setattr(ys, "_yt_search_sync", fake_search)
     monkeypatch.setattr(ys, "_search_cache", {})
+    monkeypatch.setattr(ys, "_SEARCH_CACHE_PATH", tmp_path / "search_cache.json")
     asyncio.run(ys.search_songs("nothing", mode="karaoke"))
     asyncio.run(ys.search_songs("nothing", mode="karaoke"))
     assert len(calls) == 2
+
+
+def test_search_results_last_across_a_restart(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_search(q, limit=8):
+        calls.append(q)
+        return [{"video_id": VID, "title": "x karaoke", "channel": "c", "duration": 1,
+                 "duration_text": "0:01", "thumbnail": "", "is_karaoke": True}]
+
+    monkeypatch.setattr(ys, "_yt_search_sync", fake_search)
+    monkeypatch.setattr(ys, "_SEARCH_CACHE_PATH", tmp_path / "search_cache.json")
+    monkeypatch.setattr(ys, "_search_cache", {})
+    first = asyncio.run(ys.search_songs("song", mode="karaoke"))
+    monkeypatch.setattr(ys, "_search_cache", None)  # as after a restart: read from disk
+    again = asyncio.run(ys.search_songs("song", mode="karaoke"))
+    assert len(calls) == 1 and again["results"] == first["results"]

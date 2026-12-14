@@ -52,6 +52,7 @@ PREFERRED_LANGS = ("th", "en", "ja", "ko", "zh", "zh-Hans", "zh-Hant")
 
 _INFO_CACHE_TTL_SEC = 900  # 15 minutes
 _LIMITED_RETRY_S = 180  # YouTube limiting this address: ask again after this long
+_DOWNLOAD_WAIT_S = 300  # lyrics wait this long for a song's download to keep its details
 _info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _sub_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 
@@ -228,16 +229,42 @@ async def _song_from_link(video_id: str) -> dict[str, Any]:
     }
 
 
-# Search results kept for a while: the same song is often searched again at a party,
-# and each search is one or two requests to YouTube.
-_SEARCH_CACHE_TTL_S = 600
-_SEARCH_CACHE_MAX = 200
-_search_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+# Search results kept for days, on disk (.cache/search_cache.json), so they last across
+# restarts: the same songs are searched party after party, and each search is one or two
+# requests to YouTube.
+_SEARCH_CACHE_TTL_S = 7 * 24 * 3600
+_SEARCH_CACHE_MAX = 2000
+_SEARCH_CACHE_PATH = CACHE_DIR / "search_cache.json"
+_search_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] | None = None
+
+
+def _load_search_cache() -> dict[tuple[str, str], tuple[float, dict[str, Any]]]:
+    global _search_cache
+    if _search_cache is None:
+        _search_cache = {}
+        try:
+            for row in json.loads(_SEARCH_CACHE_PATH.read_text()):
+                q, mode, t, result = row
+                _search_cache[(str(q), str(mode))] = (float(t), dict(result))
+        except (OSError, ValueError, TypeError):
+            pass
+    return _search_cache
+
+
+def _save_search_cache() -> None:
+    rows = [[q, m, t, r] for (q, m), (t, r) in (_search_cache or {}).items()]
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _SEARCH_CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False))
+        tmp.replace(_SEARCH_CACHE_PATH)
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"[Search] could not keep results: {exc}", flush=True)
 
 
 async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
     """Search YouTube for songs, or take a pasted YouTube link as the one result.
-    Search results are kept for 10 minutes per (query, mode)."""
+    Search results are kept for 7 days per (query, mode), across restarts."""
     clean_query = query.strip()
     if not clean_query:
         return {"query": "", "mode": mode, "has_karaoke_match": False, "results": []}
@@ -254,17 +281,19 @@ async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
         }
 
     key = (" ".join(clean_query.lower().split()), mode)
-    now = time.monotonic()
-    hit = _search_cache.get(key)
-    if hit and now - hit[0] < _SEARCH_CACHE_TTL_S:
+    now = time.time()
+    cache = _load_search_cache()
+    hit = cache.get(key)
+    if hit and 0 <= now - hit[0] < _SEARCH_CACHE_TTL_S:
         return {**hit[1], "cached": True}
     result = await _search_youtube(clean_query, mode)
     if result["results"]:  # an empty answer may be YouTube refusing: ask again next time
-        for k in [k for k, (t, _r) in _search_cache.items() if now - t >= _SEARCH_CACHE_TTL_S]:
-            del _search_cache[k]
-        if len(_search_cache) >= _SEARCH_CACHE_MAX:
-            del _search_cache[min(_search_cache, key=lambda k: _search_cache[k][0])]
-        _search_cache[key] = (now, result)
+        for k in [k for k, (t, _r) in cache.items() if now - t >= _SEARCH_CACHE_TTL_S]:
+            del cache[k]
+        if len(cache) >= _SEARCH_CACHE_MAX:
+            del cache[min(cache, key=lambda k: cache[k][0])]
+        cache[key] = (now, result)
+        _save_search_cache()
     return result
 
 
@@ -387,6 +416,19 @@ async def get_video_info(video_id: str, saved_ok: bool = False) -> dict[str, Any
         saved = _load_saved_info(video_id)
         if saved:
             return saved
+        lock = _download_locks.get(video_id)
+        if lock is not None and lock.locked():
+            # Being downloaded right now: that download keeps the details, so wait for
+            # it rather than ask YouTube twice at once.
+            try:
+                async with asyncio.timeout(_DOWNLOAD_WAIT_S):
+                    async with lock:
+                        pass
+            except TimeoutError:
+                pass
+            saved = _load_saved_info(video_id)
+            if saved:
+                return saved
 
     info = await asyncio.to_thread(_extract_info_sync, video_id)
     _info_cache[video_id] = (now, info)
@@ -508,8 +550,9 @@ def _save_setting(key: str, value: Any) -> None:
 
 
 # Songs already downloaded below the chosen quality get a sharper picture in the
-# background. The host can turn this off: every upgrade is another YouTube download.
-_picture_upgrades = _read_settings().get("picture_upgrades", True) is not False
+# background, if the host turns this on: every upgrade is another YouTube download, so
+# it is off unless chosen (fewer requests, less chance of the address being blocked).
+_picture_upgrades = _read_settings().get("picture_upgrades", False) is True
 
 
 def get_picture_upgrades() -> bool:
@@ -757,7 +800,15 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([url])
+        # The download already reads the song's details: keep them, so the lyrics
+        # don't ask YouTube a second time for the same song.
+        info = ydl.extract_info(url, download=True)
+    if info and info.get("duration") and not _info_path(video_id).exists():
+        try:
+            _save_info(video_id, info)
+            _remember_song_language(video_id, info)
+        except Exception as exc:
+            print(f"[YouTube] {video_id}: could not keep its details: {exc}", flush=True)
 
     # Move downloaded file to final .mp4 path
     merged = CACHE_DIR / f"{video_id}.part.mp4"

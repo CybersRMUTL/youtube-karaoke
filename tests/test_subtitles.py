@@ -450,11 +450,15 @@ def test_cache_pruning_keeps_songs_in_the_room(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
-        def download(self, urls):
+        def extract_info(self, url, download=False):
             (tmp_path / "newsong0001.part.mp4").write_bytes(b"y")
+            return {"title": "เพลงใหม่", "duration": 200, "formats": [{"url": "stream"}]}
 
     monkeypatch.setattr(ys.yt_dlp, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr(ys, "_remember_song_language", lambda *_a: None)
     ys._download_media_sync("newsong0001", tmp_path / "newsong0001.mp4")
+    # The download keeps the song's details, so its lyrics don't ask YouTube again.
+    assert ys._load_saved_info("newsong0001")["title"] == "เพลงใหม่"
     left = sorted(p.stem for p in tmp_path.glob("*.mp4"))
     # Oldest unprotected files go first; the queued song stays although it is the oldest.
     assert left == ["newsong0001", "queued00001"]
@@ -1052,3 +1056,27 @@ def test_an_expired_kept_track_address_is_refreshed_once(monkeypatch, tmp_path):
     assert lines and urls == ["old", "new"]
     asyncio.run(ys._yt_track_lines("expired0001", old, ("th", "manual", [{"ext": "json3", "url": "old"}])))
     assert urls == ["old", "new"]  # kept on disk now
+
+
+def test_lyrics_wait_for_a_download_in_progress_instead_of_asking_youtube(monkeypatch, tmp_path):
+    """The download keeps the song's details; lyrics asked for meanwhile wait for it."""
+    import asyncio
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_info_cache", {})
+    monkeypatch.setattr(ys, "_download_locks", {})
+    asked = []
+    monkeypatch.setattr(ys, "_extract_info_sync", lambda vid: asked.append(vid) or {"title": "x", "duration": 1})
+
+    async def run():
+        lock = ys._download_locks.setdefault("waiting0001", asyncio.Lock())
+        await lock.acquire()
+        task = asyncio.create_task(ys.get_video_info("waiting0001", saved_ok=True))
+        await asyncio.sleep(0.05)
+        ys._save_info("waiting0001", {"title": "เพลง", "duration": 200, "formats": [1]})
+        lock.release()
+        return await task
+
+    info = asyncio.run(run())
+    assert info["title"] == "เพลง" and info["_saved"] and asked == []

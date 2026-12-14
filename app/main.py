@@ -864,6 +864,9 @@ async def _keep_room_ready() -> None:
             v
             for v in state.room_video_ids()
             if v not in state.subtitle_status
+            # Not downloaded yet: its download keeps the song's details, so checking
+            # now would ask YouTube a second time for them.
+            and is_media_cached(v)
             and failures.get(v, 0) < 3
             and time.monotonic() >= limited_until.get(v, 0.0)
         ]
