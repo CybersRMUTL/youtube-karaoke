@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+
+# Claude skill notes: kept on this machine only
+.agents/
