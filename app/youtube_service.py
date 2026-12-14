@@ -269,8 +269,12 @@ async def search_songs(query: str, mode: str = "auto") -> dict[str, Any]:
 
 
 async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
-    """'original': the song as it is (singer's voice / MV); 'karaoke': '<query> karaoke'.
-    'auto': both, originals first, then the karaoke versions."""
+    """In 'auto' mode:
+      1. Searches '<query> karaoke' first.
+      2. If karaoke-tagged results exist, returns them first, plus original results for fallback.
+      3. If no karaoke-tagged results are found, falls back to '<query>' (original/MV)
+         so the player can use sweeping subtitle lyrics.
+    """
 
     if mode == "karaoke":
         items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 10)
@@ -290,34 +294,39 @@ async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
             "results": items,
         }
 
-    # Auto: the originals first, then the karaoke versions (both searches at once).
-    original_items, karaoke_items = await asyncio.gather(
-        asyncio.to_thread(_yt_search_sync, clean_query, 8),
-        asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 8),
-    )
+    # Auto mode: run karaoke search first, and also original search if needed
+    karaoke_items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", 8)
+    strong_karaoke = [i for i in karaoke_items if i["is_karaoke"]]
+
+    if strong_karaoke:
+        # Also include up to 4 non-karaoke/original options in case user wants MV + sweeping subs
+        original_items = await asyncio.to_thread(_yt_search_sync, clean_query, 4)
+        seen = {i["video_id"] for i in strong_karaoke}
+        merged = list(strong_karaoke)
+        for item in karaoke_items + original_items:
+            if item["video_id"] not in seen:
+                seen.add(item["video_id"])
+                merged.append(item)
+        return {
+            "query": clean_query,
+            "mode": "auto",
+            "has_karaoke_match": True,
+            "results": merged[:12],
+        }
+
+    # Fallback: no strong karaoke match found -> search original song for subtitle karaoke mode
+    fallback_items = await asyncio.to_thread(_yt_search_sync, clean_query, 8)
+    seen = {i["video_id"] for i in fallback_items}
+    for item in karaoke_items:
+        if item["video_id"] not in seen:
+            seen.add(item["video_id"])
+            fallback_items.append(item)
     return {
         "query": clean_query,
         "mode": "auto",
-        "has_karaoke_match": any(i["is_karaoke"] for i in original_items + karaoke_items),
-        "results": merge_original_first(original_items, karaoke_items)[:12],
+        "has_karaoke_match": False,
+        "results": fallback_items[:10],
     }
-
-
-def merge_original_first(
-    original_items: list[dict[str, Any]], karaoke_items: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Originals (not karaoke-tagged) first, then karaoke versions, each video once."""
-    seen: set[str] = set()
-    merged: list[dict[str, Any]] = []
-    for item in (
-        [i for i in original_items if not i["is_karaoke"]]
-        + [i for i in karaoke_items + original_items if i["is_karaoke"]]
-        + [i for i in karaoke_items if not i["is_karaoke"]]
-    ):
-        if item["video_id"] not in seen:
-            seen.add(item["video_id"])
-            merged.append(item)
-    return merged
 
 
 def _base_ydl_opts() -> dict[str, Any]:
