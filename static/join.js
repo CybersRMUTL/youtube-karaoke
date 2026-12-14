@@ -26,22 +26,6 @@ const queueCountEl = document.getElementById("g-queue-count");
 const queueEmptyEl = document.getElementById("g-queue-empty");
 const queueListEl = document.getElementById("g-queue-list");
 const toastEl = document.getElementById("g-toast");
-const themePickBtns = document.querySelectorAll("[data-theme-pick]");
-
-function applyPastelTheme(theme) {
-  const chosen = ["pink", "sky", "mint", "peach"].includes(theme) ? theme : "pink";
-  document.documentElement.dataset.theme = chosen;
-  localStorage.setItem("karaoke_pastel_theme", chosen);
-  themePickBtns.forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.themePick === chosen);
-  });
-}
-
-themePickBtns.forEach((btn) => {
-  btn.addEventListener("click", () => applyPastelTheme(btn.dataset.themePick));
-});
-applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
-
 let guestName = (localStorage.getItem("karaoke_guest_name") || "").trim();
 let guestRequestsEnabled = true;
 let lastState = null;

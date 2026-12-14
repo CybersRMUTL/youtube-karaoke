@@ -125,22 +125,6 @@ const btnToggleGuest = document.getElementById("btn-toggle-guest");
 const btnLogout = document.getElementById("btn-logout");
 const ctrlQrBox = document.getElementById("ctrl-qr-box");
 const ctrlQrDesc = document.getElementById("ctrl-qr-desc");
-const themePickBtns = document.querySelectorAll("[data-theme-pick]");
-
-function applyPastelTheme(theme) {
-  const chosen = ["pink", "sky", "mint", "peach"].includes(theme) ? theme : "pink";
-  document.documentElement.dataset.theme = chosen;
-  localStorage.setItem("karaoke_pastel_theme", chosen);
-  themePickBtns.forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.themePick === chosen);
-  });
-}
-
-themePickBtns.forEach((btn) => {
-  btn.addEventListener("click", () => applyPastelTheme(btn.dataset.themePick));
-});
-applyPastelTheme(localStorage.getItem("karaoke_pastel_theme") || "pink");
-
 // Light / dark / follow the device. Remembered on this device only.
 const COLOR_MODES = {
   auto: { icon: "🌓", label: "โหมดสี: ตามเครื่อง (กดเพื่อเปลี่ยนเป็นสว่าง)" },

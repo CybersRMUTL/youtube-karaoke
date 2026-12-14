@@ -4,18 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>เข้าสู่ระบบผู้ควบคุม — Karaoke Controller</title>
+  <link rel="stylesheet" href="/static/macos.css">
+  <script src="/static/appearance.js"></script>
   <style>
-    :root {
-      color-scheme: light;
-      --bg-grad: linear-gradient(160deg, #fff1f5 0%, #ffe4ec 55%, #fff8fa 100%);
-      --panel: #ffffff;
-      --surface: #fff5f8;
-      --border: rgba(219, 39, 119, 0.16);
-      --text: #3b1d2e;
-      --muted: #8a6277;
-      --accent-text: #be185d;
-      --btn-grad: linear-gradient(135deg, #f472b6, #fb7185);
-    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -23,34 +14,31 @@
       display: grid;
       place-items: center;
       padding: 1.5rem;
-      background: var(--bg-grad);
-      color: var(--text);
-      font-family: system-ui, -apple-system, "Noto Sans Thai", sans-serif;
     }
     .login-card {
       inline-size: 100%;
       max-inline-size: 400px;
       padding: 2rem 1.75rem;
-      border-radius: 22px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      box-shadow: 0 14px 36px rgba(219, 39, 119, 0.1);
+      border-radius: var(--radius-window);
+      background: var(--window);
+      backdrop-filter: var(--material-blur);
+      -webkit-backdrop-filter: var(--material-blur);
+      box-shadow: var(--window-shadow), inset 0 0.5px 0 var(--window-edge);
       text-align: center;
     }
     .badge {
       display: inline-block;
       padding: 0.25rem 0.75rem;
-      border-radius: 999px;
-      background: #fce7f3;
-      color: var(--accent-text);
+      border-radius: 5px;
+      background: var(--fill);
+      color: var(--muted);
       font-size: 0.76rem;
-      font-weight: 700;
+      font-weight: 600;
       margin-bottom: 0.85rem;
     }
     h1 {
       margin: 0 0 0.45rem;
       font-size: 1.35rem;
-      color: var(--accent-text);
     }
     p {
       margin: 0 0 1.4rem;
@@ -66,9 +54,9 @@
     input {
       min-block-size: 46px;
       padding: 0.55rem 0.9rem;
-      border-radius: 12px;
-      border: 1px solid #fbcfe8;
-      background: var(--surface);
+      border-radius: 10px;
+      border: 0.5px solid var(--control-edge);
+      background: var(--field);
       color: var(--text);
       font: inherit;
       font-size: 1.15rem;
@@ -78,9 +66,10 @@
     button {
       min-block-size: 46px;
       border: none;
-      border-radius: 12px;
-      background: var(--btn-grad);
-      color: #ffffff;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-on);
+      box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
       font: inherit;
       font-weight: 700;
       cursor: pointer;
@@ -89,7 +78,7 @@
       margin-top: 0.75rem;
       font-size: 0.84rem;
       font-weight: 600;
-      color: #e11d48;
+      color: var(--red);
       min-block-size: 1.2em;
     }
     .back-link {

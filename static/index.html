@@ -4,16 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>YouTube Karaoke System</title>
+  <link rel="stylesheet" href="/static/macos.css">
+  <script src="/static/appearance.js"></script>
   <style>
     :root {
-      color-scheme: light;
-      --bg: #fff1f5;
-      --card: #ffffff;
-      --border: rgba(236, 72, 153, 0.18);
-      --text: #3b1d2e;
-      --muted: #8a6277;
-      --accent: #ec4899;
-      --pink: #be185d;
+      --card: var(--window);
+      --border: var(--separator);
     }
     * { box-sizing: border-box; }
     body {
@@ -22,9 +18,6 @@
       display: grid;
       place-items: center;
       padding: 1.5rem;
-      background: linear-gradient(150deg, #fff1f5 0%, #ffe4ec 55%, #fff7ed 100%);
-      color: var(--text);
-      font-family: system-ui, -apple-system, "Noto Sans Thai", sans-serif;
     }
     main {
       inline-size: 100%;
@@ -51,9 +44,11 @@
       flex-direction: column;
       gap: 0.75rem;
       padding: 1.75rem;
-      border-radius: 20px;
+      border-radius: var(--radius-window);
       background: var(--card);
-      border: 1px solid var(--border);
+      backdrop-filter: var(--material-blur);
+      -webkit-backdrop-filter: var(--material-blur);
+      box-shadow: var(--window-shadow), inset 0 0.5px 0 var(--window-edge);
       text-decoration: none;
       color: inherit;
       text-align: left;
@@ -61,25 +56,25 @@
     }
     .card:hover {
       transform: translateY(-3px);
-      border-color: var(--accent);
+      box-shadow: var(--window-shadow), 0 0 0 2px var(--accent);
     }
     .tag {
       display: inline-block;
       align-self: flex-start;
       padding: 0.25rem 0.75rem;
-      border-radius: 999px;
+      border-radius: 5px;
       font-size: 0.75rem;
-      font-weight: 700;
-      background: rgba(56, 189, 248, 0.15);
-      color: var(--accent);
+      font-weight: 600;
+      background: var(--blue-fill);
+      color: var(--blue-text);
     }
     .tag.ctrl {
-      background: rgba(244, 114, 182, 0.15);
-      color: var(--pink);
+      background: var(--pink-fill);
+      color: var(--pink-text);
     }
     .tag.join {
-      background: rgba(16, 185, 129, 0.14);
-      color: #047857;
+      background: var(--green-fill);
+      color: var(--green-text);
     }
     .visual {
       margin-top: auto;
@@ -87,9 +82,9 @@
       inline-size: min(100%, 200px);
       aspect-ratio: 1;
       padding: 0.6rem;
-      border-radius: 16px;
+      border-radius: 12px;
       background: #fff;
-      border: 1px solid var(--border);
+      box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12);
     }
     .visual svg,
     .visual img {
@@ -109,9 +104,9 @@
       font-weight: 400;
       color: var(--muted);
     }
-    .stage-url { color: #0369a1; }
-    .control-url { color: var(--pink); }
-    .join-url { color: #047857; }
+    .stage-url { color: var(--blue-text); }
+    .control-url { color: var(--pink-text); }
+    .join-url { color: var(--green-text); }
     .card h2 {
       margin: 0;
       font-size: 1.35rem;
@@ -138,8 +133,10 @@
       margin-block-start: 1rem;
       padding: 0.7rem 1.2rem;
       border-radius: 16px;
-      background: rgba(255, 255, 255, 0.7);
-      border: 1px dashed var(--border);
+      background: var(--window);
+      backdrop-filter: var(--material-blur);
+      -webkit-backdrop-filter: var(--material-blur);
+      box-shadow: var(--window-shadow);
       font-size: 0.92rem;
       color: var(--text);
     }
@@ -148,13 +145,13 @@
     .cert-note > span + span:not([hidden])::before { content: "·"; margin-inline-end: 1rem; color: var(--muted); }
     .cert-dl {
       padding: 0.4rem 0.9rem;
-      border-radius: 999px;
-      background: #0369a1;
-      color: #fff;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--accent-on);
       font-weight: 600;
       text-decoration: none;
     }
-    .cert-dl:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 2px; }
+    .cert-dl:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
     .cert-note details { flex-basis: 100%; text-align: left; color: var(--muted); font-size: 0.85rem; }
     .cert-note details:not([open]) { flex-basis: auto; }
     .cert-note summary { cursor: pointer; color: var(--muted); }

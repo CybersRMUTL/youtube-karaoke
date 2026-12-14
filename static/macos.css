@@ -1,0 +1,198 @@
+/* The look shared by every page: macOS system colours, translucent materials over a
+   soft wallpaper, the system font, light or dark following the device (or the choice
+   saved on it). appearance.js sets data-accent and data-dark before the page draws. */
+
+:root {
+  color-scheme: light;
+
+  /* Accent: macOS System Settings > Appearance > Accent colour */
+  --accent: #007aff;
+  --accent-on: #ffffff;
+
+  /* Labels and fills (light) */
+  --text: rgba(0, 0, 0, 0.86);
+  --muted: rgba(60, 60, 67, 0.64);
+  --faint: rgba(60, 60, 67, 0.32);
+  --separator: rgba(60, 60, 67, 0.16);
+  --fill: rgba(120, 120, 128, 0.1);
+  --fill-hover: rgba(120, 120, 128, 0.17);
+  --control: #ffffff;
+  --control-edge: rgba(0, 0, 0, 0.1);
+  --control-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.14);
+  --field: rgba(255, 255, 255, 0.82);
+
+  /* Materials */
+  --window: rgba(246, 246, 248, 0.68);
+  --sheet: rgba(250, 250, 252, 0.86);
+  --bar: rgba(246, 246, 248, 0.72);
+  --material-blur: saturate(180%) blur(28px);
+  --window-edge: rgba(255, 255, 255, 0.7);
+  --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 12px 32px rgba(0, 0, 0, 0.08);
+  --sheet-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 28px 80px rgba(0, 0, 0, 0.24);
+  --wallpaper-base: #eef0f6;
+  --wallpaper-glow: 30%;
+
+  /* System colours: tint (fill) and text on it */
+  --green: #28a745;
+  --green-fill: rgba(52, 199, 89, 0.16);
+  --green-text: #1d7d35;
+  --orange: #ff9500;
+  --orange-fill: rgba(255, 149, 0, 0.17);
+  --orange-text: #b25e00;
+  --pink: #ff2d55;
+  --pink-fill: rgba(255, 45, 85, 0.13);
+  --pink-text: #c4153d;
+  --blue: #007aff;
+  --blue-fill: rgba(0, 122, 255, 0.12);
+  --blue-text: #0062cc;
+  --red: #ff3b30;
+  --yellow: #ffcc00;
+
+  --radius-window: 14px;
+  --radius-control: 8px;
+  --radius-row: 10px;
+  --target-size: 32px;
+
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Sukhumvit Set",
+    "Thonburi", "Noto Sans Thai", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-accent="purple"] { --accent: #953de0; }
+:root[data-accent="pink"] { --accent: #f4245f; }
+:root[data-accent="red"] { --accent: #ec3a32; }
+:root[data-accent="orange"] { --accent: #f2850d; }
+:root[data-accent="green"] { --accent: #2fa84b; }
+:root[data-accent="graphite"] { --accent: #8c8c91; }
+
+:root[data-dark="true"] {
+  color-scheme: dark;
+  --text: rgba(255, 255, 255, 0.88);
+  --muted: rgba(235, 235, 245, 0.6);
+  --faint: rgba(235, 235, 245, 0.3);
+  --separator: rgba(255, 255, 255, 0.11);
+  --fill: rgba(120, 120, 128, 0.2);
+  --fill-hover: rgba(120, 120, 128, 0.3);
+  --control: rgba(255, 255, 255, 0.13);
+  --control-edge: rgba(255, 255, 255, 0.06);
+  --control-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.4), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --field: rgba(255, 255, 255, 0.06);
+  --window: rgba(36, 36, 40, 0.62);
+  --sheet: rgba(44, 44, 48, 0.9);
+  --bar: rgba(30, 30, 34, 0.72);
+  --window-edge: rgba(255, 255, 255, 0.1);
+  --window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), 0 14px 36px rgba(0, 0, 0, 0.35);
+  --sheet-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 30px 90px rgba(0, 0, 0, 0.6);
+  --wallpaper-base: #15161b;
+  --wallpaper-glow: 34%;
+  --green: #30d158;
+  --green-fill: rgba(48, 209, 88, 0.18);
+  --green-text: #4ade7b;
+  --orange: #ff9f0a;
+  --orange-fill: rgba(255, 159, 10, 0.18);
+  --orange-text: #ffb340;
+  --pink: #ff375f;
+  --pink-fill: rgba(255, 55, 95, 0.18);
+  --pink-text: #ff6b88;
+  --blue: #0a84ff;
+  --blue-fill: rgba(10, 132, 255, 0.2);
+  --blue-text: #5eb0ff;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+}
+
+:root[data-dark="true"][data-accent="blue"],
+:root[data-dark="true"]:not([data-accent]) { --accent: #0a84ff; }
+:root[data-dark="true"][data-accent="purple"] { --accent: #bf5af2; }
+:root[data-dark="true"][data-accent="pink"] { --accent: #ff375f; }
+:root[data-dark="true"][data-accent="red"] { --accent: #ff453a; }
+:root[data-dark="true"][data-accent="orange"] { --accent: #ff9f0a; --accent-on: #1c1c1e; }
+:root[data-dark="true"][data-accent="green"] { --accent: #30d158; --accent-on: #0b2412; }
+:root[data-dark="true"][data-accent="graphite"] { --accent: #98989d; --accent-on: #1c1c1e; }
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+/* The wallpaper: light from the accent colour, so the glass above has something to show */
+body {
+  background-color: var(--wallpaper-base);
+  background-image:
+    radial-gradient(70vmax 55vmax at 0% 0%, color-mix(in srgb, var(--accent) var(--wallpaper-glow), transparent), transparent 70%),
+    radial-gradient(60vmax 50vmax at 100% 10%, color-mix(in srgb, #5ac8fa calc(var(--wallpaper-glow) * 0.7), transparent), transparent 70%),
+    radial-gradient(70vmax 60vmax at 70% 110%, color-mix(in srgb, #ff9f0a calc(var(--wallpaper-glow) * 0.45), transparent), transparent 70%);
+  background-attachment: fixed;
+  color: var(--text);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}
+
+/* The accent picker: macOS-style swatches */
+.theme-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.theme-dot {
+  inline-size: 16px;
+  block-size: 16px;
+  min-block-size: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.theme-dot[data-accent-pick="blue"] { background: #007aff; }
+.theme-dot[data-accent-pick="purple"] { background: #953de0; }
+.theme-dot[data-accent-pick="pink"] { background: #f4245f; }
+.theme-dot[data-accent-pick="orange"] { background: #f2850d; }
+.theme-dot[data-accent-pick="green"] { background: #2fa84b; }
+.theme-dot[data-accent-pick="graphite"] { background: #8c8c91; }
+
+.theme-dot.active {
+  box-shadow: inset 0 0 0 4.5px rgba(255, 255, 255, 0.95), 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+}
+
+@media (hover: hover) {
+  .theme-dot:hover {
+    transform: scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --window: rgba(246, 246, 248, 0.98);
+    --bar: rgba(246, 246, 248, 0.98);
+    --sheet: #fafafc;
+  }
+  :root[data-dark="true"] {
+    --window: #2a2a2e;
+    --bar: #242428;
+    --sheet: #2c2c30;
+  }
+}

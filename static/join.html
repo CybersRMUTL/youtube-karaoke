@@ -4,18 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>ขอเพลงคาราโอเกะ — Guest</title>
+  <link rel="stylesheet" href="/static/macos.css">
   <link rel="stylesheet" href="/static/join.css">
+  <script src="/static/appearance.js"></script>
 </head>
 <body>
   <header class="guest-header">
     <div class="header-top">
       <h1>ขอเพลงคาราโอเกะ</h1>
       <div class="header-right">
-        <div class="theme-picker" role="group" aria-label="เลือกสีพาสเทล">
-          <button type="button" class="theme-dot active" data-theme-pick="pink" title="ชมพูพาสเทล" aria-label="ธีมชมพูพาสเทล"></button>
-          <button type="button" class="theme-dot" data-theme-pick="sky" title="ฟ้าพาสเทล" aria-label="ธีมฟ้าพาสเทล"></button>
-          <button type="button" class="theme-dot" data-theme-pick="mint" title="มิ้นท์พาสเทล" aria-label="ธีมมิ้นท์พาสเทล"></button>
-          <button type="button" class="theme-dot" data-theme-pick="peach" title="พีชพาสเทล" aria-label="ธีมพีชพาสเทล"></button>
+        <div class="theme-picker" role="group" aria-label="สีเน้น">
+          <button type="button" class="theme-dot" data-accent-pick="blue" title="สีฟ้า" aria-label="สีเน้น: ฟ้า"></button>
+          <button type="button" class="theme-dot" data-accent-pick="purple" title="สีม่วง" aria-label="สีเน้น: ม่วง"></button>
+          <button type="button" class="theme-dot" data-accent-pick="pink" title="สีชมพู" aria-label="สีเน้น: ชมพู"></button>
+          <button type="button" class="theme-dot" data-accent-pick="orange" title="สีส้ม" aria-label="สีเน้น: ส้ม"></button>
+          <button type="button" class="theme-dot" data-accent-pick="green" title="สีเขียว" aria-label="สีเน้น: เขียว"></button>
+          <button type="button" class="theme-dot" data-accent-pick="graphite" title="สีกราไฟต์" aria-label="สีเน้น: กราไฟต์"></button>
         </div>
         <button type="button" class="name-chip" id="btn-change-name" hidden>
           ผู้ร้อง: <strong id="display-guest-name"></strong> (เปลี่ยน)

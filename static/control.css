@@ -1,116 +1,28 @@
-:root,
-:root[data-theme="pink"] {
-  color-scheme: light;
-  --bg-grad: linear-gradient(160deg, #fff1f5 0%, #ffe4ec 55%, #fff8fa 100%);
-  --panel: #ffffff;
-  --surface: #fff5f8;
-  --surface-hover: #ffe4ef;
-  --border: rgba(219, 39, 119, 0.14);
-  --text: #3b1d2e;
-  --muted: #8a6277;
-  --accent: #f472b6;
-  --accent-strong: #ec4899;
-  --accent-soft: #fce7f3;
-  --accent-border: #fbcfe8;
-  --accent-text: #be185d;
-  --btn-grad: linear-gradient(135deg, #f472b6, #fb7185);
-  --mint-soft: #d1fae5;
-  --mint-text: #047857;
-  --peach-soft: #ffedd5;
-  --peach-text: #c2410c;
-  --pink-soft: #fce7f3;
-  --pink-text: #be185d;
-  --danger: #e11d48;
-  --target-size: 32px;
-  /* A chosen option is filled with the theme's deep colour, white text: unmistakable. */
-  --selected-bg: var(--accent-text);
-  --on-selected: #ffffff;
-  --field: #ffffff;
-  --glass: rgba(255, 255, 255, 0.92);
-  --sky-soft: #e0f2fe;
-  --sky-text: #0369a1;
-  --shadow: rgba(0, 0, 0, 0.06);
-}
-
-:root[data-theme="sky"] {
-  --bg-grad: linear-gradient(160deg, #f0f9ff 0%, #e0f2fe 55%, #f5fbff 100%);
-  --surface: #f0f9ff;
-  --surface-hover: #e0f2fe;
-  --border: rgba(14, 165, 233, 0.16);
-  --text: #13314a;
-  --muted: #5a7790;
-  --accent: #38bdf8;
-  --accent-strong: #0ea5e9;
-  --accent-soft: #e0f2fe;
-  --accent-border: #bae6fd;
-  --accent-text: #0369a1;
-  --btn-grad: linear-gradient(135deg, #38bdf8, #60a5fa);
-}
-
-:root[data-theme="mint"] {
-  --bg-grad: linear-gradient(160deg, #ecfdf5 0%, #d1fae5 55%, #f2fef9 100%);
-  --surface: #ecfdf5;
-  --surface-hover: #d1fae5;
-  --border: rgba(16, 185, 129, 0.16);
-  --text: #133a2c;
-  --muted: #547b6c;
-  --accent: #34d399;
-  --accent-strong: #10b981;
-  --accent-soft: #d1fae5;
-  --accent-border: #a7f3d0;
-  --accent-text: #047857;
-  --btn-grad: linear-gradient(135deg, #34d399, #2dd4bf);
-}
-
-:root[data-theme="peach"] {
-  --bg-grad: linear-gradient(160deg, #fff7ed 0%, #ffedd5 55%, #fffaf2 100%);
-  --surface: #fff7ed;
-  --surface-hover: #ffedd5;
-  --border: rgba(249, 115, 22, 0.16);
-  --text: #3f2414;
-  --muted: #8b6752;
-  --accent: #fb923c;
-  --accent-strong: #f97316;
-  --accent-soft: #ffedd5;
-  --accent-border: #fed7aa;
-  --accent-text: #c2410c;
-  --btn-grad: linear-gradient(135deg, #fb923c, #f472b6);
-}
-
-/* Dark mode: works with every colour theme above (it reads that theme's --accent).
-   data-dark is set by control.js from the ☀/☾ switch, or from the device when "auto". */
-:root[data-dark="true"] {
-  color-scheme: dark;
-  --bg-grad: linear-gradient(160deg, #15111a 0%, #1b1522 55%, #120f16 100%);
-  --panel: #1f1a25;
-  --surface: #2a2331;
-  --surface-hover: #362d3f;
-  --field: #17131c;
-  --glass: rgba(24, 19, 29, 0.9);
-  --border: rgba(255, 255, 255, 0.1);
-  --text: #f3ecf2;
-  --muted: #b3a3b1;
-  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
-  --accent-border: color-mix(in srgb, var(--accent) 45%, transparent);
-  --accent-text: color-mix(in srgb, var(--accent) 55%, #ffffff);
+/* Control page. Colours, materials and the font come from macos.css; the names below
+   are the ones this file has always used, pointed at the macOS system values. */
+:root {
+  --bg-grad: none;
+  --panel: var(--window);
+  --glass: var(--bar);
+  --surface: var(--fill);
+  --surface-hover: var(--fill-hover);
+  --border: var(--separator);
+  --accent-strong: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 38%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 82%, var(--text));
+  --btn-grad: var(--accent);
   --selected-bg: var(--accent);
-  --on-selected: #1a1020;
-  --mint-soft: rgba(16, 185, 129, 0.18);
-  --mint-text: #6ee7b7;
-  --peach-soft: rgba(249, 115, 22, 0.18);
-  --peach-text: #fdba74;
-  --pink-soft: rgba(236, 72, 153, 0.18);
-  --pink-text: #f9a8d4;
-  --sky-soft: rgba(14, 165, 233, 0.2);
-  --sky-text: #7dd3fc;
-  --danger: #fb7185;
-  --shadow: rgba(0, 0, 0, 0.35);
-}
-
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
+  --on-selected: var(--accent-on);
+  --mint-soft: var(--green-fill);
+  --mint-text: var(--green-text);
+  --peach-soft: var(--orange-fill);
+  --peach-text: var(--orange-text);
+  --pink-soft: var(--pink-fill);
+  --sky-soft: var(--blue-fill);
+  --sky-text: var(--blue-text);
+  --danger: var(--red);
+  --shadow: rgba(0, 0, 0, 0.12);
 }
 
 * {
@@ -119,10 +31,9 @@
 
 body {
   margin: 0;
-  background: var(--bg-grad);
   min-block-size: 100vh;
-  color: var(--text);
-  font-family: system-ui, -apple-system, "Noto Sans Thai", "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
   overflow-wrap: break-word;
 }
 
@@ -184,37 +95,6 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.65rem;
-}
-
-.theme-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.45rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.theme-dot {
-  min-block-size: 20px;
-  inline-size: 20px;
-  block-size: 20px;
-  padding: 0;
-  border-radius: 50%;
-  border: 2px solid var(--panel);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
-  cursor: pointer;
-}
-
-.theme-dot[data-theme-pick="pink"] { background: #f9a8d4; }
-.theme-dot[data-theme-pick="sky"] { background: #7dd3fc; }
-.theme-dot[data-theme-pick="mint"] { background: #6ee7b7; }
-.theme-dot[data-theme-pick="peach"] { background: #fdba74; }
-
-.theme-dot.active {
-  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text);
-  transform: scale(1.12);
 }
 
 .mode-btn {
@@ -441,16 +321,16 @@ button.is-popped {
 .btn-added {
   background: var(--mint-soft);
   color: var(--mint-text);
-  border-color: #6ee7b7;
+  border-color: transparent;
 }
 
 .btn-added:hover:not(:disabled) {
-  background: #a7f3d0;
+  background: color-mix(in srgb, var(--green) 26%, transparent);
 }
 
 .song-row.in-queue {
-  background: #f0fdf9;
-  border-color: #a7f3d0;
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+  border-color: transparent;
 }
 
 .btn-primary {
@@ -1118,7 +998,7 @@ input[type="range"] {
 .sfx-big-btn.sfx-score {
   background: var(--peach-soft);
   color: var(--peach-text);
-  border-color: #fed7aa;
+  border-color: transparent;
 }
 
 .mob-only-actions {
@@ -1355,12 +1235,12 @@ input[type="range"] {
   border-start-end-radius: 999px;
   border-end-end-radius: 999px;
   background: transparent;
-  color: var(--muted, #8a7380);
+  color: var(--muted);
   font-size: 0.75rem;
   cursor: pointer;
 }
 .eq-profile-del:hover,
-.eq-profile-del:focus-visible { color: #c2410c; background: rgba(194, 65, 12, 0.08); }
+.eq-profile-del:focus-visible { color: var(--red); background: var(--pink-fill); }
 
 .eq-save {
   display: flex;
@@ -1374,7 +1254,7 @@ input[type="range"] {
   margin: -0.4rem 0 0;
   min-block-size: 0;
   font-size: 0.78rem;
-  color: var(--muted, #8a7380);
+  color: var(--muted);
 }
 .eq-save-msg:empty { display: none; }
 
@@ -1573,7 +1453,7 @@ input[type="range"] {
 }
 
 .settings-dialog::backdrop {
-  background: rgba(36, 20, 32, 0.42);
+  background: rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(6px);
 }
 
@@ -1786,8 +1666,8 @@ input[type="range"] {
   border-radius: inherit;
   transition: inline-size 0.3s ease;
 }
-.cache-meter.full span { background: #d97706; }
-#cache-status.warn { color: #b45309; }
+.cache-meter.full span { background: var(--orange); }
+#cache-status.warn { color: var(--orange-text); }
 
 .cache-dialog {
   inline-size: min(94vw, 680px);
@@ -1835,7 +1715,7 @@ input[type="range"] {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
-.cache-badge.live { background: #dcfce7; color: #166534; }
+.cache-badge.live { background: var(--green-fill); color: var(--green-text); }
 .cache-item-size {
   font-weight: 700;
   font-size: 0.86rem;
@@ -1916,7 +1796,353 @@ input[type="range"] {
 
 /* A search result already downloaded on this machine: starts at once */
 .badge.on-machine {
-  background: #e0f2fe;
-  color: #0369a1;
-  border: 1px solid #bae6fd;
+  background: var(--blue-fill);
+  color: var(--blue-text);
+}
+
+
+/* ---------------------------------------------------------------------------
+   macOS layer: the window chrome and controls. Same selectors as above, so these win
+   by coming last; keep new component rules above this block.
+   --------------------------------------------------------------------------- */
+
+/* Toolbar: one translucent bar, title in the label colour */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--bar);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.brand h1,
+.panel-head h2,
+.np-panel .panel-head h2,
+.dialog-header h2 {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.panel-head h2 {
+  font-size: 0.98rem;
+}
+
+.conn-badge {
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+/* Windows of glass */
+.panel {
+  border: 0;
+  border-radius: var(--radius-window);
+  background: var(--window);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  box-shadow: var(--window-shadow), inset 0 0.5px 0 var(--window-edge);
+}
+
+/* Push buttons */
+button {
+  border-radius: var(--radius-control);
+  border: 0.5px solid var(--control-edge);
+  background: var(--control);
+  box-shadow: var(--control-shadow);
+  font-weight: 500;
+}
+
+button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--control), var(--text) 5%);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--control), var(--text) 10%);
+}
+
+.btn-primary,
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-on);
+  border-color: transparent;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-ghost,
+.btn-ghost:hover:not(:disabled),
+.drag-handle {
+  box-shadow: none;
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--fill);
+}
+
+.btn-added,
+.btn-added:hover:not(:disabled) {
+  background: var(--green-fill);
+  color: var(--green-text);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Chosen options: the accent colour, like a selected macOS toggle button */
+.btn-toggle.active,
+.preset-btn.active,
+.eq-profile.active .eq-profile-use,
+.btn-toggle.active:hover:not(:disabled),
+.preset-btn.active:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-on);
+  font-weight: 600;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2);
+}
+
+.settings-trigger,
+#tls-server-status.warn {
+  background: var(--control);
+  color: var(--text);
+  border-color: var(--control-edge);
+}
+
+.stage-link,
+.nav-link {
+  border-radius: var(--radius-control);
+  font-weight: 600;
+}
+
+.stage-link {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.nav-link {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.mode-btn {
+  min-block-size: 24px;
+  inline-size: 24px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.9rem;
+}
+
+/* Segmented controls: a sunken track, the chosen segment raised */
+.mobile-tabs {
+  background: var(--bar);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.mobile-tabs,
+.deck-tabs {
+  gap: 2px;
+}
+
+.deck-tabs {
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+
+.mob-tab,
+.deck-tab {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.mob-tab:hover:not(:disabled),
+.deck-tab:hover:not(:disabled) {
+  background: transparent;
+}
+
+.mob-tab.active,
+.deck-tab.active {
+  background: var(--control);
+  color: var(--text);
+  border: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  font-weight: 600;
+}
+
+:root[data-dark="true"] .mob-tab.active,
+:root[data-dark="true"] .deck-tab.active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Text fields and pop-up menus */
+.search-form input[type="search"],
+.list-filter,
+.lrc-form input,
+.playlist-create-form input,
+.cache-limit-input {
+  border-radius: var(--radius-control);
+  border: 0.5px solid var(--control-edge);
+  background: var(--field);
+  box-shadow: inset 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
+  color: var(--text);
+}
+
+.search-form select,
+.setting-row select,
+.cache-tools select {
+  border-radius: var(--radius-control);
+  border: 0.5px solid var(--control-edge);
+  background-color: var(--control);
+  box-shadow: var(--control-shadow);
+  color: var(--text);
+}
+
+:where(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+::placeholder {
+  color: var(--faint);
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+}
+
+/* Lists: rows on the glass, split by hairlines, with a hover fill */
+.results-list,
+.queue-list {
+  gap: 0;
+}
+
+.song-row {
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+}
+
+.song-row + .song-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: 0.5rem;
+  border-top: 0.5px solid var(--separator);
+}
+
+.song-row:hover {
+  background: var(--fill);
+}
+
+.song-row:hover::before,
+.song-row:hover + .song-row::before {
+  border-top-color: transparent;
+}
+
+.song-row.in-queue {
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+}
+
+.song-row.dragging {
+  background: var(--sheet);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.song-thumb {
+  border-radius: 5px;
+  background: var(--fill);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+}
+
+.song-row .row-actions button {
+  border-radius: 6px;
+}
+
+.song-row .row-actions .btn-primary {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  box-shadow: none;
+}
+
+/* Tags */
+.badge,
+.cache-badge {
+  border-radius: 5px;
+  font-weight: 600;
+}
+
+/* Grouped settings and tool areas: a quiet fill on the glass */
+.set-card,
+.sfx-controls-row,
+.key-fine,
+.guide-level,
+.playlist-card,
+.cache-item,
+.picker-row,
+.picker-song-name,
+.qr-url,
+.lrc-item {
+  border-color: transparent;
+  border-radius: 10px;
+}
+
+.sfx-big-btn {
+  border-radius: 12px;
+}
+
+.sfx-big-btn.sfx-crowd,
+.sfx-big-btn.sfx-score {
+  border-color: transparent;
+}
+
+.prep-bar span,
+.cache-meter span,
+.prep-steps i.now {
+  background: var(--accent);
+}
+
+/* Sheets */
+.settings-dialog {
+  border: 0;
+  border-radius: var(--radius-window);
+  background: var(--sheet);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  box-shadow: var(--sheet-shadow);
+}
+
+.settings-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.22);
+  backdrop-filter: none;
+}
+
+.dialog-header {
+  background: transparent;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+/* Scroll bars that match the material */
+.deck-column,
+.scroll-list {
+  scrollbar-color: var(--faint) transparent;
 }
