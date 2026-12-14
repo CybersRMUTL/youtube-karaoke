@@ -296,9 +296,71 @@ def _accelerator() -> str:
     providers = _ort_providers()
     if platform.system() == "Darwin" and "CoreMLExecutionProvider" in providers:
         return "coreml"
-    if "CUDAExecutionProvider" in providers:
+    if "CUDAExecutionProvider" in providers and cuda_works():
         return "cuda"
     return "cpu"
+
+
+_cuda_checked: bool | None = None
+_cuda_lock = threading.Lock()
+
+
+def cuda_works() -> bool:
+    """Whether ONNX Runtime can really run on the Nvidia GPU, tried once on a one-node model.
+
+    onnxruntime-gpu lists CUDA whenever it is installed, but on some machines the GPU
+    can't be used (a card too old for CUDA 12, an old driver, a GPU the system has
+    switched off: e.g. "CUDA failure 801"). Every model load would then print an
+    "EP Error" block and fall back to the CPU; trying here, quietly, means the CPU is
+    chosen from the start and the reason is said once, in plain words."""
+    global _cuda_checked
+    with _cuda_lock:
+        if _cuda_checked is None:
+            _cuda_checked = _try_cuda()
+        return _cuda_checked
+
+
+def _try_cuda() -> bool:
+    import contextlib
+    import io
+    import re
+
+    out = io.StringIO()
+    ok, reason = False, ""
+    try:
+        import onnxruntime as ort
+        from onnx import TensorProto, helper
+
+        _preload_cuda_libraries()
+        x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])
+        y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])
+        graph = helper.make_graph([helper.make_node("Identity", ["x"], ["y"])], "probe", [x], [y])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+        model.ir_version = min(model.ir_version, 9)
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 4  # no native warnings either
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            sess = ort.InferenceSession(
+                model.SerializeToString(),
+                sess_options=opts,
+                providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+            )
+        ok = "CUDAExecutionProvider" in sess.get_providers()
+    except Exception as exc:  # anything at all: the CPU is the safe choice
+        out.write(str(exc))
+    if not ok:
+        m = re.search(r"CUDA failure \d+[^;\n]*|CUDA error[^;\n]*|cudnn[^;\n]*", out.getvalue(), re.I)
+        lines = [re.sub(r"^.*?\.py:\d+:\s*", "", ln.strip()) for ln in out.getvalue().splitlines()]
+        lines = [ln for ln in lines if ln and not ln.startswith("warnings.warn")]
+        cuda_lines = [ln for ln in lines if "cuda" in ln.lower()]
+        reason = m.group(0).strip() if m else ((cuda_lines or lines or ["?"])[-1])[:120]
+        print(
+            f"[AI Vocal] การ์ดจอ Nvidia ใช้แยกเสียงไม่ได้ ({reason}) จึงใช้ CPU แทน\n"
+            "           ระบบใช้ได้ตามปกติ แต่แยกเสียงช้ากว่า ถ้าต้องการใช้การ์ดจอ: อัปเดตไดรเวอร์ Nvidia "
+            "เป็นรุ่นล่าสุดแล้วรีสตาร์ทเครื่อง\n"
+            "           (การ์ดรุ่นเก่ามาก เช่น GeForce 600/700 บางรุ่น ใช้กับระบบนี้ไม่ได้ ใช้ CPU ได้อย่างเดียว)"
+        )
+    return ok
 
 
 def _onnx_providers() -> list[Any] | None:

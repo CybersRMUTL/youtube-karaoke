@@ -12,6 +12,7 @@ def _fake_ort(monkeypatch, providers, system):
     monkeypatch.setitem(sys.modules, "onnxruntime", ort)
     monkeypatch.setattr(av.platform, "system", lambda: system)
     monkeypatch.delenv("KARAOKE_AI_WORKERS", raising=False)
+    monkeypatch.setattr(av, "_cuda_checked", True)  # the GPU works (tests/test_ai_vocal_device.py: when not)
 
 
 def test_an_nvidia_gpu_separates_vocals_with_cuda_two_at_a_time(monkeypatch):
