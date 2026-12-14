@@ -1227,3 +1227,36 @@ def test_search_badges_use_lyrics_kept_from_an_earlier_play(monkeypatch, tmp_pat
     monkeypatch.setattr(app_main, "search_lrclib", no_lrclib)
     r = TestClient(app).post("/api/lyrics/check", json={"songs": [{"video_id": "keptlyr0001", "title": "x"}]})
     assert r.json()["status"] == {"keptlyr0001": "yt"}
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "ด้วยรักและปลาทู",      # as written
+        "ด้วยรัก และ ปลาทู",    # spaces between words
+        "ด้วยรักแ ละปลาทู",     # a space in the wrong place
+        "ดวยรักและปลาทู",       # tone mark left out
+        "ด้วยรักและปลาทุ",      # one letter wrong
+        "มอส ปฏิภาน",           # artist, one letter wrong
+        "MOSS",                 # case, and the channel's name
+    ],
+)
+def test_search_on_this_machine_forgives_spaces_and_typos(query):
+    from app.library_service import Library
+
+    lib = Library(app_main.library.path)
+    lib.record({"video_id": "pla00000001", "title": "ด้วยรักและปลาทู - มอส ปฏิภาณ", "channel": "Moss"}, played=True)
+    lib.record({"video_id": "other000001", "title": "บุษบา - นิโคล เทริโอ", "channel": "RS"}, played=True)
+    assert [s["video_id"] for s in lib.search(query, lambda _v: True)] == ["pla00000001"]
+
+
+def test_search_on_this_machine_lists_exact_matches_before_typo_matches():
+    from app.library_service import Library
+
+    lib = Library(app_main.library.path)
+    lib.record({"video_id": "typo0000001", "title": "ฮันโหล", "channel": "c"}, played=True)
+    lib.record({"video_id": "exact000001", "title": "ฮัลโหล", "channel": "c"}, played=True)
+    assert [s["video_id"] for s in lib.search("ฮัลโหล", lambda _v: True)] == ["exact000001", "typo0000001"]
+    assert lib.search("xyzxyz", lambda _v: True) == []
+    assert lib.search("ลโ", lambda _v: True) != []  # short words: as typed, no typos allowed
+

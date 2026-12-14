@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import unicodedata
 import threading
 import time
 from pathlib import Path
@@ -92,27 +92,74 @@ class Library:
         return out
 
     def search(self, query: str, is_cached: Callable[[str], bool], mode: str = "auto", limit: int = 12) -> list[dict[str, Any]]:
-        """Downloaded songs whose title or channel has every word of query (case, spaces
-        and punctuation ignored, so Thai typed without spaces matches too): searched on
-        this machine, without asking YouTube. Karaoke clips first in "auto"."""
-        words = [_fold(w) for w in query.split()]
-        words = [w for w in words if w]
+        """Downloaded songs matching query, searched on this machine without asking YouTube.
+
+        Forgiving, as people type at a party: case, spaces and punctuation don't matter
+        (Thai typed without spaces, or with a space in the wrong place, still matches),
+        nor do Thai tone marks, and a word may be mistyped (one letter wrong in 4-7
+        letters, two in longer ones). Exact matches come first, then the closest; karaoke
+        clips first among equals in "auto"."""
+        words = [w for w in (_fold(w) for w in query.split()) if w]
         if not words:
             return []
-        hits = []
+        whole = "".join(words)  # the query with its spaces taken out
+        scored: list[tuple[tuple[int, int], dict[str, Any]]] = []
         for s in self.cached_songs(is_cached):
             if mode == "karaoke" and not s["is_karaoke"] or mode == "original" and s["is_karaoke"]:
                 continue
-            text = _fold(f"{s.get('title') or ''} {s.get('channel') or ''}")
-            if all(w in text for w in words):
-                hits.append(s)
-        hits.sort(key=lambda s: (not s["is_karaoke"], -(s["plays"] or 0)))  # stable: recent first
-        return hits[:limit]
+            score = _match(words, whole, _fold(f"{s.get('title') or ''} {s.get('channel') or ''}"))
+            if score is not None:
+                scored.append((score, s))
+        scored.sort(key=lambda x: (x[0], not x[1]["is_karaoke"], -(x[1]["plays"] or 0)))  # stable: recent first
+        return [s for _score, s in scored[:limit]]
 
 
-_NOT_WORD = re.compile(r"[\W_]+", re.UNICODE)
+# Thai tone marks, mai taikhu and thanthakhat: often mistyped or left out.
+_TONE_MARKS = dict.fromkeys(map(ord, "\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c"))
 
 
 def _fold(text: str) -> str:
-    """Lowercase, without spaces or punctuation (Thai vowel marks are kept)."""
-    return _NOT_WORD.sub("", text.casefold())
+    """Lowercase, letters, marks and digits only: no spaces or punctuation. Thai vowel
+    and tone marks are kept (they are combining marks, which \\w alone would drop)."""
+    return "".join(c for c in unicodedata.normalize("NFC", text.casefold()) if unicodedata.category(c)[0] in "LMN")
+
+
+def _allowed_typos(word: str) -> int:
+    n = len(word)
+    return 0 if n < 4 else 1 if n < 8 else 2
+
+
+def _typos_in(word: str, text: str) -> int:
+    """Fewest letters changed, added or left out for word to appear somewhere in text
+    (edit distance to the closest part of text)."""
+    prev = [0] * (len(text) + 1)  # a match may start anywhere in text
+    for i, wc in enumerate(word, 1):
+        cur = [i] + [0] * len(text)
+        for j, tc in enumerate(text, 1):
+            cur[j] = min(prev[j - 1] + (wc != tc), prev[j] + 1, cur[j - 1] + 1)
+        prev = cur
+    return min(prev)
+
+
+def _match(words: list[str], whole: str, text: str) -> tuple[int, int] | None:
+    """(tier, typos) for a song's folded title and channel, lower is better; None when
+    it doesn't match. Tiers: 0 every word as typed; 1 the same, tone marks aside; 2 with
+    typos (the query's spaces may be anywhere: its words are also tried run together)."""
+    if all(w in text for w in words):
+        return (0, 0)
+    loose_text = text.translate(_TONE_MARKS)
+    loose_words = [w.translate(_TONE_MARKS) for w in words]
+    loose_words = [w for w in loose_words if w] or loose_words
+    if all(w in loose_text for w in loose_words):
+        return (1, 0)
+    best: int | None = None
+    for parts in (loose_words, [whole.translate(_TONE_MARKS)]):
+        total = 0
+        for w in parts:
+            typos = _typos_in(w, loose_text) if w not in loose_text else 0
+            if typos > _allowed_typos(w):
+                break
+            total += typos
+        else:
+            best = total if best is None else min(best, total)
+    return None if best is None else (2, best)

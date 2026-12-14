@@ -858,6 +858,7 @@ def test_only_songs_below_the_chosen_quality_that_youtube_has_sharper_are_upgrad
 
     monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(ys, "_video_height", 1080)
+    monkeypatch.setattr(ys, "_picture_upgrades", True)  # off by default; the host turned it on
     for vid, h in (("lowlow1", 360), ("sharp01", 1080)):
         (tmp_path / f"{vid}.mp4").write_bytes(b"x")
         ys._write_video_sidecar(vid, h)
@@ -880,6 +881,7 @@ def test_a_picture_upgrade_is_tried_once_not_again_and_again(tmp_path, monkeypat
 
     monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(ys, "_video_height", 1080)
+    monkeypatch.setattr(ys, "_picture_upgrades", True)
     # YouTube's tallest is a 1070p VP9; at 1080 the download takes the 804p H.264.
     info = {"formats": [
         {"vcodec": "vp09.00.40.08", "height": 1070},
