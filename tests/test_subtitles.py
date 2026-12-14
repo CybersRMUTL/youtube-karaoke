@@ -1,6 +1,7 @@
 """Tests for karaoke classification and subtitle parsing."""
 
 import asyncio
+import json
 
 from app import lyrics_service
 from app.lyrics_service import (
@@ -771,7 +772,7 @@ def test_youtubes_song_credit_is_searched_before_the_title(monkeypatch):
     assert asked == [("X - Y", "C")]
 
 
-def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypatch):
+def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypatch, tmp_path):
     """One upload writes each chorus out, another only once: both are heard ("ok"), and
     the fuller one times more of the singing. Shorter ones after an "ok" aren't checked."""
     import asyncio
@@ -793,7 +794,9 @@ def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypa
         checked.append(len(lines))
         return (lines, {"lines": len(lines) - 1}), "ok"
 
-    async def fake_info(video_id):
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+
+    async def fake_info(video_id, saved_ok=False):
         return {"title": "เพลง - ก", "channel": "ก", "duration": 120}
 
     async def fake_search(info, duration, script):
@@ -803,7 +806,7 @@ def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypa
         return None
 
     async def no_anchor(fmts):
-        return []
+        return [], True
 
     monkeypatch.setattr(ys, "get_video_info", fake_info)
     monkeypatch.setattr(ys, "_search_lrclib_for_video", fake_search)
@@ -910,18 +913,19 @@ def test_a_subtitle_source_marked_wrong_is_skipped_for_that_song(tmp_path, monke
     monkeypatch.setattr(ys, "_BAD_SUBS_PATH", tmp_path / "bad.json")
     monkeypatch.setattr(ys, "_bad_subs", None)
     monkeypatch.setattr(ys, "_sub_cache", {})
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
     info = {
         "title": "เพลงทดสอบ", "channel": "ช่อง", "duration": 200, "description": "",
         "subtitles": {"th": [{"ext": "json3", "url": "manual"}]},
         "automatic_captions": {"th": [{"ext": "json3", "url": "auto"}]},
     }
 
-    async def fake_info(_vid):
+    async def fake_info(_vid, saved_ok=False):
         return info
 
     async def fake_lines(fmts):
         kind = fmts[0]["url"]
-        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"{kind} เนื้อเพลง {i}", "words": []} for i in range(8)]
+        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"{kind} เนื้อเพลง {i}", "words": []} for i in range(8)], True
 
     async def no_lrc(*_a, **_k):
         return []
@@ -951,14 +955,15 @@ def test_a_subtitle_source_marked_wrong_is_skipped_for_that_song(tmp_path, monke
     assert asyncio.run(ys.get_subtitles("vidbad00001"))["source_key"] == "youtube_manual:th"
 
 
-def test_youtubes_limited_reply_is_not_taken_as_no_lyrics(monkeypatch):
+def test_youtubes_limited_reply_is_not_taken_as_no_lyrics(monkeypatch, tmp_path):
     import asyncio
     from app import youtube_service as ys
 
     monkeypatch.setattr(ys, "_sub_cache", {})
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
     calls = []
 
-    async def limited_info(_vid):
+    async def limited_info(_vid, saved_ok=False):
         calls.append(1)
         return {"title": "Song", "description": "translated", "subtitles": {}, "_limited": True}
 
@@ -975,3 +980,75 @@ def test_youtubes_limited_reply_is_not_taken_as_no_lyrics(monkeypatch):
     ys._sub_cache[("limited0001", None, None, ys._foreign_lyrics_mode)] = (t - ys._LIMITED_RETRY_S - 1, cached)
     asyncio.run(ys.get_subtitles("limited0001"))
     assert len(calls) == 2
+
+
+def test_a_song_played_before_gets_its_lyrics_without_asking_youtube(monkeypatch, tmp_path):
+    """Song details, YouTube subtitle tracks and the chosen lyrics are kept on disk, so a
+    song played again (after the 15-minute memory or a restart) doesn't ask YouTube."""
+    import asyncio
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_sub_cache", {})
+    monkeypatch.setattr(ys, "_info_cache", {})
+    monkeypatch.setattr(ys, "_remember_song_language", lambda *_a: None)
+    calls = {"info": 0, "track": 0}
+
+    def fake_extract(_vid):
+        calls["info"] += 1
+        return {
+            "title": "เพลงทดสอบ", "channel": "ช่อง", "duration": 200, "description": "",
+            "language": "th", "formats": [{"url": "stream"}],
+            "subtitles": {"th": [{"ext": "json3", "url": "m"}, {"ext": "srv1", "url": "x"}]},
+            "automatic_captions": {},
+        }
+
+    async def fake_lines(fmts):
+        calls["track"] += 1
+        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"เนื้อเพลง {i}", "words": []} for i in range(8)], True
+
+    async def same(_vid, result):
+        return result
+
+    monkeypatch.setattr(ys, "_extract_info_sync", fake_extract)
+    monkeypatch.setattr(ys, "_download_yt_subtitle_lines", fake_lines)
+    monkeypatch.setattr(ys, "_refine_with_vocals", same)
+
+    first = asyncio.run(ys.get_subtitles("again000001"))
+    assert first["source"] == "youtube_manual" and calls == {"info": 1, "track": 1}
+    saved = json.loads((tmp_path / "again000001.info.json").read_text())
+    assert "formats" not in saved and saved["subtitles"]["th"] == [{"ext": "json3", "url": "m"}]
+
+    # As after a restart: nothing in memory.
+    monkeypatch.setattr(ys, "_sub_cache", {})
+    monkeypatch.setattr(ys, "_info_cache", {})
+    again = asyncio.run(ys.get_subtitles("again000001"))
+    assert again["lines"] == first["lines"] and calls == {"info": 1, "track": 1}
+
+    # Lyrics re-made (e.g. the vocal map is ready): the kept details and track are used.
+    ys.invalidate_subtitles("again000001")
+    remade = asyncio.run(ys.get_subtitles("again000001"))
+    assert remade["lines"] == first["lines"] and calls == {"info": 1, "track": 1}
+
+
+def test_an_expired_kept_track_address_is_refreshed_once(monkeypatch, tmp_path):
+    import asyncio
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    urls = []
+
+    async def fake_lines(fmts):
+        urls.append(fmts[0]["url"])
+        return ([{"start_ms": 0, "end_ms": 1000, "text": "x", "words": []}], True) if fmts[0]["url"] == "new" else ([], False)
+
+    async def fresh_info(_vid, saved_ok=False):
+        return {"subtitles": {"th": [{"ext": "json3", "url": "new"}]}}
+
+    monkeypatch.setattr(ys, "_download_yt_subtitle_lines", fake_lines)
+    monkeypatch.setattr(ys, "get_video_info", fresh_info)
+    old = {"_saved": True}
+    lines = asyncio.run(ys._yt_track_lines("expired0001", old, ("th", "manual", [{"ext": "json3", "url": "old"}])))
+    assert lines and urls == ["old", "new"]
+    asyncio.run(ys._yt_track_lines("expired0001", old, ("th", "manual", [{"ext": "json3", "url": "old"}])))
+    assert urls == ["old", "new"]  # kept on disk now

@@ -53,7 +53,7 @@ PREFERRED_LANGS = ("th", "en", "ja", "ko", "zh", "zh-Hans", "zh-Hant")
 _INFO_CACHE_TTL_SEC = 900  # 15 minutes
 _LIMITED_RETRY_S = 180  # YouTube limiting this address: ask again after this long
 _info_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_sub_cache: dict[tuple[str, str | None, int | None], tuple[float, dict[str, Any]]] = {}
+_sub_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
 
@@ -371,20 +371,74 @@ def _extract_info_sync(video_id: str) -> dict[str, Any]:
     return info
 
 
-async def get_video_info(video_id: str) -> dict[str, Any]:
-    """Get (and cache) full yt-dlp metadata and stream URL for a video."""
+async def get_video_info(video_id: str, saved_ok: bool = False) -> dict[str, Any]:
+    """Get (and cache) full yt-dlp metadata and stream URL for a video.
+
+    saved_ok: a song asked about before may be answered from its details kept on disk
+    (.cache/<id>.info.json: title, channel, description, subtitle tracks; no streams),
+    so playing it again does not ask YouTube, which blocks addresses that ask too often.
+    """
     validate_video_id(video_id)
     now = time.monotonic()
     cached = _info_cache.get(video_id)
     if cached and (now - cached[0]) < (_LIMITED_RETRY_S if cached[1].get("_limited") else _INFO_CACHE_TTL_SEC):
         return cached[1]
+    if saved_ok:
+        saved = _load_saved_info(video_id)
+        if saved:
+            return saved
 
     info = await asyncio.to_thread(_extract_info_sync, video_id)
     _info_cache[video_id] = (now, info)
     if info.get("_limited"):
         print(f"[YouTube] {video_id}: YouTube is limiting this address (details without the player); trying again later", flush=True)
+        saved = _load_saved_info(video_id)
+        if saved:  # an older full answer beats a limited one
+            return saved
     else:
         _remember_song_language(video_id, info)
+        _save_info(video_id, info)
+    return info
+
+
+# Parts of a yt-dlp answer not kept on disk: streams and pictures (their addresses expire
+# within hours, and they make up most of the size).
+_INFO_DROP_KEYS = (
+    "formats", "requested_formats", "requested_downloads", "thumbnails", "url",
+    "http_headers", "heatmap", "storyboards", "fragments", "manifest_url",
+)
+
+
+def _info_path(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.info.json"
+
+
+def _save_info(video_id: str, info: dict[str, Any]) -> None:
+    keep: dict[str, Any] = {k: v for k, v in info.items() if k not in _INFO_DROP_KEYS and not k.startswith("_")}
+    for key in ("subtitles", "automatic_captions"):  # only the formats the lyrics use
+        tracks = keep.get(key) or {}
+        keep[key] = {
+            lang: [f for f in fmts if f.get("ext") in ("json3", "vtt")]
+            for lang, fmts in tracks.items()
+            if isinstance(fmts, list)
+        }
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _info_path(video_id).with_suffix(".tmp")
+        tmp.write_text(json.dumps(keep, ensure_ascii=False, default=str))
+        tmp.replace(_info_path(video_id))
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"[YouTube] {video_id}: could not keep its details: {exc}", flush=True)
+
+
+def _load_saved_info(video_id: str) -> dict[str, Any] | None:
+    try:
+        info = json.loads(_info_path(video_id).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict) or not (info.get("title") or info.get("duration")):
+        return None
+    info["_saved"] = True
     return info
 
 
@@ -806,6 +860,8 @@ def prune_cache(keep_also: set[str] | None = None) -> list[str]:
             continue
         p.unlink(missing_ok=True)
         _video_sidecar(p.stem).unlink(missing_ok=True)
+        for path in (_info_path(p.stem), _tracks_path(p.stem), _lyrics_path(p.stem)):
+            path.unlink(missing_ok=True)
         remove_ai_cache(p.stem)
         total -= sizes[p.stem]
         removed.append(p.stem)
@@ -1298,26 +1354,116 @@ def parse_vtt_subtitles(vtt_text: str) -> list[dict[str, Any]]:
     return lines
 
 
-async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """Lines of one YouTube subtitle track, and whether YouTube gave the file."""
     fmt_by_ext = {f.get("ext"): f.get("url") for f in fmts if f.get("url")}
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        for ext, parse in (("json3", lambda r: parse_json3_subtitles(r.json())), ("vtt", lambda r: parse_vtt_subtitles(r.text))):
-            if ext not in fmt_by_ext:
-                continue
-            resp = await client.get(fmt_by_ext[ext])
-            if resp.status_code == 200:
-                return parse(resp)
-            # 429: YouTube is rate-limiting this address; the next try comes when the
-            # subtitle result expires (15 min), not sooner.
-            print(f"[Subtitles] YouTube subtitle file not available now (HTTP {resp.status_code})", flush=True)
-            break
-    return []
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            for ext, parse in (("json3", lambda r: parse_json3_subtitles(r.json())), ("vtt", lambda r: parse_vtt_subtitles(r.text))):
+                if ext not in fmt_by_ext:
+                    continue
+                resp = await client.get(fmt_by_ext[ext])
+                if resp.status_code == 200:
+                    return parse(resp), True
+                # 429: YouTube is rate-limiting this address; 403/404: an old address.
+                print(f"[Subtitles] YouTube subtitle file not available now (HTTP {resp.status_code})", flush=True)
+                break
+    except (httpx.HTTPError, ValueError) as exc:
+        print(f"[Subtitles] YouTube subtitle file not available now ({exc})", flush=True)
+    return [], False
+
+
+def _tracks_path(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.subs.json"
+
+
+def _load_saved_tracks(video_id: str) -> dict[str, Any]:
+    try:
+        data = json.loads(_tracks_path(video_id).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+async def _yt_track_lines(
+    video_id: str, info: dict[str, Any], pick: tuple[str, str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Lines of a YouTube subtitle track, from disk if this song's track was downloaded
+    before (.cache/<id>.subs.json), so a song played again does not ask YouTube."""
+    lang, source, fmts = pick
+    key = f"{source}:{lang}"
+    saved = _load_saved_tracks(video_id)
+    if isinstance(saved.get(key), list):
+        return saved[key]
+    lines, ok = await _download_yt_subtitle_lines(fmts)
+    if not ok and info.get("_saved"):
+        # Kept details carry track addresses that expire: ask YouTube for fresh ones.
+        try:
+            fresh = await get_video_info(video_id)
+        except Exception as exc:
+            print(f"[Subtitles] {video_id}: could not refresh the track address: {exc}", flush=True)
+            fresh = {}
+        tracks = fresh.get("subtitles" if source == "manual" else "automatic_captions") or {}
+        if not fresh.get("_limited") and tracks.get(lang):
+            lines, ok = await _download_yt_subtitle_lines(tracks[lang])
+    if ok:
+        saved = _load_saved_tracks(video_id)
+        saved[key] = lines
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = _tracks_path(video_id).with_suffix(".tmp")
+            tmp.write_text(json.dumps(saved, ensure_ascii=False))
+            tmp.replace(_tracks_path(video_id))
+        except OSError as exc:
+            print(f"[Subtitles] {video_id}: could not keep the track: {exc}", flush=True)
+    return lines
 
 
 def invalidate_subtitles(video_id: str) -> None:
-    """Drop cached subtitle results for video_id (e.g. once its AI vocal map is ready)."""
+    """Drop cached subtitle results for video_id (e.g. once its AI vocal map is ready).
+    The downloaded tracks and song details stay: rebuilding needs nothing from YouTube."""
     for key in [k for k in _sub_cache if k[0] == video_id]:
         _sub_cache.pop(key, None)
+    _lyrics_path(video_id).unlink(missing_ok=True)
+
+
+# Bump when the way lyrics are chosen changes, so results kept on disk are made again.
+_LYRICS_CACHE_VERSION = 1
+
+
+def _lyrics_path(video_id: str) -> Path:
+    return CACHE_DIR / f"{video_id}.lyrics.json"
+
+
+def _lyrics_key(key: tuple[Any, ...]) -> str:
+    return json.dumps([_LYRICS_CACHE_VERSION, *key[1:]])
+
+
+def _load_saved_lyrics(cache_key: tuple[Any, ...]) -> dict[str, Any] | None:
+    try:
+        data = json.loads(_lyrics_path(cache_key[0]).read_text())
+    except (OSError, ValueError):
+        return None
+    hit = data.get(_lyrics_key(cache_key)) if isinstance(data, dict) else None
+    return hit if isinstance(hit, dict) else None
+
+
+def _save_lyrics(cache_key: tuple[Any, ...], result: dict[str, Any]) -> None:
+    path = _lyrics_path(cache_key[0])
+    try:
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data[_lyrics_key(cache_key)] = result
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str))
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"[Subtitles] {cache_key[0]}: could not keep the lyrics: {exc}", flush=True)
 
 
 async def _align_with_vocal_map(
@@ -1685,12 +1831,18 @@ async def get_subtitles(
     ttl = _LIMITED_RETRY_S if cached_sub and cached_sub[1].get("limited") else _INFO_CACHE_TTL_SEC
     if cached_sub and (now - cached_sub[0]) < ttl:
         return cached_sub[1]
+    saved = _load_saved_lyrics(cache_key)
+    if saved:  # chosen and timed before: no need to ask YouTube or LRCLIB again
+        _sub_cache[cache_key] = (now, saved)
+        return saved
 
     result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
     result["bad_sources"] = len(bad_subtitle_sources(video_id))
     result = await _refine_with_vocals(video_id, result)
     result = _drop_unreadable_lines(result)
     _sub_cache[cache_key] = (now, result)
+    if result.get("has_subtitles") and not result.get("limited"):
+        _save_lyrics(cache_key, result)
     return result
 
 
@@ -1699,7 +1851,7 @@ async def _fetch_subtitles_uncached(
     lang: str | None = None,
     lrc_id: int | None = None,
 ) -> dict[str, Any]:
-    info = await get_video_info(video_id)
+    info = await get_video_info(video_id, saved_ok=True)
     if info.get("_limited") and lrc_id is None:
         # Not "no lyrics": nothing can be decided from this reply. Asked again later.
         return {
@@ -1724,7 +1876,7 @@ async def _fetch_subtitles_uncached(
         auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)
         if not auto_pick:
             return []
-        return await _download_yt_subtitle_lines(auto_pick[2])
+        return await _yt_track_lines(video_id, info, auto_pick)
 
     # 1. Explicit LRCLIB selection
     if lrc_id is not None:
@@ -1771,7 +1923,7 @@ async def _fetch_subtitles_uncached(
         manual_pick = None
     if manual_pick:
         picked_lang, _src, fmts = manual_pick
-        lines = apply_singer_marks(await _download_yt_subtitle_lines(fmts))
+        lines = apply_singer_marks(await _yt_track_lines(video_id, info, manual_pick))
         if _lines_in_script(lines, script):
             return {
                 "video_id": video_id,
@@ -1903,7 +2055,7 @@ async def _fetch_subtitles_uncached(
         auto_pick = None
     if auto_pick:
         picked_lang, _src, fmts = auto_pick
-        lines = await _download_yt_subtitle_lines(fmts)
+        lines = await _yt_track_lines(video_id, info, auto_pick)
         if not _lines_in_script(lines, script):
             lines = []
         return {
