@@ -1,10 +1,19 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="th" data-dark="true">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Karaoke Stage — Projector &amp; Audio</title>
+  <link rel="stylesheet" href="/static/macos.css">
   <link rel="stylesheet" href="/static/stage.css">
+  <script>
+    // The stage is always dark (a projector in a dim room); the accent colour follows
+    // what was picked on this machine.
+    try {
+      var a = localStorage.getItem("karaoke_accent");
+      if (a) document.documentElement.dataset.accent = a;
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <main class="stage-root" id="stage-root">
