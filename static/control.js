@@ -522,6 +522,13 @@ function buildSongRow(
     badge.textContent = song.is_karaoke ? "KARAOKE" : "MV + SUB";
   }
   meta.appendChild(badge);
+  if (song.on_machine) {
+    const here = document.createElement("span");
+    here.className = "badge on-machine";
+    here.textContent = "มีในเครื่องแล้ว";
+    here.title = "ดาวน์โหลดไว้แล้ว เล่นได้ทันที ไม่ต้องโหลดจาก YouTube";
+    meta.appendChild(here);
+  }
 
   const sb = lyricsBadge ? searchLyricsBadge(song) : null;
   if (sb) meta.appendChild(sb);
@@ -765,13 +772,14 @@ function renderSearchResults(data, { recheck = true } = {}) {
     return;
   }
 
-  searchStatus.textContent = data.local
-    ? `พบในเครื่อง ${results.length} เพลง (เล่นได้ทันที ไม่ต้องค้นจาก YouTube) `
-    : data.from_link
+  const onMachine = data.on_machine ? `มีในเครื่องแล้ว ${data.on_machine} เพลง (เล่นได้ทันที) • ` : "";
+  searchStatus.textContent = data.youtube_failed
+    ? `แสดงเพลงในเครื่อง ${results.length} เพลง (ค้นจาก YouTube ไม่สำเร็จ)`
+    : onMachine + (data.from_link
     ? "คลิปจากลิงก์ที่วาง"
     : data.has_karaoke_match
     ? `พบคลิปคาราโอเกะและตัวเลือกทั้งหมด ${results.length} รายการ`
-    : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`;
+    : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`);
 
   results.forEach((song) => {
     const inQueue = queuedIds.has(song.video_id);
@@ -800,23 +808,15 @@ function renderSearchResults(data, { recheck = true } = {}) {
     ];
     resultsList.appendChild(buildSongRow(song, { inQueue, actions, lyricsBadge: true }));
   });
-  if (data.local) {
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "btn-secondary btn-search-youtube";
-    more.textContent = "ค้นหาเพิ่มจาก YouTube";
-    more.addEventListener("click", () => runSearch(data.query, "youtube"));
-    searchStatus.appendChild(more);
-  }
   if (recheck) checkSearchLyrics(results);
 }
 
-async function runSearch(q, source = "auto") {
-  searchStatus.textContent = source === "youtube" ? "กำลังค้นหาบน YouTube..." : "กำลังค้นหา...";
+async function runSearch(q) {
+  searchStatus.textContent = "กำลังค้นหา...";
   resultsList.innerHTML = "";
   try {
     const resp = await fetch(
-      `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}&source=${source}`
+      `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}`
     );
     if (!resp.ok) throw new Error("Search failed");
     renderSearchResults(await resp.json());

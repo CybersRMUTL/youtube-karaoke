@@ -489,25 +489,31 @@ async def qr_svg(
 async def api_search(
     q: str = Query(..., min_length=1, max_length=200),
     mode: Literal["auto", "karaoke", "original"] = "auto",
-    source: Literal["auto", "youtube"] = "auto",
 ) -> dict[str, Any]:
-    """Songs already downloaded on this machine first: if any match, YouTube is not
-    asked (fewer requests, less chance of the address being blocked) and the page offers
-    a button to search YouTube too (source=youtube)."""
-    if source == "auto" and not yt_settings.video_id_from_link(q):
-        local = library.search(q, is_media_cached, mode=mode)
-        if local:
-            return {
-                "query": q.strip(),
-                "mode": mode,
-                "local": True,
-                "has_karaoke_match": any(s["is_karaoke"] for s in local),
-                "results": local,
-            }
+    """Songs already on this machine first (they start at once and ask YouTube nothing),
+    then YouTube's results (kept 7 days, so a repeated search asks nothing either).
+    Every result says whether it is on this machine (on_machine)."""
+    local = [] if yt_settings.video_id_from_link(q) else library.search(q, is_media_cached, mode=mode)
     try:
-        return await search_songs(q, mode=mode)
+        found = await search_songs(q, mode=mode)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"YouTube search failed: {exc}") from exc
+        if not local:
+            raise HTTPException(status_code=502, detail=f"YouTube search failed: {exc}") from exc
+        print(f"[Search] YouTube search failed, showing songs on this machine: {exc}", flush=True)
+        found = {"query": q.strip(), "mode": mode, "youtube_failed": True, "results": []}
+    seen = {s["video_id"] for s in local}
+    from_youtube = [r for r in found.get("results") or [] if r.get("video_id") not in seen]
+    for r in from_youtube:
+        r["on_machine"] = is_media_cached(r["video_id"])
+    results = [{**s, "on_machine": True} for s in local] + sorted(
+        from_youtube, key=lambda r: not r["on_machine"]  # stable: YouTube's order otherwise
+    )
+    return {
+        **found,
+        "results": results,
+        "on_machine": sum(1 for r in results if r["on_machine"]),
+        "has_karaoke_match": bool(found.get("has_karaoke_match")) or any(s["is_karaoke"] for s in local),
+    }
 
 
 class LyricsCheckSong(BaseModel):

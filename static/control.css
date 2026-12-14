@@ -1914,10 +1914,9 @@ input[type="range"] {
   }
 }
 
-/* "Search YouTube too", under results found on this machine */
-.search-status .btn-search-youtube {
-  margin-left: 0.4rem;
-  padding: 0.25rem 0.7rem;
-  font-size: 0.78rem;
-  border-radius: 999px;
+/* A search result already downloaded on this machine: starts at once */
+.badge.on-machine {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
 }

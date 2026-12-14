@@ -567,16 +567,11 @@ button.is-popped {
   display: none;
 }
 
-/* "Search YouTube too", under results found on this machine */
-.btn-search-youtube {
-  margin-left: 0.4rem;
-  padding: 0.3rem 0.75rem;
-  font-size: 0.8rem;
-  border-radius: 999px;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: var(--accent-text, inherit);
-  cursor: pointer;
+/* A search result already downloaded on this machine: starts at once */
+.badge.on-machine {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
 }
 
 

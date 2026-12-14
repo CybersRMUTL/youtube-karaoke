@@ -1182,37 +1182,42 @@ def test_eq_profiles_need_host():
     assert client.post("/api/eq-profiles", json={"name": "x"}).status_code == 401
 
 
-def test_search_finds_songs_on_this_machine_without_asking_youtube(monkeypatch):
-    import time as _t
-
-    from app import youtube_service as ys
-
+def test_search_lists_songs_on_this_machine_first_then_youtube(monkeypatch):
     asked = []
 
     async def fake_youtube(q, mode="auto"):
         asked.append((q, mode))
-        return {"query": q, "mode": mode, "has_karaoke_match": False, "results": [{"video_id": "fromyoutube"}]}
+        return {"query": q, "mode": mode, "has_karaoke_match": False, "results": [
+            {"video_id": "fromyoutube", "title": "ปาก (cover)", "is_karaoke": False},
+            {"video_id": "local000002", "title": "ปาก - The Yers (Official MV)", "is_karaoke": False},
+            {"video_id": "downloaded1", "title": "ปาก live", "is_karaoke": False},
+        ]}
 
+    cached = {"local000001", "local000002", "downloaded1"}
     monkeypatch.setattr(app_main, "search_songs", fake_youtube)
-    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v != "notkept0001")
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v in cached)
     lib = app_main.library
     for vid, title, kar in (
         ("local000001", "ปาก (Karaoke)", True),
         ("local000002", "ปาก - The Yers (Official MV)", False),
-        ("notkept0001", "ปาก live", False),
     ):
         lib.record({"video_id": vid, "title": title, "channel": "The Yers", "is_karaoke": kar}, played=True)
     client = TestClient(app)
 
     r = client.get("/api/search", params={"q": "ปาก the  yers"}).json()
-    assert r["local"] and [s["video_id"] for s in r["results"]] == ["local000001", "local000002"]
-    assert asked == []  # found on this machine: YouTube not asked
-    r = client.get("/api/search", params={"q": "ปาก", "mode": "original"}).json()
-    assert [s["video_id"] for s in r["results"]] == ["local000002"]
-    # Asked for YouTube too, or nothing on this machine: YouTube is searched.
-    assert client.get("/api/search", params={"q": "ปาก", "source": "youtube"}).json()["results"][0]["video_id"] == "fromyoutube"
-    assert not client.get("/api/search", params={"q": "เพลงอื่น"}).json().get("local")
-    assert len(asked) == 2
+    assert asked == [("ปาก the  yers", "auto")]  # YouTube is always searched too
+    # Ours first, then YouTube's already downloaded, then the rest; no song twice.
+    assert [s["video_id"] for s in r["results"]] == ["local000001", "local000002", "downloaded1", "fromyoutube"]
+    assert [s["on_machine"] for s in r["results"]] == [True, True, True, False]
+    assert r["on_machine"] == 3
+
+    async def youtube_down(q, mode="auto"):
+        raise RuntimeError("blocked")
+
+    monkeypatch.setattr(app_main, "search_songs", youtube_down)
+    r = client.get("/api/search", params={"q": "ปาก"}).json()  # ours still show
+    assert r["youtube_failed"] and [s["video_id"] for s in r["results"]] == ["local000001", "local000002"]
+    assert client.get("/api/search", params={"q": "เพลงอื่น"}).status_code == 502
 
 
 def test_search_badges_use_lyrics_kept_from_an_earlier_play(monkeypatch, tmp_path):

@@ -220,9 +220,6 @@ async function checkSearchLyrics(results) {
   if (lastSearchResults) renderResults(lastSearchResults, false);
 }
 
-// The query whose results came from songs on this machine (null: from YouTube).
-let localSearchQuery = null;
-
 function renderResults(results, recheck = true) {
   lastSearchResults = results;
   const queuedIds = getQueuedVideoIds();
@@ -231,19 +228,10 @@ function renderResults(results, recheck = true) {
     statusEl.textContent = "ไม่พบเพลงที่ค้นหา ลองพิมพ์คำค้นอื่น";
     return;
   }
-  if (localSearchQuery) {
-    // Found among songs already on this machine: YouTube wasn't asked.
-    statusEl.textContent = `พบในเครื่อง ${results.length} เพลง (เล่นได้ทันที) `;
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "btn-secondary btn-search-youtube";
-    more.textContent = "ค้นหาเพิ่มจาก YouTube";
-    const q = localSearchQuery;
-    more.addEventListener("click", () => runSearch(q, "youtube"));
-    statusEl.appendChild(more);
-  } else {
-    statusEl.textContent = `พบ ${results.length} รายการ`;
-  }
+  const here = results.filter((s) => s.on_machine).length;
+  statusEl.textContent = here
+    ? `พบ ${results.length} รายการ • มีในเครื่องแล้ว ${here} เพลง`
+    : `พบ ${results.length} รายการ`;
 
   results.forEach((song) => {
     const inQueue = queuedIds.has(song.video_id);
@@ -271,6 +259,12 @@ function renderResults(results, recheck = true) {
     const dur = document.createElement("span");
     dur.textContent = song.duration_text;
     meta.append(badge);
+    if (song.on_machine) {
+      const here = document.createElement("span");
+      here.className = "badge on-machine";
+      here.textContent = "มีในเครื่องแล้ว";
+      meta.append(here);
+    }
     if (!song.is_karaoke) {
       const kind = (lastState?.subtitle_status || {})[song.video_id] || searchLyrics[song.video_id];
       const lb = document.createElement("span");
@@ -434,18 +428,17 @@ updateGateVisibility();
   }
 }
 
-async function runSearch(q, source = "auto") {
-  statusEl.textContent = source === "youtube" ? "กำลังค้นหาบน YouTube..." : "กำลังค้นหา...";
+async function runSearch(q) {
+  statusEl.textContent = "กำลังค้นหา...";
   resultsEl.innerHTML = "";
   try {
     const mode = encodeURIComponent(searchMode?.value || "auto");
-    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}&source=${source}`);
+    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}`);
     if (!resp.ok) throw new Error();
     const data = await resp.json();
     const items = data.results || [];
     localStorage.setItem("karaoke_guest_last_query", q);
     localStorage.setItem("karaoke_guest_last_results", JSON.stringify(items));
-    localSearchQuery = data.local ? q : null;
     renderResults(items);
   } catch {
     statusEl.textContent = "ค้นหาไม่สำเร็จ กรุณาลองใหม่";
