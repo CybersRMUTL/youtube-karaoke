@@ -2,6 +2,18 @@
 
 ระบบคาราโอเกะผ่าน YouTube แยกหน้าจอเวที (Stage) เครื่องควบคุม (Host Controller) และหน้าขอเพลงผ่าน QR Code สำหรับผู้ร่วมร้อง (Guest)
 
+## ติดตั้งด้วยคำสั่งเดียว
+
+เลือกระบบของเครื่องที่จะรันระบบ คัดลอกคำสั่งไปวางในโปรแกรมที่บอกไว้ แล้วกด Enter สคริปต์จะติดตั้งทุกอย่างให้ (ครั้งแรกราว 15–30 นาที) กดชื่อระบบเพื่อดูวิธีทีละขั้น
+
+| ระบบ | เปิดโปรแกรม | คำสั่งติดตั้ง |
+|---|---|---|
+| [**macOS**](#install-macos) | Terminal | `curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh \| bash` |
+| [**Windows 10 / 11**](#install-windows) | PowerShell (ไม่ต้องเปิดแบบ Admin) | `irm https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.ps1 \| iex` |
+| [**Linux**](#install-linux) | Terminal | `curl -fsSL https://raw.githubusercontent.com/CybersRMUTL/youtube-karaoke/main/install.sh \| bash` |
+
+ติดตั้งเสร็จแล้ว ให้ปิดหน้าต่างแล้วเปิดใหม่ พิมพ์ `karaoke` เพื่อเปิดระบบ ([ขั้นที่ 2](#ขั้นที่-2-เปิดระบบ)) ก่อนติดตั้งดู [ความต้องการของระบบ](#ความต้องการของระบบ) และถ้าติดขัดดู [แก้ปัญหาที่พบบ่อย](#แก้ปัญหาที่พบบ่อย)
+
 ## ความสามารถหลัก
 - **หน้าจอ Stage (`/stage`)**: ต่อภาพออกโปรเจ็คเตอร์และเสียงออกเครื่องเสียง, แสดงเนื้อเพลงวิ่งแบบคาราโอเกะ (ดึงคลิปคาราโอเกะอัตโนมัติ หรือดึงซับไตเติลจาก YouTube มาทำตัวหนังสือวิ่ง), ตัดเสียงร้องแบบเรียลไทม์, ปรับคีย์ (`-6` ถึง `+6` ขั้นละครึ่งเสียง), และ 5-Band Equalizer
 - **หน้าจอ Host Controller (`/control`)**: ป้องกันด้วยรหัส PIN, ค้นหาเพลงหรือวางลิงก์ YouTube, จัดคิว, ปุ่มคีย์ผู้ชาย (`-2` = ลงครึ่งเสียงสองขั้น คือ 1 เสียงดนตรี) / ปกติ (`0`) / คีย์ผู้หญิง (`+2`) ปรับละเอียดต่อได้ด้วย − / +, Preset EQ คาราโอเกะ, และเปิด/ปิดระบบขอเพลงจาก Guest
@@ -81,6 +93,7 @@
 
 ตอนเริ่ม สคริปต์จะถาม **ที่ติดตั้ง** โดยแสดงที่ว่างของแต่ละไดรฟ์ เพลงที่โหลดไว้ ไลบรารี และโมเดล AI จะเก็บอยู่ในโฟลเดอร์นี้ทั้งหมด (ราว 25 GB) เลือกไดรฟ์ที่ว่างมากพอ กด Enter เพื่อใช้ที่ที่แนะนำ (บน Windows จะแนะนำไดรฟ์ที่ว่างมากที่สุด) หรือพิมพ์โฟลเดอร์เอง เช่น `D:\youtube-karaoke` ถ้าเคยติดตั้งแล้ว จะอัปเดตที่เดิมโดยไม่ถาม
 
+<a name="install-macos"></a>
 <details open>
 <summary><b>macOS</b></summary>
 
@@ -96,7 +109,8 @@
 
 </details>
 
-<details>
+<a name="install-windows"></a>
+<details open>
 <summary><b>Windows 10 / 11</b></summary>
 
 1. คลิกขวาที่ปุ่ม Start เลือก **Terminal** หรือ **Windows PowerShell** (ไม่ต้องเลือกแบบ Admin)
@@ -111,7 +125,8 @@
 
 </details>
 
-<details>
+<a name="install-linux"></a>
+<details open>
 <summary><b>Linux</b> (Ubuntu, Debian, Fedora, Arch)</summary>
 
 1. เปิด Terminal (Ubuntu: `Ctrl + Alt + T`)
