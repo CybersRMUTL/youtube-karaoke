@@ -757,9 +757,13 @@ function renderSearchResults(data, { recheck = true } = {}) {
 
   searchStatus.textContent = data.from_link
     ? "คลิปจากลิงก์ที่วาง"
+    : data.mode === "original"
+    ? `เพลงต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`
+    : data.mode === "auto"
+    ? `เพลงต้นฉบับขึ้นก่อน ตามด้วยคาราโอเกะ รวม ${results.length} รายการ`
     : data.has_karaoke_match
-    ? `พบคลิปคาราโอเกะและตัวเลือกทั้งหมด ${results.length} รายการ`
-    : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง — แสดงคลิปต้นฉบับ ${results.length} รายการ (ระบบจะดึงซับวิ่งให้อัตโนมัติ)`;
+    ? `พบคลิปคาราโอเกะ ${results.length} รายการ`
+    : `ไม่พบคลิปหมวดคาราโอเกะโดยตรง แสดงคลิปที่ใกล้เคียง ${results.length} รายการ`;
 
   results.forEach((song) => {
     const inQueue = queuedIds.has(song.video_id);
@@ -855,7 +859,7 @@ btnListenMode?.addEventListener("click", async () => {
   if (next && searchMode.value !== "original") {
     searchMode.value = "original";
   } else if (!next && searchMode.value === "original") {
-    searchMode.value = "auto";
+    searchMode.value = "karaoke";
   }
   await postJson("/api/listen-mode", { enabled: next });
 });
