@@ -220,6 +220,9 @@ async function checkSearchLyrics(results) {
   if (lastSearchResults) renderResults(lastSearchResults, false);
 }
 
+// The query whose results came from songs on this machine (null: from YouTube).
+let localSearchQuery = null;
+
 function renderResults(results, recheck = true) {
   lastSearchResults = results;
   const queuedIds = getQueuedVideoIds();
@@ -228,7 +231,19 @@ function renderResults(results, recheck = true) {
     statusEl.textContent = "ไม่พบเพลงที่ค้นหา ลองพิมพ์คำค้นอื่น";
     return;
   }
-  statusEl.textContent = `พบ ${results.length} รายการ`;
+  if (localSearchQuery) {
+    // Found among songs already on this machine: YouTube wasn't asked.
+    statusEl.textContent = `พบในเครื่อง ${results.length} เพลง (เล่นได้ทันที) `;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "btn-secondary btn-search-youtube";
+    more.textContent = "ค้นหาเพิ่มจาก YouTube";
+    const q = localSearchQuery;
+    more.addEventListener("click", () => runSearch(q, "youtube"));
+    statusEl.appendChild(more);
+  } else {
+    statusEl.textContent = `พบ ${results.length} รายการ`;
+  }
 
   results.forEach((song) => {
     const inQueue = queuedIds.has(song.video_id);
@@ -418,25 +433,29 @@ updateGateVisibility();
   }
 }
 
-searchForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!guestName || !guestRequestsEnabled) return;
-  const q = searchInput.value.trim();
-  if (!q) return;
-  statusEl.textContent = "กำลังค้นหาบน YouTube...";
+async function runSearch(q, source = "auto") {
+  statusEl.textContent = source === "youtube" ? "กำลังค้นหาบน YouTube..." : "กำลังค้นหา...";
   resultsEl.innerHTML = "";
   try {
     const mode = encodeURIComponent(searchMode?.value || "auto");
-    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}`);
+    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}&source=${source}`);
     if (!resp.ok) throw new Error();
     const data = await resp.json();
     const items = data.results || [];
     localStorage.setItem("karaoke_guest_last_query", q);
     localStorage.setItem("karaoke_guest_last_results", JSON.stringify(items));
+    localSearchQuery = data.local ? q : null;
     renderResults(items);
   } catch {
     statusEl.textContent = "ค้นหาไม่สำเร็จ กรุณาลองใหม่";
   }
+}
+
+searchForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!guestName || !guestRequestsEnabled) return;
+  const q = searchInput.value.trim();
+  if (q) runSearch(q);
 });
 
 // Restore last search results if browser was closed/reloaded

@@ -1490,6 +1490,19 @@ def _lyrics_key(key: tuple[Any, ...]) -> str:
     return json.dumps([_LYRICS_CACHE_VERSION, *key[1:]])
 
 
+def saved_lyrics(video_id: str) -> dict[str, Any] | None:
+    """The lyrics kept on disk for a song (any language choice), or None: tells a search
+    result what subtitles a song played before has, without asking anyone."""
+    try:
+        data = json.loads(_lyrics_path(video_id).read_text())
+    except (OSError, ValueError):
+        return None
+    for key, result in (data.items() if isinstance(data, dict) else ()):
+        if key.startswith(f"[{_LYRICS_CACHE_VERSION},") and isinstance(result, dict) and result.get("has_subtitles"):
+            return result
+    return None
+
+
 def _load_saved_lyrics(cache_key: tuple[Any, ...]) -> dict[str, Any] | None:
     try:
         data = json.loads(_lyrics_path(cache_key[0]).read_text())

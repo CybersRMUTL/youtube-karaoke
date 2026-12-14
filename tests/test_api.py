@@ -1179,3 +1179,51 @@ def test_eq_profiles_save_apply_delete():
 def test_eq_profiles_need_host():
     client = TestClient(app)
     assert client.post("/api/eq-profiles", json={"name": "x"}).status_code == 401
+
+
+def test_search_finds_songs_on_this_machine_without_asking_youtube(monkeypatch):
+    import time as _t
+
+    from app import youtube_service as ys
+
+    asked = []
+
+    async def fake_youtube(q, mode="auto"):
+        asked.append((q, mode))
+        return {"query": q, "mode": mode, "has_karaoke_match": False, "results": [{"video_id": "fromyoutube"}]}
+
+    monkeypatch.setattr(app_main, "search_songs", fake_youtube)
+    monkeypatch.setattr(app_main, "is_media_cached", lambda v: v != "notkept0001")
+    lib = app_main.library
+    for vid, title, kar in (
+        ("local000001", "ปาก (Karaoke)", True),
+        ("local000002", "ปาก - The Yers (Official MV)", False),
+        ("notkept0001", "ปาก live", False),
+    ):
+        lib.record({"video_id": vid, "title": title, "channel": "The Yers", "is_karaoke": kar}, played=True)
+    client = TestClient(app)
+
+    r = client.get("/api/search", params={"q": "ปาก the  yers"}).json()
+    assert r["local"] and [s["video_id"] for s in r["results"]] == ["local000001", "local000002"]
+    assert asked == []  # found on this machine: YouTube not asked
+    r = client.get("/api/search", params={"q": "ปาก", "mode": "original"}).json()
+    assert [s["video_id"] for s in r["results"]] == ["local000002"]
+    # Asked for YouTube too, or nothing on this machine: YouTube is searched.
+    assert client.get("/api/search", params={"q": "ปาก", "source": "youtube"}).json()["results"][0]["video_id"] == "fromyoutube"
+    assert not client.get("/api/search", params={"q": "เพลงอื่น"}).json().get("local")
+    assert len(asked) == 2
+
+
+def test_search_badges_use_lyrics_kept_from_an_earlier_play(monkeypatch, tmp_path):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    state.subtitle_status.pop("keptlyr0001", None)
+    ys._save_lyrics(("keptlyr0001", None, None, "en"), {"has_subtitles": True, "source": "youtube_manual"})
+
+    async def no_lrclib(*_a, **_k):
+        raise AssertionError("LRCLIB asked although the lyrics are kept")
+
+    monkeypatch.setattr(app_main, "search_lrclib", no_lrclib)
+    r = TestClient(app).post("/api/lyrics/check", json={"songs": [{"video_id": "keptlyr0001", "title": "x"}]})
+    assert r.json()["status"] == {"keptlyr0001": "yt"}

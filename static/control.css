@@ -1913,3 +1913,11 @@ input[type="range"] {
     justify-self: stretch;
   }
 }
+
+/* "Search YouTube too", under results found on this machine */
+.search-status .btn-search-youtube {
+  margin-left: 0.4rem;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.78rem;
+  border-radius: 999px;
+}

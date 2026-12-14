@@ -755,7 +755,9 @@ function renderSearchResults(data, { recheck = true } = {}) {
     return;
   }
 
-  searchStatus.textContent = data.from_link
+  searchStatus.textContent = data.local
+    ? `พบในเครื่อง ${results.length} เพลง (เล่นได้ทันที ไม่ต้องค้นจาก YouTube) `
+    : data.from_link
     ? "คลิปจากลิงก์ที่วาง"
     : data.has_karaoke_match
     ? `พบคลิปคาราโอเกะและตัวเลือกทั้งหมด ${results.length} รายการ`
@@ -788,24 +790,35 @@ function renderSearchResults(data, { recheck = true } = {}) {
     ];
     resultsList.appendChild(buildSongRow(song, { inQueue, actions, lyricsBadge: true }));
   });
+  if (data.local) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "btn-secondary btn-search-youtube";
+    more.textContent = "ค้นหาเพิ่มจาก YouTube";
+    more.addEventListener("click", () => runSearch(data.query, "youtube"));
+    searchStatus.appendChild(more);
+  }
   if (recheck) checkSearchLyrics(results);
 }
 
-searchForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = searchInput.value.trim();
-  if (!q) return;
-  searchStatus.textContent = "กำลังค้นหาบน YouTube...";
+async function runSearch(q, source = "auto") {
+  searchStatus.textContent = source === "youtube" ? "กำลังค้นหาบน YouTube..." : "กำลังค้นหา...";
   resultsList.innerHTML = "";
   try {
     const resp = await fetch(
-      `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}`
+      `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}&source=${source}`
     );
     if (!resp.ok) throw new Error("Search failed");
     renderSearchResults(await resp.json());
   } catch {
     searchStatus.textContent = "เกิดข้อผิดพลาดในการค้นหา กรุณาลองใหม่";
   }
+}
+
+searchForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = searchInput.value.trim();
+  if (q) runSearch(q);
 });
 
 btnPlayPause.addEventListener("click", () => {

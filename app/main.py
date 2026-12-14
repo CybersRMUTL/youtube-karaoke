@@ -477,7 +477,21 @@ async def qr_svg(
 async def api_search(
     q: str = Query(..., min_length=1, max_length=200),
     mode: Literal["auto", "karaoke", "original"] = "auto",
+    source: Literal["auto", "youtube"] = "auto",
 ) -> dict[str, Any]:
+    """Songs already downloaded on this machine first: if any match, YouTube is not
+    asked (fewer requests, less chance of the address being blocked) and the page offers
+    a button to search YouTube too (source=youtube)."""
+    if source == "auto" and not yt_settings.video_id_from_link(q):
+        local = library.search(q, is_media_cached, mode=mode)
+        if local:
+            return {
+                "query": q.strip(),
+                "mode": mode,
+                "local": True,
+                "has_karaoke_match": any(s["is_karaoke"] for s in local),
+                "results": local,
+            }
     try:
         return await search_songs(q, mode=mode)
     except Exception as exc:
@@ -530,6 +544,9 @@ async def api_lyrics_check(payload: LyricsCheckPayload) -> dict[str, Any]:
             continue
         songs.append(s)
     known = {s.video_id: state.subtitle_status[s.video_id] for s in songs if s.video_id in state.subtitle_status}
+    for s in songs:  # lyrics kept on disk from an earlier play (also after a restart)
+        if s.video_id not in known and (kept := yt_settings.saved_lyrics(s.video_id)):
+            known[s.video_id] = _subtitle_kind(kept)
     rest = [s for s in songs if s.video_id not in known]
     found = await asyncio.gather(*(_has_synced_lyrics(s) for s in rest))
     quick = {s.video_id: ("lrc" if f else "none") for s, f in zip(rest, found)}

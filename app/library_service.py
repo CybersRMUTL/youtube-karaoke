@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -89,3 +90,29 @@ class Library:
             s["thumbnail"] = s["thumbnail"] or f"https://i.ytimg.com/vi/{s['video_id']}/hqdefault.jpg"
             s["is_karaoke"] = bool(s["is_karaoke"])
         return out
+
+    def search(self, query: str, is_cached: Callable[[str], bool], mode: str = "auto", limit: int = 12) -> list[dict[str, Any]]:
+        """Downloaded songs whose title or channel has every word of query (case, spaces
+        and punctuation ignored, so Thai typed without spaces matches too): searched on
+        this machine, without asking YouTube. Karaoke clips first in "auto"."""
+        words = [_fold(w) for w in query.split()]
+        words = [w for w in words if w]
+        if not words:
+            return []
+        hits = []
+        for s in self.cached_songs(is_cached):
+            if mode == "karaoke" and not s["is_karaoke"] or mode == "original" and s["is_karaoke"]:
+                continue
+            text = _fold(f"{s.get('title') or ''} {s.get('channel') or ''}")
+            if all(w in text for w in words):
+                hits.append(s)
+        hits.sort(key=lambda s: (not s["is_karaoke"], -(s["plays"] or 0)))  # stable: recent first
+        return hits[:limit]
+
+
+_NOT_WORD = re.compile(r"[\W_]+", re.UNICODE)
+
+
+def _fold(text: str) -> str:
+    """Lowercase, without spaces or punctuation (Thai vowel marks are kept)."""
+    return _NOT_WORD.sub("", text.casefold())

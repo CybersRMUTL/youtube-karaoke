@@ -566,3 +566,15 @@ button.is-popped {
 .toast[hidden] {
   display: none;
 }
+
+/* "Search YouTube too", under results found on this machine */
+.btn-search-youtube {
+  margin-left: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: var(--accent-text, inherit);
+  cursor: pointer;
+}
