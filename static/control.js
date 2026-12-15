@@ -256,6 +256,33 @@ async function addToQueue(song, btn) {
   await postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false });
 }
 
+// "+ คิว" in the playlist and history lists: it follows the live queue, so once a song
+// is played and gone from the queue its button can add it again.
+function queueAddButton(song, payloadFn) {
+  const btn = makeButton({
+    text: "+ คิว",
+    className: "btn-secondary",
+    ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
+    onClick: (_e, b) => addToQueue(payloadFn(), b),
+  });
+  btn.dataset.queueVid = song.video_id;
+  markQueueButton(btn, getQueuedVideoIds().has(song.video_id));
+  return btn;
+}
+
+function markQueueButton(btn, inQueue) {
+  btn.textContent = inQueue ? "✓ อยู่ในคิวแล้ว" : "+ คิว";
+  btn.className = inQueue ? "btn-added" : "btn-secondary";
+  btn.closest(".song-row")?.classList.toggle("in-queue", inQueue);
+}
+
+function syncQueueButtons() {
+  const queued = getQueuedVideoIds();
+  document.querySelectorAll("button[data-queue-vid]").forEach((btn) => {
+    markQueueButton(btn, queued.has(btn.dataset.queueVid));
+  });
+}
+
 async function postJson(url, body = {}) {
   const resp = await fetch(url, {
     method: "POST",
@@ -396,6 +423,7 @@ function renderState(st) {
   if (lastSearchData) {
     renderSearchResults(lastSearchData);
   }
+  syncQueueButtons();
 
   const guestEnabled = st.guest_requests_enabled !== false;
   btnToggleGuest.setAttribute("aria-pressed", String(guestEnabled));
@@ -2036,12 +2064,7 @@ function renderPlaylistDetail(pl) {
             play_now: true,
           }),
       }),
-      makeButton({
-        text: "+ คิว",
-        className: "btn-secondary",
-        ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
-        onClick: (_e, btn) => addToQueue(songPayloadFromItem(song), btn),
-      }),
+      queueAddButton(song, () => songPayloadFromItem(song)),
       makeButton({
         text: "✕",
         className: "icon-btn btn-ghost danger",
@@ -2060,7 +2083,7 @@ function renderPlaylistDetail(pl) {
       }),
     ];
     playlistSongsList.appendChild(
-      buildSongRow(song, { titlePrefix: `${idx + 1}. `, actions })
+      buildSongRow(song, { titlePrefix: `${idx + 1}. `, actions, inQueue: getQueuedVideoIds().has(song.video_id) })
     );
   });
   if (songs.length && !shown) {
@@ -2103,12 +2126,7 @@ function queueSongButtons(song, { withPicker = false } = {}) {
       ariaLabel: `เล่น ${song.title} ทันที`,
       onClick: () => postJson("/api/queue/add", { ...payload, requested_by: "Host", play_now: true }),
     }),
-    makeButton({
-      text: "+ คิว",
-      className: "btn-secondary",
-      ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
-      onClick: (_e, btn) => addToQueue(payload, btn),
-    }),
+    queueAddButton(song, () => payload),
   ];
   if (withPicker) {
     buttons.push(
@@ -2151,7 +2169,7 @@ function renderPlaylistFilter() {
           onClick: () => openPlaylistDetail(pl.playlist_id),
         })
       );
-      const row = buildSongRow(song, { actions });
+      const row = buildSongRow(song, { actions, inQueue: getQueuedVideoIds().has(song.video_id) });
       addSubtextPrefix(row, `🎵 ${pl.name}`);
       playlistFilterResults.appendChild(row);
     });
