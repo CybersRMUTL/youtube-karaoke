@@ -304,7 +304,7 @@ scripts\karaoke.cmd
      1. เปิด **Keychain Access** ด้วย Spotlight (<kbd>⌘</kbd>+<kbd>Space</kbd> พิมพ์ Keychain Access) รุ่นใหม่ไม่มีในโฟลเดอร์ Utilities แล้ว
      2. แถบซ้ายเลือก **System** แล้วลากไฟล์ `karaoke-ca.crt` มาวางในหน้าต่าง ใส่รหัสผ่านเครื่อง (ใช้วิธีลาก ไม่ใช่ดับเบิลคลิกไฟล์ ใบรับรองจะได้อยู่ใน System แน่นอน)
      3. แท็บ **Certificates** ค้นหา `Karaoke` ดับเบิลคลิก **YouTube Karaoke Local CA (…)** → ขยาย **Trust** → **When using this certificate** เลือก **Always Trust**
-     4. ปิดหน้าต่าง ใส่รหัสผ่าน กด **Update Settings** แล้วปิด Chrome ด้วย <kbd>⌘</kbd>+<kbd>Q</kbd> และเปิดใหม่
+     4. ปิดหน้าต่างใบรับรอง macOS จะเด้งหน้าต่างขอยืนยัน: แตะ Touch ID หรือใส่รหัสผ่านเครื่อง แล้วกดยืนยัน (บางรุ่นชื่อปุ่ม Update Settings) เปิดใบรับรองอีกครั้งจะขึ้นว่า "This certificate is marked as trusted for all users" แล้วปิด Chrome ด้วย <kbd>⌘</kbd>+<kbd>Q</kbd> และเปิดใหม่
      5. ถ้ายังเตือน ใช้คำสั่งใน Terminal แทน:
         ```bash
         sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/karaoke-ca.crt
