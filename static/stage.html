@@ -99,10 +99,21 @@
     <!-- Fun Score / Party Celebration Overlay -->
     <section class="score-overlay" id="score-overlay" aria-live="polite" hidden>
       <div class="score-card">
-        <div class="score-emoji" id="score-emoji">🏆</div>
         <div class="score-guest" id="score-guest" hidden></div>
-        <div class="score-number" id="score-number">95</div>
-        <div class="score-sub" id="score-sub">คะแนน • สุดยอดไปเลย!</div>
+        <div class="score-panels">
+          <div class="score-panel" id="score-voice">
+            <div class="score-emoji" id="score-emoji">🏆</div>
+            <div class="score-label">คะแนนเสียงร้อง</div>
+            <div class="score-number" id="score-number">95</div>
+            <div class="score-sub" id="score-sub">สุดยอดไปเลย!</div>
+          </div>
+          <div class="score-panel" id="score-stars" hidden>
+            <div class="score-emoji" id="score-stars-emoji">🌟</div>
+            <div class="score-label">คะแนนจากผู้ชม</div>
+            <div class="score-number" id="score-stars-number">4.5</div>
+            <div class="score-sub" id="score-stars-sub">★★★★☆ จาก 3 คน</div>
+          </div>
+        </div>
         <div class="score-singer" id="score-singer"></div>
         <div class="score-reactions" id="score-reactions" hidden></div>
       </div>

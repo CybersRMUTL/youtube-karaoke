@@ -32,6 +32,11 @@ const scoreNumber = document.getElementById("score-number");
 const scoreSub = document.getElementById("score-sub");
 const scoreSinger = document.getElementById("score-singer");
 const scoreReactions = document.getElementById("score-reactions");
+const scoreVoice = document.getElementById("score-voice");
+const scoreStars = document.getElementById("score-stars");
+const scoreStarsEmoji = document.getElementById("score-stars-emoji");
+const scoreStarsNumber = document.getElementById("score-stars-number");
+const scoreStarsSub = document.getElementById("score-stars-sub");
 const reactionLayer = document.getElementById("reaction-layer");
 const ratePill = document.getElementById("rate-pill");
 const ratePillVotes = document.getElementById("rate-pill-votes");
@@ -299,25 +304,24 @@ async function playSfx(effect) {
 function handleSfxEvent(data) {
   playSfx(data.effect);
   if (data.effect === "score") {
-    const sc = Number(data.score || 90);
-    scoreNumber.textContent = String(sc);
+    // The singing score in the middle; with the guests' stars too, the two side by side.
+    const hasVoice = data.score != null;
     const gr = data.guest_rating;
-    if (gr && gr.votes > 0) {
-      // The guests' stars instead of the random score.
-      const avg = Number(gr.average) || 0;
+    const hasStars = Boolean(gr && gr.votes > 0);
+    scoreVoice.hidden = !hasVoice;
+    scoreStars.hidden = !hasStars;
+    if (hasVoice) {
+      const sc = Number(data.score);
+      scoreNumber.textContent = String(sc);
+      scoreEmoji.textContent = sc >= 95 ? "👑" : sc >= 88 ? "🏆" : "🌟";
+      scoreSub.textContent = sc >= 95 ? "เสียงระดับศิลปิน!" : sc >= 88 ? "ร้องได้สุดยอดมาก!" : "ไพเราะน่าฟัง!";
+    }
+    if (hasStars) {
+      const avg = Math.max(0, Math.min(5, Number(gr.average) || 0));
       const full = Math.round(avg);
-      scoreNumber.textContent = avg.toFixed(1);
-      scoreEmoji.textContent = avg >= 4.5 ? "👑" : avg >= 3.5 ? "🏆" : "🌟";
-      scoreSub.textContent = `${"★".repeat(full)}${"☆".repeat(5 - full)} จากเพื่อน ${gr.votes} คน`;
-    } else if (sc >= 95) {
-      scoreEmoji.textContent = "👑";
-      scoreSub.textContent = "คะแนน • เสียงระดับศิลปิน!";
-    } else if (sc >= 88) {
-      scoreEmoji.textContent = "🏆";
-      scoreSub.textContent = "คะแนน • ร้องได้สุดยอดมาก!";
-    } else {
-      scoreEmoji.textContent = "🌟";
-      scoreSub.textContent = "คะแนน • ไพเราะน่าฟัง!";
+      scoreStarsNumber.textContent = avg.toFixed(1);
+      scoreStarsEmoji.textContent = avg >= 4.5 ? "💖" : avg >= 3.5 ? "👏" : "🙂";
+      scoreStarsSub.textContent = `${"★".repeat(full)}${"☆".repeat(5 - full)} จาก ${gr.votes} คน`;
     }
     const hasGuestName = Boolean(data.requester && data.requester !== "Host");
     if (hasGuestName) {
@@ -336,7 +340,7 @@ function handleSfxEvent(data) {
     clearTimeout(scoreTimer);
     scoreTimer = setTimeout(() => {
       scoreOverlay.hidden = true;
-    }, data.guest_rating ? 6000 : 4000);
+    }, hasStars ? 6500 : 4000);
   } else {
     const toastMap = {
       applause: "👏 ปรบมือให้ผู้ร้อง!",

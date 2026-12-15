@@ -823,14 +823,15 @@ class KaraokeStateManager:
             "requester": self.current_song.get("requested_by") if self.current_song else None,
             **extra,
         }
-        if effect == "score" and "guest_rating" not in event:
+        if effect == "score" and "guest_rating" not in event and "score" not in event:
             event["score"] = secrets.randbelow(21) + 80
         await self.broadcast(event)
         return event
 
     async def trigger_auto_score(self, queue_id: str | None) -> dict[str, Any] | None:
-        """Near a song's end: the guests' stars if any guest gave them, otherwise the
-        random score (if that is on). Reaction totals go along with either."""
+        """Near a song's end: the singing score (if that is on) and the guests' stars
+        (if any guest gave them), shown side by side on stage when there are both.
+        Reaction totals go along."""
         if self.listen_mode or not self.current_song or not queue_id:
             return None
         if self.current_song["queue_id"] != queue_id:
@@ -847,4 +848,6 @@ class KaraokeStateManager:
             extra["reactions"] = {e: n for e, n in self._reaction_counts.items() if n}
         if votes:
             extra["guest_rating"] = {"average": round(sum(votes) / len(votes), 1), "votes": len(votes)}
+        if self.auto_score_enabled:
+            extra["score"] = secrets.randbelow(21) + 80
         return await self.trigger_sfx("score", **extra)

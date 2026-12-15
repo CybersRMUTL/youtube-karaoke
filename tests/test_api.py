@@ -1298,7 +1298,7 @@ def test_guest_reactions_reach_the_stage_and_are_limited(monkeypatch):
     _reset_state()
 
 
-def test_guest_stars_in_the_last_minute_replace_the_random_score(monkeypatch):
+def test_guest_stars_in_the_last_minute_go_beside_the_singing_score(monkeypatch):
     sent = []
 
     async def capture(msg=None):
@@ -1318,8 +1318,16 @@ def test_guest_stars_in_the_last_minute_replace_the_random_score(monkeypatch):
     assert client.post("/api/vote", json={**vote, "queue_id": "q-old"}).status_code == 409  # a song already over
     asyncio.run(state.add_reaction("👏"))
     event = asyncio.run(state.trigger_auto_score("q-rate"))
-    assert event["guest_rating"] == {"average": 3.5, "votes": 2} and "score" not in event
+    assert event["guest_rating"] == {"average": 3.5, "votes": 2}
+    assert 80 <= event["score"] <= 100  # both: shown side by side
     assert event["reactions"] == {"👏": 1}
+
+    # with the singing score turned off, only the guests' stars
+    _song_on_stage(position=150.0)
+    state.auto_score_enabled = False
+    client.post("/api/vote", json={**vote, "queue_id": "q-rate", "device": "device-dddd"})
+    event = asyncio.run(state.trigger_auto_score("q-rate"))
+    assert "guest_rating" in event and "score" not in event
     _reset_state()
 
 
