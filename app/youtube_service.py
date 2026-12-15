@@ -787,6 +787,35 @@ def _download_pacing() -> dict[str, Any]:
     return {"sleep_interval_requests": round(random.uniform(*_REQUEST_PAUSE_S), 2)}
 
 
+# Songs whose details a download in this run has kept (fresh subtitle-track addresses):
+# their lyrics can be checked while the video is still downloading, asking YouTube nothing
+# more than it would have after the download.
+_fresh_details: set[str] = set()
+
+
+def details_ready(video_id: str) -> bool:
+    return video_id in _fresh_details
+
+
+class _KeepDetailsEarly(yt_dlp.postprocessor.PostProcessor):
+    """Runs once yt-dlp has read the song's details and before it downloads anything:
+    keeps them on disk then, not after the whole video, so the lyrics check can start."""
+
+    def __init__(self, video_id: str) -> None:
+        super().__init__()
+        self._video_id = video_id
+
+    def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+        if info.get("duration"):
+            try:
+                _save_info(self._video_id, info)
+                _remember_song_language(self._video_id, info)
+                _fresh_details.add(self._video_id)
+            except Exception as exc:
+                print(f"[YouTube] {self._video_id}: could not keep its details: {exc}", flush=True)
+        return [], info
+
+
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _note_download()
@@ -802,8 +831,9 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        # The download already reads the song's details: keep them, so the lyrics
-        # don't ask YouTube a second time for the same song.
+        # The download already reads the song's details: keep them (as soon as they are
+        # read), so the lyrics don't ask YouTube a second time for the same song.
+        ydl.add_post_processor(_KeepDetailsEarly(video_id), when="pre_process")
         info = ydl.extract_info(url, download=True)
     if info and info.get("duration") and not _info_path(video_id).exists():
         try:

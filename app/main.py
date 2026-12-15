@@ -70,6 +70,7 @@ from app.youtube_service import (
     upgrade_picture,
     wants_sharper_picture,
     downloads_backing_off,
+    details_ready,
     ensure_media_cached,
     is_downloading,
     get_foreign_lyrics_mode,
@@ -929,6 +930,57 @@ async def _update_room_prep() -> None:
         await state.broadcast()
 
 
+_hint_pending: set[str] = set()
+_hint_retry_at: dict[str, float] = {}  # LRCLIB didn't answer: not before this (monotonic)
+_HINT_RETRY_S = 60.0
+
+
+async def _hint_room_lyrics() -> None:
+    """A first answer for every song in the room, shown until the full check has one:
+    lyrics kept on disk from an earlier play, else LRCLIB's search (as for search results).
+    Neither asks YouTube, so it covers songs too far down the queue to be downloaded yet,
+    and songs added from a playlist or the history."""
+    songs = ([state.current_song] if state.current_song else []) + list(state.queue)
+    changed = False
+    for song in songs:
+        vid = song["video_id"]
+        if vid in state.subtitle_status or vid in state.subtitle_hint or vid in _hint_pending:
+            continue
+        if time.monotonic() < _hint_retry_at.get(vid, 0.0):
+            continue
+        kept = yt_settings.saved_lyrics(vid)
+        if kept:
+            state.subtitle_hint[vid] = _subtitle_kind(kept)
+            changed = True
+            continue
+        _hint_pending.add(vid)
+        asyncio.get_running_loop().create_task(_hint_from_lrclib(song))
+    if changed:
+        await state.broadcast()
+
+
+async def _hint_from_lrclib(song: dict[str, Any]) -> None:
+    vid = song["video_id"]
+    try:
+        probe = LyricsCheckSong(
+            video_id=vid,
+            title=str(song.get("title") or "")[:300],
+            channel=str(song.get("channel") or "")[:200],
+            duration=max(0, int(song.get("duration") or 0)),
+        )
+        found = await _has_synced_lyrics(probe)
+        if vid not in _lyrics_found:
+            _hint_retry_at[vid] = time.monotonic() + _HINT_RETRY_S  # LRCLIB didn't answer
+            return
+        if vid not in state.subtitle_status and vid not in state.subtitle_hint:
+            state.subtitle_hint[vid] = "lrc" if found else "none"
+            await state.broadcast()
+    except Exception as exc:
+        print(f"[Subtitles] LRCLIB check for {vid} failed: {exc}", flush=True)
+    finally:
+        _hint_pending.discard(vid)
+
+
 async def _keep_room_ready() -> None:
     """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
     whether each song in the room has subtitles, so the queue can show it."""
@@ -957,13 +1009,17 @@ async def _keep_room_ready() -> None:
             await _update_room_prep()
         except Exception as exc:
             print(f"[Queue] preparation status failed: {exc}", flush=True)
+        try:
+            await _hint_room_lyrics()
+        except Exception as exc:
+            print(f"[Subtitles] quick check failed: {exc}", flush=True)
         todo = [
             v
             for v in state.room_video_ids()
             if v not in state.subtitle_status
-            # Not downloaded yet: its download keeps the song's details, so checking
-            # now would ask YouTube a second time for them.
-            and is_media_cached(v)
+            # Its download keeps the song's details as soon as it has read them, and
+            # until then checking would ask YouTube for them a second time.
+            and (is_media_cached(v) or details_ready(v))
             and failures.get(v, 0) < 3
             and time.monotonic() >= limited_until.get(v, 0.0)
         ]

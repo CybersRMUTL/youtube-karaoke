@@ -450,6 +450,9 @@ def test_cache_pruning_keeps_songs_in_the_room(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
+        def add_post_processor(self, pp, when="post_process"):
+            pass
+
         def extract_info(self, url, download=False):
             (tmp_path / "newsong0001.part.mp4").write_bytes(b"y")
             return {"title": "เพลงใหม่", "duration": 200, "formats": [{"url": "stream"}]}
