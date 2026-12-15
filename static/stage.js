@@ -101,6 +101,7 @@ let guideVocalOut = null; // guide vocal level
 let eqNodes = [];
 let enhancerBypassGain = null;
 let enhancerWetGain = null;
+let enhanceAuto = null; // per-song analysis that tunes the enhancer (see enhanceAutoTick)
 
 let currentSong = null;
 let currentQueue = [];
@@ -547,6 +548,26 @@ async function initAudioGraph() {
   const enhancerMakeupGain = audioCtx.createGain();
   enhancerMakeupGain.gain.value = 1.25;
 
+  // Harmonic exciter, beside the filter chain: the band above 2.5 kHz is driven into a
+  // soft saturator, and only the new harmonics above 4 kHz are mixed back in. A dull
+  // recording has lost its top end, so boosting it only raises hiss; this rebuilds it
+  // from the presence band the recording still has. How much is mixed in is set per
+  // song by the spectrum analysis below.
+  const excHp1 = makeFilter("highpass", 2500);
+  const excHp2 = makeFilter("highpass", 2500);
+  const excMeter = audioCtx.createAnalyser();
+  excMeter.fftSize = 2048;
+  const excDrive = audioCtx.createGain();
+  excDrive.gain.value = 1;
+  const excShaper = audioCtx.createWaveShaper();
+  excShaper.curve = makeExciterCurve();
+  excShaper.oversample = "4x";
+  const excPostHp1 = makeFilter("highpass", 4000);
+  const excPostHp2 = makeFilter("highpass", 4000);
+  const excLp = makeFilter("lowpass", 15000);
+  const excOut = audioCtx.createGain();
+  excOut.gain.value = 0;
+
   const eqOut = eqNodes[eqNodes.length - 1];
   eqOut.connect(enhancerBypassGain);
   enhancerBypassGain.connect(masterGain);
@@ -561,11 +582,160 @@ async function initAudioGraph() {
   enhancerMakeupGain.connect(enhancerWetGain);
   enhancerWetGain.connect(masterGain);
 
+  eqOut.connect(excHp1);
+  excHp1.connect(excHp2);
+  excHp2.connect(excMeter);
+  excHp2.connect(excDrive);
+  excDrive.connect(excShaper);
+  excShaper.connect(excPostHp1);
+  excPostHp1.connect(excPostHp2);
+  excPostHp2.connect(excLp);
+  excLp.connect(excOut);
+  excOut.connect(compressor);
+
+  // The song as recorded (before vocal cut, key or EQ) is what the analysis measures.
+  const songMeter = audioCtx.createAnalyser();
+  songMeter.fftSize = 4096;
+  songMeter.smoothingTimeConstant = 0;
+  source.connect(songMeter);
+
+  enhanceAuto = {
+    songMeter, excMeter, mudCut, clarityBoost, airShelf, excDrive, excOut,
+    freq: new Float32Array(songMeter.frequencyBinCount),
+    wave: new Float32Array(songMeter.fftSize),
+    excWave: new Float32Array(excMeter.fftSize),
+    bands: null, frames: 0, excRms: 0, applied: null,
+  };
+  resetEnhanceAuto();
+  setInterval(enhanceAutoTick, ENHANCE_TICK_MS);
+
   masterGain.connect(safetyLimiter);
   safetyLimiter.connect(audioCtx.destination);
 
   audioReady = true;
   applyAudioFx(lastAudioFx, false);
+}
+
+function makeFilter(type, freq) {
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.value = freq;
+  filter.Q.value = 0.707;
+  return filter;
+}
+
+// Saturator for the exciter. The linear part of tanh is taken out, so what comes out is
+// the distortion alone: odd harmonics from the cubic term, even ones from x·x (its DC and
+// low end fall to the 4 kHz high-pass after it).
+function makeExciterCurve() {
+  const n = 4096;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = x - Math.tanh(2.5 * x) / 2.5 + 0.5 * x * x;
+  }
+  return curve;
+}
+
+// ---------------------------------------------------------------------------
+// Per-song enhancer tuning
+// The song's long-term spectrum is measured while it plays and compared with what is
+// typical (the reference values are the medians of the songs in the cache, measured
+// the same way). A song with a heavy 150–500 Hz band gets a deeper mud cut, a song
+// short of 2–6 kHz more presence, and a song short of 6–14 kHz more exciter: the
+// shelf boost stays small because there is little up there left to boost. A typical
+// song gets what the fixed enhancer used to give it.
+// ---------------------------------------------------------------------------
+const ENHANCE_TICK_MS = 200;
+const ENHANCE_MIN_FRAMES = 10; // 2 s of music before the first change
+const ENHANCE_TAU_S = 20; // a running mean for the first 20 s, then a moving average this long
+const ENHANCE_GATE_RMS = 0.01; // quieter frames (intros, gaps, silence) are not measured
+const ENHANCE_RAMP_S = 1.5;
+const EXC_TARGET_RMS = 0.15; // level the band above 2.5 kHz is driven to, so every song saturates alike
+const EXC_MAX_MIX = 1.5; // about +3.5 dB in 6–14 kHz on the dullest songs
+const ENHANCE_DEFAULTS = { mud: -2.5, clarity: 3, air: 2.5, exciter: 0 };
+
+function bandPowerDb(freq, binHz, lo, hi) {
+  let sum = 0;
+  const end = Math.min(freq.length, Math.ceil(hi / binHz));
+  for (let k = Math.max(1, Math.floor(lo / binHz)); k < end; k++) {
+    sum += Math.pow(10, freq[k] / 10);
+  }
+  return 10 * Math.log10(sum + 1e-20);
+}
+
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+// Spectral balance (dB) -> enhancer settings. The limits keep a dull song from being
+// pushed brighter than a typical one, and the filter boosts never go far past what
+// the fixed enhancer gave every song.
+function enhanceSettingsFor(bal) {
+  return {
+    mud: clamp(-2.5 - 0.8 * (bal.mud + 4.7), -4, -0.5),
+    clarity: clamp(3 + 0.35 * (-8.5 - bal.presence), 0.5, 4.5),
+    air: clamp(2.5 + 0.3 * (-15.8 - bal.air), 0, 2.5),
+    exciter: clamp((-14 - bal.air) / 8, 0, 1),
+  };
+}
+
+function resetEnhanceAuto() {
+  const a = enhanceAuto;
+  if (!a) return;
+  a.bands = null;
+  a.frames = 0;
+  a.excRms = 0;
+  setEnhanceParams(ENHANCE_DEFAULTS, null);
+}
+
+function setEnhanceParams(s, bal) {
+  const a = enhanceAuto;
+  const now = audioCtx.currentTime;
+  a.mudCut.gain.setTargetAtTime(s.mud, now, ENHANCE_RAMP_S);
+  a.clarityBoost.gain.setTargetAtTime(s.clarity, now, ENHANCE_RAMP_S);
+  a.airShelf.gain.setTargetAtTime(s.air, now, ENHANCE_RAMP_S);
+  // Drive brings the band to the same level every time; the output gain undoes it, so
+  // the harmonics added stay in proportion to the song's own top end.
+  const drive = a.excRms > 1e-4 ? clamp(EXC_TARGET_RMS / a.excRms, 1, 40) : 1;
+  a.excDrive.gain.setTargetAtTime(drive, now, ENHANCE_RAMP_S);
+  a.excOut.gain.setTargetAtTime((s.exciter * EXC_MAX_MIX) / drive, now, ENHANCE_RAMP_S);
+  a.applied = { ...s, drive, balance: bal };
+}
+
+function enhanceAutoTick() {
+  const a = enhanceAuto;
+  if (!a || audioCtx.state !== "running" || videoEl.paused) return;
+
+  a.songMeter.getFloatTimeDomainData(a.wave);
+  let sq = 0;
+  for (let i = 0; i < a.wave.length; i++) sq += a.wave[i] * a.wave[i];
+  if (Math.sqrt(sq / a.wave.length) < ENHANCE_GATE_RMS) return;
+
+  a.songMeter.getFloatFrequencyData(a.freq);
+  const binHz = audioCtx.sampleRate / a.songMeter.fftSize;
+  const frame = [
+    [60, 14000],
+    [150, 500],
+    [2000, 6000],
+    [6000, 14000],
+  ].map(([lo, hi]) => Math.pow(10, bandPowerDb(a.freq, binHz, lo, hi) / 10));
+
+  a.excMeter.getFloatTimeDomainData(a.excWave);
+  let esq = 0;
+  for (let i = 0; i < a.excWave.length; i++) esq += a.excWave[i] * a.excWave[i];
+  const excRms = Math.sqrt(esq / a.excWave.length);
+
+  // Averaged in power (not dB), so loud passages count for more, as they do to the ear.
+  a.frames += 1;
+  const alpha = Math.max(1 / a.frames, 1 - Math.exp(-ENHANCE_TICK_MS / 1000 / ENHANCE_TAU_S));
+  a.bands = a.bands ? a.bands.map((p, i) => p + alpha * (frame[i] - p)) : frame;
+  a.excRms += alpha * (excRms - a.excRms);
+  if (a.frames < ENHANCE_MIN_FRAMES || a.frames % 5) return; // re-tune once a second
+
+  const db = a.bands.map((p) => 10 * Math.log10(p + 1e-20));
+  const bal = { mud: db[1] - db[0], presence: db[2] - db[1], air: db[3] - db[1] };
+  setEnhanceParams(enhanceSettingsFor(bal), bal);
 }
 
 function applyAudioFx(fx, announce = true) {
@@ -1065,6 +1235,7 @@ async function applyState(st) {
       hudModeTag.classList.toggle("sub-mode", listenMode || !currentSong.is_karaoke);
 
       aiReset(currentSong.video_id);
+      resetEnhanceAuto();
 
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
