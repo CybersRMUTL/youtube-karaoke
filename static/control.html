@@ -27,6 +27,7 @@
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-sfx">
         🎉 เอฟเฟกต์
       </button>
+      <button type="button" class="update-pill" id="btn-update-pill" hidden>⬆ มีรุ่นใหม่</button>
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-settings">
         ⚙ ตั้งค่า
       </button>
@@ -566,6 +567,17 @@
         <section class="set-group" aria-labelledby="set-system-title">
           <h3 id="set-system-title">ระบบ</h3>
           <div class="set-card">
+            <div class="setting-row app-update-row" id="app-update-row" hidden>
+              <div class="setting-info">
+                <span>โปรแกรมคาราโอเกะ</span>
+                <span class="setting-sub" id="app-update-status" role="status" aria-live="polite">กำลังตรวจรุ่น…</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-app-update" disabled>ตรวจอีกครั้ง</button>
+              <div class="app-update-changes" id="app-update-changes" hidden>
+                <span class="app-update-changes-title">มีอะไรใหม่</span>
+                <ul id="app-update-list"></ul>
+              </div>
+            </div>
             <div class="setting-row">
               <div class="setting-info">
                 <span>yt-dlp (ตัวดึงคลิปจาก YouTube)</span>

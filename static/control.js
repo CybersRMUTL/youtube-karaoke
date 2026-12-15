@@ -186,6 +186,7 @@ let pickerTargetSong = null;
 
 btnOpenSettings?.addEventListener("click", () => {
   settingsDialog.showModal();
+  loadAppUpdateStatus();
   loadYtdlpStatus();
   loadTlsStatus();
   loadCacheStatus();
@@ -193,6 +194,7 @@ btnOpenSettings?.addEventListener("click", () => {
 });
 btnOpenSettingsMob?.addEventListener("click", () => {
   settingsDialog.showModal();
+  loadAppUpdateStatus();
   loadYtdlpStatus();
   loadTlsStatus();
   loadCacheStatus();
@@ -1434,6 +1436,7 @@ loadNetworkInfo();
 loadPlaylists();
 loadLibrary();
 loadYtdlpStatus();
+loadAppUpdateStatus();
 
 // ---------------- yt-dlp version (Control > settings > ระบบ) ----------------
 // YouTube changes often and yt-dlp follows within days: an old one is blocked more.
@@ -1442,8 +1445,8 @@ function renderYtdlp(st, note = "") {
   const statusEl = document.getElementById("ytdlp-status");
   const btn = document.getElementById("btn-ytdlp");
   if (!statusEl || !btn) return;
-  const alert = Boolean(st && (st.outdated || st.restart_needed));
-  [btnOpenSettings, btnOpenSettingsMob].forEach((b) => b?.classList.toggle("has-alert", alert));
+  settingsAlerts.ytdlp = Boolean(st && (st.outdated || st.restart_needed));
+  refreshSettingsAlert();
   btn.disabled = false;
   btn.textContent = "ตรวจอีกครั้ง";
   statusEl.className = "setting-sub";
@@ -1457,6 +1460,7 @@ function renderYtdlp(st, note = "") {
   } else if (st.restart_needed) {
     statusEl.textContent = `ติดตั้ง ${st.installed} แล้ว — รีสตาร์ท server เพื่อเริ่มใช้ (ตอนนี้ใช้ ${st.running})`;
     statusEl.classList.add("warn");
+    if (st.can_restart) btn.textContent = "↻ รีสตาร์ท";
   } else if (st.outdated) {
     statusEl.textContent = `ใช้ ${st.installed} · มีเวอร์ชันใหม่ ${st.latest} (เวอร์ชันเก่าโดน YouTube บล็อกบ่อยขึ้น)`;
     statusEl.classList.add("warn");
@@ -1482,6 +1486,10 @@ async function loadYtdlpStatus(refresh = false) {
 document.getElementById("btn-ytdlp")?.addEventListener("click", async (ev) => {
   const btn = ev.currentTarget;
   btn.disabled = true;
+  if (ytdlpState?.restart_needed && ytdlpState.can_restart) {
+    restartServer(document.getElementById("ytdlp-status"));
+    return;
+  }
   if (!(ytdlpState?.outdated && !ytdlpState.restart_needed)) {
     loadYtdlpStatus(true);
     return;
@@ -1495,6 +1503,161 @@ document.getElementById("btn-ytdlp")?.addEventListener("click", async (ev) => {
     renderYtdlp(null, "อัปเดตไม่สำเร็จ");
   }
 });
+// ---------------- This program's own updates (Control > settings > ระบบ) ----------------
+// New commits on GitHub: what they are, and one click to pull them and restart into them.
+const settingsAlerts = { ytdlp: false, app: false };
+let appUpdateState = null;
+const btnUpdatePill = document.getElementById("btn-update-pill");
+
+function refreshSettingsAlert() {
+  const alert = settingsAlerts.ytdlp || settingsAlerts.app;
+  [btnOpenSettings, btnOpenSettingsMob].forEach((b) => b?.classList.toggle("has-alert", alert));
+}
+
+function appUpdateReady(st) {
+  return Boolean(st && st.behind > 0 && !st.ahead && !(st.edited || []).length);
+}
+
+function renderAppUpdate(st, note = "") {
+  appUpdateState = st;
+  const row = document.getElementById("app-update-row");
+  const statusEl = document.getElementById("app-update-status");
+  const btn = document.getElementById("btn-app-update");
+  const box = document.getElementById("app-update-changes");
+  const list = document.getElementById("app-update-list");
+  if (!row || !statusEl || !btn) return;
+  row.hidden = !(st && st.available);
+  const ready = appUpdateReady(st);
+  const restart = Boolean(st?.restart_needed && st.can_restart);
+  settingsAlerts.app = ready || Boolean(st?.restart_needed);
+  refreshSettingsAlert();
+  btnUpdatePill.hidden = !(ready || restart);
+  btnUpdatePill.textContent = restart && !ready ? "↻ รีสตาร์ทเพื่อใช้รุ่นใหม่" : `⬆ มีรุ่นใหม่ (${st?.behind || 0})`;
+  if (row.hidden) return;
+
+  btn.disabled = Boolean(st.updating);
+  btn.textContent = ready ? "⬆ อัปเดต" : restart ? "↻ รีสตาร์ท" : "ตรวจอีกครั้ง";
+  statusEl.className = "setting-sub";
+  if (st.updating) {
+    statusEl.textContent = "กำลังอัปเดต…";
+  } else if (st.behind > 0 && (st.ahead || (st.edited || []).length)) {
+    statusEl.textContent = `มีรุ่นใหม่ ${st.behind} รายการ แต่เครื่องนี้มีไฟล์หรือ commit ที่แก้เอง จึงไม่อัปเดตทับให้ ใช้คำสั่ง git บนเครื่องนี้แทน`;
+    statusEl.classList.add("warn");
+  } else if (ready) {
+    statusEl.textContent = `มีรุ่นใหม่ ${st.behind} รายการ (ตอนนี้ ${st.current}) — อัปเดตแล้วระบบรีสตาร์ทเอง เพลงที่เล่นอยู่จะหยุดสักครู่`;
+    statusEl.classList.add("warn");
+  } else if (st.restart_needed) {
+    statusEl.textContent = st.can_restart
+      ? "ดึงรุ่นใหม่มาแล้ว — รีสตาร์ทเพื่อเริ่มใช้"
+      : "ดึงรุ่นใหม่มาแล้ว — สั่ง karaoke ใหม่ใน Terminal เพื่อเริ่มใช้";
+    statusEl.classList.add("warn");
+  } else if (st.check_error) {
+    statusEl.textContent = `รุ่น ${st.current} · ตรวจกับ GitHub ไม่ได้ตอนนี้`;
+  } else {
+    statusEl.textContent = `✓ รุ่น ${st.current} เป็นรุ่นล่าสุด`;
+    statusEl.classList.add("ok");
+  }
+  if (note) statusEl.textContent += ` · ${note}`;
+
+  const changes = st.changes || [];
+  box.hidden = !changes.length;
+  list.replaceChildren(
+    ...changes.map((c) => {
+      const li = document.createElement("li");
+      li.textContent = c.title;
+      const when = document.createElement("time");
+      when.dateTime = c.date;
+      when.textContent = new Date(c.date).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+      li.appendChild(when);
+      return li;
+    })
+  );
+  if (st.more) {
+    const li = document.createElement("li");
+    li.textContent = `และอีก ${st.more} รายการ`;
+    list.appendChild(li);
+  }
+}
+
+async function loadAppUpdateStatus(refresh = false) {
+  try {
+    const resp = await fetch(`/api/system/app-update${refresh ? "?refresh=true" : ""}`);
+    renderAppUpdate(resp.ok ? await resp.json() : null);
+  } catch {
+    renderAppUpdate(null);
+  }
+}
+
+// The server restarts into the new version: wait until it answers again, then load the
+// new pages (the other pages get the "มีการอัปเดตระบบ" banner on their own).
+async function waitForRestart(statusEl, oldBoot) {
+  statusEl.textContent = "กำลังรีสตาร์ท… หน้านี้จะโหลดใหม่เอง";
+  const until = Date.now() + 180000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const resp = await fetch("/api/system/boot", { cache: "no-store" });
+      const boot = resp.ok ? (await resp.json()).boot : null;
+      if (boot && boot !== oldBoot) {
+        location.reload();
+        return;
+      }
+    } catch {
+      /* still restarting */
+    }
+  }
+  statusEl.textContent = "เซิร์ฟเวอร์ยังไม่กลับมา — ดูที่หน้าต่าง Terminal ของเครื่องที่รันระบบ";
+}
+
+async function restartServer(statusEl) {
+  try {
+    const resp = await fetch("/api/system/restart", { method: "POST" });
+    if (resp.ok) {
+      await waitForRestart(statusEl, (await resp.json()).boot);
+      return;
+    }
+  } catch {
+    /* fall through */
+  }
+  statusEl.textContent = "รีสตาร์ทจากหน้านี้ไม่ได้ — สั่ง karaoke ใหม่ใน Terminal";
+}
+
+document.getElementById("btn-app-update")?.addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  const statusEl = document.getElementById("app-update-status");
+  const st = appUpdateState;
+  if (appUpdateReady(st)) {
+    const ask = `อัปเดตเป็นรุ่นใหม่ ${st.behind} รายการ แล้วรีสตาร์ทระบบ?\nเพลงที่เล่นอยู่จะหยุดสักครู่ แล้วเล่นต่อจากเดิม`;
+    if (!confirm(ask)) return;
+    btn.disabled = true;
+    statusEl.className = "setting-sub";
+    statusEl.textContent = "กำลังอัปเดต… (ถ้ามีไลบรารีใหม่อาจใช้หลายนาที)";
+    try {
+      const resp = await fetch("/api/system/app-update", { method: "POST" });
+      const data = resp.ok ? await resp.json() : null;
+      if (data?.ok && data.restarting) {
+        await waitForRestart(statusEl, data.boot);
+        return;
+      }
+      renderAppUpdate(data, data?.message || "อัปเดตไม่สำเร็จ");
+    } catch {
+      renderAppUpdate(st, "อัปเดตไม่สำเร็จ");
+    }
+    return;
+  }
+  btn.disabled = true;
+  if (st?.restart_needed && st.can_restart) {
+    restartServer(statusEl);
+    return;
+  }
+  loadAppUpdateStatus(true);
+});
+
+btnUpdatePill?.addEventListener("click", () => {
+  btnOpenSettings?.click();
+  document.getElementById("app-update-row")?.scrollIntoView({ block: "center" });
+});
+
 // ---------------- HTTPS certificate (Control > settings > ระบบ) ----------------
 // The Stage on another machine opens https://<ip>:8443/stage with a certificate made on
 // this machine. Show when it was made and when it ends, and let the host make it again.

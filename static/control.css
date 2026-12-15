@@ -1039,13 +1039,64 @@ input[type="range"] {
 
 #tls-server-status.warn,
 #tls-ca-status.warn,
+#app-update-status.warn,
 #ytdlp-status.warn {
   color: var(--peach-text);
   font-weight: 600;
 }
 
-#ytdlp-status.ok {
+#ytdlp-status.ok,
+#app-update-status.ok {
   color: var(--mint-text);
+}
+
+/* A newer version of the program on GitHub: what changed, newest first. */
+.app-update-changes {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.app-update-changes[hidden] {
+  display: none;
+}
+
+.app-update-changes-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.app-update-changes ul {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  max-block-size: 11rem;
+  overflow-y: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.app-update-changes time {
+  margin-inline-start: 0.35rem;
+  opacity: 0.6;
+  font-size: 0.72rem;
+}
+
+/* In the header: there is a newer version (opens settings). */
+.update-pill {
+  padding: 0.35rem 0.8rem;
+  border: none;
+  border-radius: 999px;
+  background: var(--peach-text, #f59e0b);
+  color: #111;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.update-pill[hidden] {
+  display: none;
 }
 
 /* A dot on the settings buttons when something there needs the host (an old yt-dlp). */

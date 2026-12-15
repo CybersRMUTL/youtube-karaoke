@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
@@ -24,8 +25,54 @@ REMEMBER_KEY_PATH = Path(__file__).resolve().parent.parent / ".cache" / "host_re
 _MAX_FAILED_ATTEMPTS = 5
 _LOCKOUT_WINDOW_SEC = 60
 
-_SECRET_KEY: bytes = secrets.token_bytes(32)
-_HOST_PIN: str = os.environ.get("KARAOKE_ADMIN_PIN") or str(secrets.randbelow(900000) + 100000)
+# A restart from Control (after an update) hands the PIN and the session key to the new
+# process, so the host stays logged in and remembered devices keep working. Kept in a
+# file only this user can read, taken (and deleted) at startup, and good for 2 minutes:
+# a karaoke started by hand later still gets a new PIN, as before.
+RESTART_HANDOFF_PATH = Path(__file__).resolve().parent.parent / ".cache" / "restart_handoff.json"
+_HANDOFF_MAX_AGE_S = 120
+
+
+def _take_restart_handoff(path: Path | None = None) -> dict[str, str]:
+    path = path or RESTART_HANDOFF_PATH
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    if not isinstance(data, dict) or not 0 <= time.time() - float(data.get("at") or 0) <= _HANDOFF_MAX_AGE_S:
+        return {}
+    pin, secret = str(data.get("pin") or ""), str(data.get("secret") or "")
+    try:
+        if pin.isdigit() and len(bytes.fromhex(secret)) == 32:
+            return {"pin": pin, "secret": secret}
+    except ValueError:
+        pass
+    return {}
+
+
+def write_restart_handoff(path: Path | None = None) -> None:
+    """Called just before this server restarts itself (app/serve.py)."""
+    path = path or RESTART_HANDOFF_PATH
+    data = json.dumps({"at": time.time(), "pin": _HOST_PIN, "secret": _SECRET_KEY.hex()})
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(data)
+    except OSError as exc:
+        print(f"[Auth] could not keep the PIN across the restart: {exc}", flush=True)
+
+
+_handoff = _take_restart_handoff()
+_SECRET_KEY: bytes = bytes.fromhex(_handoff["secret"]) if _handoff else secrets.token_bytes(32)
+_HOST_PIN: str = (
+    os.environ.get("KARAOKE_ADMIN_PIN") or _handoff.get("pin") or str(secrets.randbelow(900000) + 100000)
+)
 _failed_attempts: dict[str, list[float]] = defaultdict(list)
 
 

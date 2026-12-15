@@ -136,13 +136,23 @@ def main(argv: list[str] | None = None) -> None:
     os.environ["KARAOKE_SERVE_HOST"] = host  # links, QR codes and the startup banner
     os.environ["KARAOKE_PORT"] = str(args.port)
     os.environ["KARAOKE_HTTPS_PORT"] = str(https[2] if https else 0)
-    config = uvicorn.Config("app.main:app", port=args.port, log_level="info")
+    config = uvicorn.Config(
+        "app.main:app",
+        port=args.port,
+        log_level="info",
+        # Stop within seconds even while a Stage is still reading a video.
+        timeout_graceful_shutdown=_GRACEFUL_S,
+    )
     server = _Main(config)
+    from app import app_update
+
+    app_update.set_restarter(server.restart)
     if https is None:
         try:
             server.run(sockets=sockets)
         except KeyboardInterrupt:
             pass  # Ctrl+C: uvicorn already shut down cleanly and passes the signal on
+        _restart_if_asked(server, sockets)
         return
     server.partner = https[0]
 
@@ -164,15 +174,50 @@ def main(argv: list[str] | None = None) -> None:
             asyncio.run(both())
     except KeyboardInterrupt:
         pass  # Ctrl+C: both servers already shut down; uvicorn passes the signal on
+    _restart_if_asked(server, sockets + https[1])
+
+
+_GRACEFUL_S = 5
+
+
+def _restart_if_asked(server: "_Main", sockets: list[socket.socket]) -> None:
+    """After an update from Control: start again in this same terminal, with the same
+    options, so the new code runs. The ports are let go first, or the new server would
+    find them taken and move up."""
+    if not server.restart_requested:
+        return
+    for sock in sockets:
+        with contextlib.suppress(OSError):
+            sock.close()
+    from app.auth import write_restart_handoff
+
+    write_restart_handoff()  # same PIN after the restart: the host stays logged in
+    cmd = [sys.executable, "-m", "app.serve", *sys.argv[1:]]
+    print("\nkaraoke: รีสตาร์ทเพื่อใช้รุ่นใหม่...\n", flush=True)
+    if os.name == "nt":
+        # exec on Windows starts a new process and lets this one end, which would hand the
+        # console back to karaoke.cmd: run the new server as a child and wait for it.
+        import subprocess
+
+        sys.exit(subprocess.call(cmd))
+    os.execv(sys.executable, cmd)
 
 
 class _Main(uvicorn.Server):
     """The server that owns Ctrl+C / TERM: it also tells the HTTPS server to stop."""
 
     partner: uvicorn.Server | None = None
+    restart_requested = False
 
     def handle_exit(self, sig, frame) -> None:  # type: ignore[override]
         super().handle_exit(sig, frame)
+        if self.partner is not None:
+            self.partner.should_exit = True
+
+    def restart(self) -> None:
+        """Stop both servers; main() then starts this program again (app/app_update.py)."""
+        self.restart_requested = True
+        self.should_exit = True
         if self.partner is not None:
             self.partner.should_exit = True
 
@@ -223,6 +268,7 @@ def _https_server(
         port=port,
         log_level="info",
         lifespan="off",  # the HTTP server already runs the app's startup work
+        timeout_graceful_shutdown=_GRACEFUL_S,
         ssl_certfile=str(cert),
         ssl_keyfile=str(key),
     )

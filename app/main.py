@@ -50,7 +50,7 @@ from app.auth import (
 from app import backup_service
 from app import lyric_align_service
 from app.library_service import Library
-from app import ytdlp_version
+from app import app_update, ytdlp_version
 from app import youtube_service as yt_settings
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
@@ -1431,13 +1431,44 @@ async def _broadcast_playlists(playlists: list[dict[str, Any]]) -> None:
 @app.get("/api/system/ytdlp", dependencies=[Depends(require_host)])
 async def api_ytdlp_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
     """Installed yt-dlp vs the newest on PyPI (asked at most every 6 hours)."""
-    return await ytdlp_version.status(force=refresh)
+    return {**(await ytdlp_version.status(force=refresh)), "can_restart": app_update.can_restart()}
 
 
 @app.post("/api/system/ytdlp/update", dependencies=[Depends(require_host)])
 async def api_ytdlp_update() -> dict[str, Any]:
     """Install the newest yt-dlp; the server uses it after a restart."""
     return await ytdlp_version.update()
+
+
+@app.get("/api/system/app-update", dependencies=[Depends(require_host)])
+async def api_app_update_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    """This program vs GitHub (asked at most every 6 hours): new commits and what they say."""
+    return await app_update.status(force=refresh)
+
+
+@app.post("/api/system/app-update", dependencies=[Depends(require_host)])
+async def api_app_update() -> dict[str, Any]:
+    """Pull the newest version (and its libraries), then restart into it when this server
+    can restart itself."""
+    result = await app_update.update()
+    if result.get("ok") and (result.get("pulled") or result.get("restart_needed")):
+        result["restarting"] = app_update.restart_soon()
+    result["boot"] = app_update.BOOT_ID
+    return result
+
+
+@app.post("/api/system/restart", dependencies=[Depends(require_host)])
+async def api_system_restart() -> dict[str, Any]:
+    """Restart the server (after an update to the program or yt-dlp). Pages reconnect."""
+    if not app_update.restart_soon():
+        raise HTTPException(status_code=409, detail="เซิร์ฟเวอร์นี้รีสตาร์ทตัวเองไม่ได้ ให้สั่ง karaoke ใหม่ใน Terminal")
+    return {"restarting": True, "boot": app_update.BOOT_ID}
+
+
+@app.get("/api/system/boot")
+async def api_system_boot() -> dict[str, str]:
+    """Which start of the server this is: a page waiting out a restart watches it change."""
+    return {"boot": app_update.BOOT_ID}
 
 
 class TlsRenewPayload(BaseModel):
