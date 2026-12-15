@@ -30,7 +30,7 @@ REACTIONS = ("👏", "❤️", "🔥", "😂", "🎉")
 RATING_OPEN_LAST_S = 60
 
 
-EQ_PRESETS = ("flat", "karaoke", "bass", "edm", "clear", "warm", "custom")
+EQ_PRESETS = ("flat", "karaoke", "bass", "edm", "clear", "warm", "punch", "custom")
 EQ_PROFILES_MAX = 12
 EQ_PROFILE_NAME_MAX = 24
 
@@ -75,6 +75,24 @@ def _saved_line_style() -> str:
     return style if style in LINE_STYLES else "alternate"
 
 
+# How far ahead of the voice the Stage shows lyrics and the highlight, for the whole
+# room: it depends on the screen and speakers more than on the song.
+LYRIC_LEAD_DEFAULT_MS = 500
+LYRIC_LEAD_MIN_MS = 0
+LYRIC_LEAD_MAX_MS = 1500
+
+
+def _clean_lead_ms(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return max(LYRIC_LEAD_MIN_MS, min(LYRIC_LEAD_MAX_MS, int(round(value))))
+
+
+def _saved_lead_ms() -> int:
+    lead = _clean_lead_ms(read_settings().get("lyric_lead_ms"))
+    return LYRIC_LEAD_DEFAULT_MS if lead is None else lead
+
+
 class KaraokeStateManager:
     """Manages playback, queue, audio FX, and subtitle sync state across clients."""
 
@@ -117,6 +135,7 @@ class KaraokeStateManager:
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
             "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
+            "lead_ms": _saved_lead_ms(),  # lyrics run this far ahead of the voice; kept in settings.json
             "lang": None,
             "offset_ms": 0,
             "lrc_id": None,
@@ -617,11 +636,16 @@ class KaraokeStateManager:
         reset_lrc: bool = False,
         duet_colors: bool | None = None,
         line_style: str | None = None,
+        lead_ms: int | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if line_style in LINE_STYLES and line_style != self.lyrics["line_style"]:
                 self.lyrics["line_style"] = line_style
                 save_setting("lyric_line_style", line_style)
+            lead = _clean_lead_ms(lead_ms)
+            if lead is not None and lead != self.lyrics["lead_ms"]:
+                self.lyrics["lead_ms"] = lead
+                save_setting("lyric_lead_ms", lead)
             if mode in ("auto", "always", "off"):
                 self.lyrics["mode"] = mode
             if duet_colors is not None:

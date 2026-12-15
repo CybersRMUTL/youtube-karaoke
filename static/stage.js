@@ -1331,7 +1331,14 @@ async function applyState(st) {
 // Lyrics run a little ahead of the voice, on every line: the eye needs the cue as the
 // voice starts (a highlight that trails the singer is hard to sing along to), and the
 // frame reaches the screen a little after it is drawn. A new line comes up this early too.
-const LYRIC_LEAD_MS = 250;
+// The timing data starts each character as the voice starts it, so a syllable is only
+// fully lit as it ends. How far ahead is a room setting (lyrics.lead_ms, set in Control),
+// since the screen and speakers add their own delay; this is used until it arrives.
+const LYRIC_LEAD_DEFAULT_MS = 500;
+function lyricLeadMs() {
+  const lead = currentLyricsConfig.lead_ms;
+  return typeof lead === "number" ? lead : LYRIC_LEAD_DEFAULT_MS;
+}
 
 // The sweep runs along the text as it is laid out: a long line that wraps fills its first
 // row, then the second, instead of the same horizontal span of every row at once.
@@ -1585,7 +1592,7 @@ function updateLyricsFrame() {
     if (shouldShow) {
       const manualOffset = currentLyricsConfig.offset_ms || 0;
       const effectiveOffset = manualOffset !== 0 ? manualOffset : (currentLyricsData.auto_offset_ms || 0);
-      const nowMs = videoEl.currentTime * 1000 + effectiveOffset + LYRIC_LEAD_MS;
+      const nowMs = videoEl.currentTime * 1000 + effectiveOffset + lyricLeadMs();
       const lines = currentLyricsData.lines || [];
 
       let activeIdx = -1;

@@ -50,6 +50,13 @@ const videoQuality = document.getElementById("video-quality");
 const pictureUpgrades = document.getElementById("picture-upgrades");
 const duetColors = document.getElementById("duet-colors");
 const lineStyle = document.getElementById("line-style");
+const leadReadout = document.getElementById("lead-readout");
+const btnLeadMinus = document.getElementById("btn-lead-minus");
+const btnLeadPlus = document.getElementById("btn-lead-plus");
+// Room-wide lead of the lyrics over the voice (screen and speaker delay), in 50 ms steps.
+const LYRIC_LEAD_STEP_MS = 50;
+const LYRIC_LEAD_MIN_MS = 0;
+const LYRIC_LEAD_MAX_MS = 1500;
 const offsetReadout = document.getElementById("offset-readout");
 const btnOffsetMinus = document.getElementById("btn-offset-minus");
 const btnOffsetPlus = document.getElementById("btn-offset-plus");
@@ -77,6 +84,9 @@ const EQ_PRESETS = {
   edm: [6, -3, 0, 2, 3],
   clear: [1, 0, 2, 5, 6],
   warm: [3, 4, 1, -1, -2],
+  // Punchy bass, bright top, clear vocal: 230 Hz is cut so the bass stands apart
+  // instead of booming, and 910 Hz is left alone so the voice doesn't thin out.
+  punch: [5, -3, 0, 3, 3],
 };
 
 const queueCount = document.getElementById("queue-count");
@@ -405,6 +415,11 @@ function renderState(st) {
   btnToggleSubs.setAttribute("aria-pressed", String(subsOn));
   btnToggleSubs.classList.toggle("active", subsOn);
   btnToggleSubs.textContent = subsOn ? "ซับ: เปิด" : "ซับ: ปิด";
+  if (typeof lyr.lead_ms === "number") {
+    leadReadout.textContent = `${(lyr.lead_ms / 1000).toFixed(2)}s`;
+    btnLeadMinus.disabled = lyr.lead_ms <= LYRIC_LEAD_MIN_MS;
+    btnLeadPlus.disabled = lyr.lead_ms >= LYRIC_LEAD_MAX_MS;
+  }
   const offsetSec = ((lyr.offset_ms || 0) / 1000).toFixed(1);
   offsetReadout.textContent = `${Number(offsetSec) > 0 ? "+" : ""}${offsetSec}s`;
 
@@ -1012,6 +1027,15 @@ btnKeyUp.addEventListener("click", () => {
 lineStyle?.addEventListener("change", () => {
   postJson("/api/lyrics", { line_style: lineStyle.value });
 });
+
+function nudgeLyricLead(delta) {
+  const cur = roomState?.lyrics?.lead_ms;
+  if (typeof cur !== "number") return;
+  const next = Math.min(LYRIC_LEAD_MAX_MS, Math.max(LYRIC_LEAD_MIN_MS, cur + delta));
+  postJson("/api/lyrics", { lead_ms: next });
+}
+btnLeadMinus.addEventListener("click", () => nudgeLyricLead(-LYRIC_LEAD_STEP_MS));
+btnLeadPlus.addEventListener("click", () => nudgeLyricLead(LYRIC_LEAD_STEP_MS));
 
 duetColors?.addEventListener("change", () => {
   postJson("/api/lyrics", { duet_colors: duetColors.value === "on" });

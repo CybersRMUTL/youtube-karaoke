@@ -293,7 +293,7 @@ class AudioFxPayload(BaseModel):
     guide_vocal: bool | None = None
     guide_vocal_level: float | None = Field(default=None, ge=0.0, le=1.5)
     pitch_semitones: int | None = Field(default=None, ge=-10, le=10)
-    eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "custom"] | None = None  # profiles: /api/eq-profiles
+    eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "punch", "custom"] | None = None  # profiles: /api/eq-profiles
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
     sfx_volume: float | None = Field(default=None, ge=0.0, le=1.5)
@@ -307,6 +307,7 @@ class LyricsPayload(BaseModel):
     reset_lrc: bool = False
     duet_colors: bool | None = None
     line_style: Literal["alternate", "slide", "instant"] | None = None
+    lead_ms: int | None = Field(default=None, ge=0, le=1500)
 
 
 def _get_lan_ip() -> str:
@@ -1266,6 +1267,7 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         reset_lrc=payload.reset_lrc,
         duet_colors=payload.duet_colors,
         line_style=payload.line_style,
+        lead_ms=payload.lead_ms,
     )
 
 

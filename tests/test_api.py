@@ -1149,6 +1149,25 @@ def test_host_turns_off_sharper_pictures_for_songs_already_downloaded(tmp_path, 
     assert host.post("/api/video-quality", json={"upgrades": True}).json()["picture_upgrades"] is True
 
 
+def test_lyric_lead_out_of_range_is_refused():
+    _reset_state()
+    host_client = TestClient(app)
+    _login_host(host_client)
+    assert host_client.post("/api/lyrics", json={"lead_ms": 2000}).status_code == 422
+    assert host_client.post("/api/lyrics", json={"lead_ms": -50}).status_code == 422
+
+
+def test_eq_punch_preset():
+    _reset_state()
+    host_client = TestClient(app)
+    _login_host(host_client)
+    res = host_client.post("/api/audio-fx", json={"eq_preset": "punch", "eq_bands": [5, -3, 0, 3, 3]})
+    assert res.status_code == 200
+    fx = host_client.get("/api/state").json()["audio_fx"]
+    assert fx["eq_preset"] == "punch"
+    assert fx["eq_bands"] == [5.0, -3.0, 0.0, 3.0, 3.0]
+
+
 def test_eq_profiles_save_apply_delete():
     _reset_state()
     host_client = TestClient(app)

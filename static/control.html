@@ -336,6 +336,7 @@
               <button type="button" class="preset-btn" data-eq-preset="edm">เบส EDM</button>
               <button type="button" class="preset-btn" data-eq-preset="clear">เสียงใส</button>
               <button type="button" class="preset-btn" data-eq-preset="warm">นุ่มนวล</button>
+              <button type="button" class="preset-btn" data-eq-preset="punch">เบสกระแทก แหลมใส</button>
             </div>
             <div class="eq-profiles" id="eq-profiles" role="group" aria-label="โปรไฟล์ EQ ที่บันทึกไว้" hidden></div>
             <div class="eq-bands">
@@ -520,6 +521,16 @@
                 <option value="slide">เลื่อนขึ้นนุ่ม</option>
                 <option value="alternate" selected>สลับบน/ล่าง</option>
               </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>ซับขึ้นก่อนเสียงร้อง <strong id="lead-readout" class="offset-val">0.50s</strong></span>
+                <span class="setting-sub">ทุกเพลง · ไฮไลท์ตามหลังเสียงให้เพิ่ม นำหน้าเกินไปให้ลด</span>
+              </div>
+              <div class="btn-group set-control">
+                <button type="button" class="btn-secondary" id="btn-lead-minus" aria-label="ลดเวลาที่ซับขึ้นก่อนเสียง 0.05 วินาที">−0.05s</button>
+                <button type="button" class="btn-secondary" id="btn-lead-plus" aria-label="เพิ่มเวลาที่ซับขึ้นก่อนเสียง 0.05 วินาที">+0.05s</button>
+              </div>
             </div>
             <div class="setting-row offset-row">
               <div class="setting-info">

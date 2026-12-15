@@ -55,3 +55,27 @@ def test_eq_profiles_are_capped(tmp_path, monkeypatch):
         asyncio.run(state.save_eq_profile(f"p{i}"))
     with pytest.raises(ValueError):
         asyncio.run(state.save_eq_profile("one too many"))
+
+
+def test_lyric_lead_defaults_is_clamped_and_saved(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    state = KaraokeStateManager()
+    assert state.lyrics["lead_ms"] == 500
+
+    snap = asyncio.run(state.update_lyrics(lead_ms=650))
+    assert snap["lyrics"]["lead_ms"] == 650
+    assert json.loads(path.read_text(encoding="utf-8"))["lyric_lead_ms"] == 650
+    assert KaraokeStateManager().lyrics["lead_ms"] == 650  # after a restart
+
+    asyncio.run(state.update_lyrics(lead_ms=9000))
+    assert state.lyrics["lead_ms"] == 1500
+    asyncio.run(state.update_lyrics(offset_ms=1000))  # the per-song offset leaves it alone
+    assert state.lyrics["lead_ms"] == 1500
+
+
+def test_bad_saved_lyric_lead_falls_back_to_default(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"lyric_lead_ms": "soon"}), encoding="utf-8")
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    assert KaraokeStateManager().lyrics["lead_ms"] == 500
