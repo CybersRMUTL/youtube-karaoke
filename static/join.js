@@ -48,6 +48,26 @@ function getQueuedVideoIds() {
   return ids;
 }
 
+// Where a song already is in the room, said in words for the "already queued" question;
+// null when it is not there. A song can still be requested again.
+function whereQueued(state, videoId) {
+  if (state?.current_song?.video_id === videoId) {
+    return `กำลังเล่นอยู่ตอนนี้ (ขอโดย ${state.current_song.requested_by || "Host"})`;
+  }
+  const queue = state?.queue || [];
+  const idx = queue.findIndex((q) => q.video_id === videoId);
+  if (idx < 0) return null;
+  const others = queue.filter((q) => q.video_id === videoId).length - 1;
+  return `อยู่ในคิวลำดับที่ ${idx + 1} (ขอโดย ${queue[idx].requested_by || "Host"})`
+    + (others > 0 ? ` และอีก ${others} ครั้ง` : "");
+}
+
+function confirmAgain(state, song) {
+  const where = whereQueued(state, song.video_id);
+  if (!where) return true;
+  return window.confirm(`"${song.title}"\n${where}\n\nขอเพลงนี้เพิ่มอีกครั้งไหม?`);
+}
+
 function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.hidden = false;
@@ -148,6 +168,7 @@ updateGateVisibility();
     showToast("กรุณาระบุชื่อของคุณก่อนเลือกเพลง");
     return;
   }
+  if (!confirmAgain(lastState, song)) return;
 
   if (btnEl) {
     btnEl.textContent = "✓ เพิ่มแล้ว!";

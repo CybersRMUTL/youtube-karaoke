@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import secrets
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket
@@ -138,6 +141,73 @@ class KaraokeStateManager:
         self.build_id: str | None = None
         self._saved_karaoke_fx: dict[str, Any] | None = None
         self._last_auto_scored_queue_id: str | None = None
+        # Where the queue is kept on disk (set by restore_room); None: not kept.
+        self._room_path: Path | None = None
+        self._room_saved: tuple[str, float] | None = None  # (queue json, position) last written
+
+    # --- The queue survives a restart ----------------------------------------------------
+
+    def restore_room(self, path: Path) -> int:
+        """Load the queue and the song on stage kept in `path`, and keep them there from now
+        on. The song comes back paused where it was. Returns how many songs came back."""
+        self._room_path = path
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0
+        if not isinstance(data, dict):
+            return 0
+
+        def clean(item: Any) -> dict[str, Any] | None:
+            if not isinstance(item, dict) or not isinstance(item.get("video_id"), str):
+                return None
+            out = self._make_queue_item(item)
+            qid = item.get("queue_id")
+            if isinstance(qid, str) and qid.isalnum() and len(qid) <= 32:
+                out["queue_id"] = qid
+            return out
+
+        self.queue = [q for q in (clean(i) for i in data.get("queue") or []) if q]
+        self.current_song = clean(data.get("current_song"))
+        if self.current_song is not None:
+            try:
+                pos = max(0.0, float(data.get("position") or 0.0))
+            except (TypeError, ValueError):
+                pos = 0.0
+            self.playback.update(
+                is_playing=False,
+                position=pos,
+                duration=float(self.current_song["duration"]),
+                seek_to=pos,
+            )
+            self.playback["seek_nonce"] += 1
+            self._position_updated_at = time.monotonic()
+        self._room_saved = (self._room_json(), self.current_playhead()[1])
+        return len(self.queue) + (1 if self.current_song else 0)
+
+    def _room_json(self) -> str:
+        return json.dumps({"queue": self.queue, "current_song": self.current_song}, ensure_ascii=False)
+
+    def save_room(self, force: bool = False) -> None:
+        """Write the queue to disk when it changed (or the playhead moved 5 s or more)."""
+        if self._room_path is None:
+            return
+        room = self._room_json()
+        _vid, pos = self.current_playhead()
+        if not force and self._room_saved is not None:
+            same_room, saved_pos = self._room_saved
+            if same_room == room and abs(pos - saved_pos) < 5:
+                return
+        data = {"version": 1, "saved_at": int(time.time()), "position": round(pos, 1),
+                **json.loads(room)}
+        tmp = self._room_path.with_suffix(".tmp")
+        try:
+            self._room_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self._room_path)
+            self._room_saved = (room, pos)
+        except OSError as exc:
+            print(f"[Queue] saving the queue failed: {exc}", flush=True)
 
     def current_playhead(self) -> tuple[str | None, float]:
         """Return (video_id on stage, live playback position in seconds)."""
@@ -227,6 +297,8 @@ class KaraokeStateManager:
 
     async def broadcast(self, payload: dict[str, Any] | None = None) -> None:
         data = payload or self.snapshot()
+        if data.get("type") == "state":
+            self.save_room()
         dead: list[WebSocket] = []
         for ws in list(self._clients):
             try:

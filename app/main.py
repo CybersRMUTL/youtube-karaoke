@@ -31,15 +31,23 @@ from app.ai_vocal_service import (
     warm_up,
 )
 from app.auth import (
+    REMEMBER_COOKIE_NAME,
+    REMEMBER_TTL_SEC,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
+    create_remember_token,
+    has_stale_remember,
+    is_pin_fixed,
+    is_remembered,
     create_session_token,
     get_host_pin,
     is_host_authenticated,
     require_host,
     verify_pin,
+    verify_remember_token,
     verify_session_token,
 )
+from app import backup_service
 from app import lyric_align_service
 from app.library_service import Library
 from app import ytdlp_version
@@ -80,6 +88,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
 
+# The queue and the song on stage, kept so a restart (or a crash) loses nothing.
+ROOM_PATH = yt_settings.CACHE_DIR / "room.json"
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # The AI worker always processes the song on stage first.
@@ -94,7 +106,11 @@ async def lifespan(_app: FastAPI):
         asyncio.get_running_loop().create_task(warm_up())
         # The lyric model too: loading it took ~10 s out of the first song's wait.
         asyncio.get_running_loop().create_task(_warm_up_lyric_model())
+    restored = state.restore_room(ROOM_PATH)
+    if restored:
+        print(f"[Queue] คิวเดิมกลับมา {restored} เพลง (เพลงบนเวทีหยุดไว้ที่เดิม กดเล่นต่อได้)", flush=True)
     watcher = asyncio.get_running_loop().create_task(_keep_room_ready())
+    backups = asyncio.get_running_loop().create_task(_backup_on_schedule())
     pin = get_host_pin()
     print(f"\n{'=' * 54}")
     print(f"  [HOST CONTROL PIN] : {pin}")
@@ -112,6 +128,8 @@ async def lifespan(_app: FastAPI):
     print(f"{'=' * 54}\n", flush=True)
     yield
     watcher.cancel()
+    backups.cancel()
+    state.save_room(force=True)
 
 
 app = FastAPI(title="YouTube Karaoke System", version="1.0.0", lifespan=lifespan)
@@ -227,6 +245,11 @@ class SongModePayload(BaseModel):
 
 class LoginPayload(BaseModel):
     pin: str = Field(..., min_length=1, max_length=64)
+    remember: bool = False
+
+
+class RememberPayload(BaseModel):
+    remember: bool
 
 
 class SfxPayload(BaseModel):
@@ -320,10 +343,13 @@ async def stage_page() -> FileResponse:
 @app.get("/control")
 async def control_page(request: Request) -> FileResponse:
     if not is_host_authenticated(request):
-        return FileResponse(
+        page = FileResponse(
             STATIC_DIR / "control_login.html",
             headers={"Cache-Control": "no-store"},
         )
+        if has_stale_remember(request):  # the PIN changed: forget this device
+            page.delete_cookie(key=REMEMBER_COOKIE_NAME, path="/")
+        return page
     return FileResponse(
         STATIC_DIR / "control.html",
         headers={"Cache-Control": "no-store"},
@@ -344,12 +370,42 @@ async def api_auth_login(payload: LoginPayload, request: Request, response: Resp
         max_age=SESSION_TTL_SEC,
         path="/",
     )
+    if payload.remember:
+        _set_remember_cookie(response)
     return {"authenticated": True}
+
+
+def _set_remember_cookie(response: Response) -> None:
+    response.set_cookie(
+        key=REMEMBER_COOKIE_NAME,
+        value=create_remember_token(),
+        httponly=True,
+        samesite="lax",
+        max_age=REMEMBER_TTL_SEC,
+        path="/",
+    )
+
+
+@app.get("/api/auth/remember", dependencies=[Depends(require_host)])
+async def api_auth_remember_status(request: Request) -> dict[str, Any]:
+    """Whether this device remembers the passcode, and whether the PIN survives a restart."""
+    return {"remembered": is_remembered(request), "pin_fixed": is_pin_fixed()}
+
+
+@app.post("/api/auth/remember", dependencies=[Depends(require_host)])
+async def api_auth_remember(payload: RememberPayload, response: Response) -> dict[str, Any]:
+    """Remember (or forget) the passcode on this device until the PIN changes."""
+    if payload.remember:
+        _set_remember_cookie(response)
+    else:
+        response.delete_cookie(key=REMEMBER_COOKIE_NAME, path="/")
+    return {"remembered": payload.remember, "pin_fixed": is_pin_fixed()}
 
 
 @app.post("/api/auth/logout")
 async def api_auth_logout(response: Response) -> dict[str, Any]:
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(key=REMEMBER_COOKIE_NAME, path="/")  # leaving means forgetting
     return {"authenticated": False}
 
 
@@ -887,6 +943,7 @@ async def _keep_room_ready() -> None:
             await state.announce_rating_if_open()
         except Exception as exc:
             print(f"[Rating] announcing failed: {exc}", flush=True)
+        state.save_room()  # where the song on stage is, so a crash resumes near there
         try:
             _prepare_upcoming()
         except Exception as exc:
@@ -1429,6 +1486,109 @@ class CacheLimitPayload(BaseModel):
     gb: float = Field(..., ge=1, le=4000)
 
 
+# --- Backup: a copy of .cache/ on another drive, to move to a new machine ---------------
+
+_BACKUP_AUTO_EVERY_S = 24 * 3600
+_BACKUP_CHECK_EVERY_S = 15 * 60
+
+
+class BackupSettingsPayload(BaseModel):
+    place: str = Field("", max_length=500)
+    auto: bool = False
+
+
+def _backup_settings() -> dict[str, Any]:
+    st = yt_settings.read_settings()
+    last = st.get("backup_last")
+    return {
+        "place": str(st.get("backup_place") or ""),
+        "auto": st.get("backup_auto") is True,
+        "last": last if isinstance(last, dict) else None,
+    }
+
+
+def _run_backup(place: str, why: str) -> dict[str, Any]:
+    """One backup (in a worker thread); its result is kept in settings for Control."""
+    try:
+        result = backup_service.backup(yt_settings.CACHE_DIR, place)
+        last = {"ok": True, "at": int(time.time()), "why": why, "place": result["place"],
+                "copied": result["copied"], "failed": result["failed"],
+                "files": result["files"], "bytes": result["bytes"]}
+        print(f"[Backup] {why}: copied {result['copied']} file(s) to {result['place']}", flush=True)
+    except backup_service.BackupError as exc:
+        last = {"ok": False, "at": int(time.time()), "why": why, "error": str(exc)}
+        print(f"[Backup] {why} failed: {exc}", flush=True)
+    yt_settings.save_setting("backup_last", last)
+    return last
+
+
+@app.get("/api/backup", dependencies=[Depends(require_host)])
+async def api_backup_status() -> dict[str, Any]:
+    """Where backups go, the last one, the one running now, and drives to pick from."""
+    return {
+        **_backup_settings(),
+        "progress": backup_service.progress.as_dict(),
+        "places": await asyncio.to_thread(backup_service.places),
+    }
+
+
+@app.post("/api/backup/settings", dependencies=[Depends(require_host)])
+async def api_backup_settings(payload: BackupSettingsPayload) -> dict[str, Any]:
+    place = payload.place.strip()
+    if place:
+        try:
+            await asyncio.to_thread(backup_service.check_backup_place, place)
+        except backup_service.BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    yt_settings.save_setting("backup_place", place)
+    yt_settings.save_setting("backup_auto", bool(payload.auto and place))
+    return _backup_settings()
+
+
+@app.post("/api/backup/run", dependencies=[Depends(require_host)])
+async def api_backup_run() -> dict[str, Any]:
+    """Start a backup now; Control follows it through GET /api/backup."""
+    place = _backup_settings()["place"]
+    if not place:
+        raise HTTPException(status_code=400, detail="ยังไม่ได้เลือกที่เก็บสำรอง")
+    if backup_service.progress.running:
+        raise HTTPException(status_code=409, detail="กำลังสำรองอยู่แล้ว")
+    try:
+        await asyncio.to_thread(backup_service.check_backup_place, place)
+    except backup_service.BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    asyncio.get_running_loop().run_in_executor(None, _run_backup, place, "กดสำรอง")
+    await asyncio.sleep(0.05)
+    return {"progress": backup_service.progress.as_dict()}
+
+
+@app.get("/api/backup/data.zip", dependencies=[Depends(require_host)])
+async def api_backup_data_zip() -> Response:
+    """Library, playlists, settings and lyrics in one small zip (no videos)."""
+    data = await asyncio.to_thread(backup_service.data_zip_bytes, yt_settings.CACHE_DIR)
+    stamp = time.strftime("%Y%m%d")
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="karaoke-data-{stamp}.zip"'},
+    )
+
+
+async def _backup_on_schedule() -> None:
+    """With automatic backup on: once a day, when the backup drive is there."""
+    while True:
+        await asyncio.sleep(_BACKUP_CHECK_EVERY_S)
+        try:
+            st = _backup_settings()
+            last = st["last"] or {}
+            due = time.time() - float(last.get("at") or 0) >= _BACKUP_AUTO_EVERY_S or not last.get("ok")
+            if st["auto"] and st["place"] and due and not backup_service.progress.running:
+                if Path(st["place"]).is_dir():  # drive plugged in
+                    await asyncio.to_thread(_run_backup, st["place"], "สำรองอัตโนมัติ")
+        except Exception as exc:
+            print(f"[Backup] automatic backup check failed: {exc}", flush=True)
+
+
 @app.post("/api/system/cache/limit", dependencies=[Depends(require_host)])
 async def api_cache_limit(payload: CacheLimitPayload) -> dict[str, Any]:
     """Set how much disk the song cache may use; a smaller limit frees space now
@@ -1569,7 +1729,9 @@ async def api_sfx(payload: SfxPayload) -> dict[str, Any]:
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await state.connect(ws)
-    is_host = verify_session_token(ws.cookies.get(SESSION_COOKIE_NAME))
+    is_host = verify_session_token(ws.cookies.get(SESSION_COOKIE_NAME)) or verify_remember_token(
+        ws.cookies.get(REMEMBER_COOKIE_NAME)
+    )
     try:
         while True:
             msg = await ws.receive_json()

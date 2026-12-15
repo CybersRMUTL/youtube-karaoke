@@ -6,6 +6,8 @@
     karaoke stop --port 8080
     karaoke --https-port 0    no HTTPS for the Stage (default: HTTPS on 8443)
     karaoke --reload          other options go to uvicorn itself
+    karaoke backup <folder>   copy songs and data to a drive (only what is new)
+    karaoke restore <folder>  on a new machine: bring a backup back (stops the server)
 
 Only a karaoke server (app.serve or app.main:app) is ever stopped, never another program.
 When another program holds the port, app.serve moves to the next free one (8001, 8002, ...)
@@ -188,8 +190,50 @@ def _start(args: list[str], port: int) -> int:
     return 0  # not reached
 
 
+def _progress_line(done: int, total: int) -> None:
+    if total and (done == total or done % 25 == 0):
+        print(f"\r  {done}/{total} ไฟล์", end="" if done < total else "\n", flush=True)
+
+
+def backup_or_restore(action: str, args: list[str]) -> int:
+    from app import backup_service
+
+    if not args or args[0].startswith("-"):
+        print(f"karaoke: ใช้แบบนี้  karaoke {action} <โฟลเดอร์หรือไดรฟ์>", file=sys.stderr)
+        return 2
+    place = args[0]
+    cache = REPO / ".cache"
+    p = backup_service.progress
+    tick = lambda: _progress_line(p.done_files, p.total_files)  # noqa: E731
+    try:
+        if action == "backup":
+            print(f"karaoke: สำรองไปที่ {place} (คัดลอกเฉพาะไฟล์ใหม่หรือที่เปลี่ยน)")
+            r = backup_service.backup(cache, place, on_file=tick)
+            print(f"karaoke: สำรองเสร็จ คัดลอก {r['copied']} ไฟล์ ข้อมูลสำรองมี {r['files']} ไฟล์"
+                  f" ({r['bytes'] / 1e9:.1f} GB) ที่ {r['place']}")
+        else:
+            port = port_from(args[1:], int(os.environ.get("KARAOKE_PORT") or 8000))
+            stop_server(port)  # the server reads the library and settings when it starts
+            print(f"karaoke: กู้คืนจาก {place}")
+            r = backup_service.restore(cache, place, on_file=tick)
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["made_at"])) if r.get("made_at") else "?"
+            print(f"karaoke: กู้คืนเสร็จ คัดลอก {r['copied']} ไฟล์ (ข้อมูลสำรองจากเครื่อง"
+                  f" {r.get('machine', '?')} เมื่อ {when})")
+            print("karaoke: เปิดระบบด้วยคำสั่ง  karaoke  แล้วติดตั้ง ca.crt ใหม่บนเครื่องจอเวที"
+                  " (ใบรับรอง HTTPS สร้างใหม่บนเครื่องนี้)")
+        if r.get("failed"):
+            print(f"karaoke: คัดลอกไม่ได้ {r['failed']} ไฟล์ (ดูรายชื่อด้านบน)", file=sys.stderr)
+            return 1
+        return 0
+    except backup_service.BackupError as exc:
+        print(f"\nkaraoke: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ("backup", "restore"):
+        return backup_or_restore(args[0], args[1:])
     action = "start"
     if args and args[0] == "stop":
         action = "stop"

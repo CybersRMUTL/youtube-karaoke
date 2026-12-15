@@ -81,6 +81,29 @@
       color: var(--red);
       min-block-size: 1.2em;
     }
+    .remember {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.55rem;
+      margin: 0.1rem 0 0.2rem;
+      text-align: left;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .remember input {
+      min-block-size: 0;
+      inline-size: 1.05rem;
+      block-size: 1.05rem;
+      margin: 0.12rem 0 0;
+      padding: 0;
+      accent-color: var(--accent);
+      letter-spacing: normal;
+    }
+    .remember small {
+      display: block;
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
     .back-link {
       display: inline-block;
       margin-top: 1rem;
@@ -106,6 +129,10 @@
         required
         autofocus
       >
+      <label class="remember">
+        <input type="checkbox" id="remember-input" checked>
+        <span>จำรหัสไว้บนเครื่องนี้<small>ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน</small></span>
+      </label>
       <button type="submit" id="btn-login">เข้าสู่ระบบ</button>
     </form>
     <div class="err" id="err-msg" role="alert"></div>
@@ -124,7 +151,10 @@
         const resp = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pin: pinInput.value }),
+          body: JSON.stringify({
+            pin: pinInput.value,
+            remember: document.getElementById("remember-input").checked,
+          }),
         });
         if (resp.ok) {
           location.reload();

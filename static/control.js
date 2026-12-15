@@ -179,6 +179,7 @@ btnOpenSettings?.addEventListener("click", () => {
   loadYtdlpStatus();
   loadTlsStatus();
   loadCacheStatus();
+  loadBackup();
 });
 btnOpenSettingsMob?.addEventListener("click", () => {
   settingsDialog.showModal();
@@ -223,6 +224,36 @@ function formatTime(sec) {
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// Where a song already is in the room, said in words for the "already queued" question;
+// null when it is not there. A song can still be requested again.
+function whereQueued(state, videoId) {
+  if (state?.current_song?.video_id === videoId) {
+    return `กำลังเล่นอยู่ตอนนี้ (ขอโดย ${state.current_song.requested_by || "Host"})`;
+  }
+  const queue = state?.queue || [];
+  const idx = queue.findIndex((q) => q.video_id === videoId);
+  if (idx < 0) return null;
+  const others = queue.filter((q) => q.video_id === videoId).length - 1;
+  return `อยู่ในคิวลำดับที่ ${idx + 1} (ขอโดย ${queue[idx].requested_by || "Host"})`
+    + (others > 0 ? ` และอีก ${others} ครั้ง` : "");
+}
+
+function confirmAgain(state, song) {
+  const where = whereQueued(state, song.video_id);
+  if (!where) return true;
+  return window.confirm(`"${song.title}"\n${where}\n\nขอเพลงนี้เพิ่มอีกครั้งไหม?`);
+}
+
+// "+ คิว" from any list: asks first when the song is already in the room.
+async function addToQueue(song, btn) {
+  if (!confirmAgain(roomState, song)) return;
+  if (btn) {
+    btn.textContent = "✓ เพิ่มแล้ว!";
+    btn.className = "btn-added is-popped";
+  }
+  await postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false });
 }
 
 async function postJson(url, body = {}) {
@@ -771,11 +802,7 @@ function renderSearchResults(data, { recheck = true } = {}) {
       makeButton({
         text: inQueue ? "✓ อยู่ในคิวแล้ว" : "+ คิว",
         className: inQueue ? "btn-added" : "btn-primary",
-        onClick: async (_e, btn) => {
-          btn.textContent = "✓ เพิ่มแล้ว!";
-          btn.className = "btn-added is-popped";
-          await postJson("/api/queue/add", { ...song, requested_by: "Host", play_now: false });
-        },
+        onClick: (_e, btn) => addToQueue(song, btn),
       }),
       makeButton({
         text: "▶",
@@ -1250,6 +1277,43 @@ btnToggleGuest.addEventListener("click", () => {
   postJson("/api/guest-settings", { enabled: !currentlyEnabled });
 });
 
+// "Remember the passcode": this device stays signed in until the PIN changes.
+const btnRemember = document.getElementById("btn-remember");
+let pinFixed = true;
+
+function showRemembered(remembered) {
+  btnRemember.hidden = false;
+  btnRemember.classList.toggle("active", remembered);
+  btnRemember.setAttribute("aria-pressed", String(remembered));
+  btnRemember.textContent = remembered ? "🔑 จำรหัสแล้ว" : "🔑 จำรหัส";
+  btnRemember.title = remembered
+    ? "เครื่องนี้จำรหัสไว้แล้ว ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน (กดเพื่อลืม)"
+    : "จำรหัสไว้บนเครื่องนี้ ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน"
+      + (pinFixed ? "" : " · รหัสตอนนี้สุ่มใหม่ทุกครั้งที่เปิดระบบ จึงจำได้ถึงตอนปิดระบบ (ตั้ง KARAOKE_ADMIN_PIN เพื่อใช้รหัสเดิมเสมอ)");
+}
+
+fetch("/api/auth/remember")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((d) => {
+    if (!d) return;
+    pinFixed = d.pin_fixed;
+    showRemembered(d.remembered);
+  })
+  .catch(() => {});
+
+btnRemember.addEventListener("click", async () => {
+  const want = btnRemember.getAttribute("aria-pressed") !== "true";
+  const resp = await fetch("/api/auth/remember", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ remember: want }),
+  });
+  if (!resp.ok) return;
+  const d = await resp.json();
+  pinFixed = d.pin_fixed;
+  showRemembered(d.remembered);
+});
+
 btnLogout.addEventListener("click", async () => {
   await fetch("/api/auth/logout", { method: "POST" });
   location.reload();
@@ -1516,6 +1580,102 @@ function fmtBytes(n) {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(n >= 100 * 1024 ** 3 ? 0 : 1)} GB`;
   return `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
 }
+
+// --- Backup / moving to a new machine -----------------------------------------------
+const backupPlaceInput = document.getElementById("backup-place");
+const backupPlacesList = document.getElementById("backup-places");
+const backupAutoInput = document.getElementById("backup-auto");
+const backupStatusEl = document.getElementById("backup-status");
+const backupMeter = document.querySelector(".backup-meter");
+const backupMeterFill = document.getElementById("backup-meter-fill");
+const btnBackupRun = document.getElementById("btn-backup-run");
+const btnBackupSave = document.getElementById("btn-backup-save");
+let backupPoll = null;
+
+function backupLastText(last) {
+  if (!last) return "ยังไม่เคยสำรอง";
+  const when = new Date(last.at * 1000).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
+  if (!last.ok) return `⚠ ${when}: ${last.error}`;
+  const failed = last.failed ? ` • คัดลอกไม่ได้ ${last.failed} ไฟล์` : "";
+  return `✓ ${when} • คัดลอกใหม่ ${last.copied} ไฟล์ • ข้อมูลสำรองมี ${last.files} ไฟล์ (${fmtBytes(last.bytes)})${failed}`;
+}
+
+function renderBackup(d) {
+  if (document.activeElement !== backupPlaceInput) backupPlaceInput.value = d.place || "";
+  backupAutoInput.checked = Boolean(d.auto);
+  backupAutoInput.disabled = !d.place;
+  if (d.places) {
+    backupPlacesList.innerHTML = "";
+    d.places.forEach((pl) => {
+      const opt = document.createElement("option");
+      opt.value = pl.path;
+      opt.label = pl.label;
+      backupPlacesList.append(opt);
+    });
+  }
+  const pr = d.progress || {};
+  btnBackupRun.disabled = pr.running || !d.place;
+  if (pr.running) {
+    const pct = pr.total_bytes ? Math.round((pr.done_bytes / pr.total_bytes) * 100) : 0;
+    backupMeter.hidden = false;
+    backupMeterFill.style.width = `${pct}%`;
+    const what = pr.action === "restore" ? "กำลังกู้คืน" : "กำลังสำรอง";
+    backupStatusEl.textContent = pr.total_files
+      ? `${what} ${pr.done_files}/${pr.total_files} ไฟล์ • ${fmtBytes(pr.done_bytes)} จาก ${fmtBytes(pr.total_bytes)}`
+      : `${what}… กำลังดูว่ามีไฟล์ไหนใหม่`;
+    btnBackupRun.textContent = "กำลังสำรอง…";
+    if (!backupPoll) backupPoll = setInterval(loadBackup, 1000);
+  } else {
+    backupMeter.hidden = true;
+    backupStatusEl.textContent = backupLastText(d.last);
+    btnBackupRun.textContent = "สำรองตอนนี้";
+    if (backupPoll) {
+      clearInterval(backupPoll);
+      backupPoll = null;
+    }
+  }
+}
+
+async function loadBackup() {
+  try {
+    const resp = await fetch("/api/backup");
+    if (resp.ok) renderBackup(await resp.json());
+  } catch {
+    backupStatusEl.textContent = "อ่านสถานะไม่ได้";
+  }
+}
+
+async function saveBackupSettings() {
+  const resp = await fetch("/api/backup/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ place: backupPlaceInput.value.trim(), auto: backupAutoInput.checked }),
+  });
+  const d = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    backupStatusEl.textContent = `⚠ ${d.detail || "บันทึกไม่ได้"}`;
+    return false;
+  }
+  await loadBackup();
+  return true;
+}
+
+btnBackupSave.addEventListener("click", saveBackupSettings);
+backupPlaceInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveBackupSettings();
+});
+backupAutoInput.addEventListener("change", saveBackupSettings);
+btnBackupRun.addEventListener("click", async () => {
+  btnBackupRun.disabled = true;
+  const resp = await fetch("/api/backup/run", { method: "POST" });
+  if (!resp.ok) {
+    const d = await resp.json().catch(() => ({}));
+    backupStatusEl.textContent = `⚠ ${d.detail || "เริ่มสำรองไม่ได้"}`;
+    btnBackupRun.disabled = false;
+    return;
+  }
+  loadBackup();
+});
 
 function fmtWhen(epochS) {
   if (!epochS) return "";
@@ -1880,14 +2040,7 @@ function renderPlaylistDetail(pl) {
         text: "+ คิว",
         className: "btn-secondary",
         ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
-        onClick: async (_e, btn) => {
-          btn.textContent = "✓ เพิ่มแล้ว";
-          await postJson("/api/queue/add", {
-            ...songPayloadFromItem(song),
-            requested_by: "Host",
-            play_now: false,
-          });
-        },
+        onClick: (_e, btn) => addToQueue(songPayloadFromItem(song), btn),
       }),
       makeButton({
         text: "✕",
@@ -1954,10 +2107,7 @@ function queueSongButtons(song, { withPicker = false } = {}) {
       text: "+ คิว",
       className: "btn-secondary",
       ariaLabel: `เพิ่ม ${song.title} เข้าคิว`,
-      onClick: async (_e, btn) => {
-        btn.textContent = "✓ เพิ่มแล้ว";
-        await postJson("/api/queue/add", { ...payload, requested_by: "Host", play_now: false });
-      },
+      onClick: (_e, btn) => addToQueue(payload, btn),
     }),
   ];
   if (withPicker) {

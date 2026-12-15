@@ -31,6 +31,7 @@
         ⚙ ตั้งค่า
       </button>
       <a href="/stage" target="_blank" rel="noopener" class="stage-link">เปิดหน้าจอ Stage ↗</a>
+      <button type="button" class="btn-secondary remember-btn" id="btn-remember" aria-pressed="false" hidden>🔑 จำรหัส</button>
       <button type="button" class="btn-ghost danger" id="btn-logout">ออกจากระบบ</button>
     </nav>
   </header>
@@ -419,6 +420,55 @@
               </div>
               <button type="button" class="btn-secondary set-control" id="btn-open-cache">จัดการเพลง…</button>
             </div>
+          </div>
+        </section>
+
+        <section class="set-group" aria-labelledby="set-backup-title">
+          <h3 id="set-backup-title">สำรองข้อมูล / ย้ายเครื่อง</h3>
+          <div class="set-card">
+            <div class="setting-row backup-place-row">
+              <div class="setting-info">
+                <label for="backup-place">ที่เก็บสำรอง</label>
+                <span class="setting-sub">ไดรฟ์ภายนอกหรือโฟลเดอร์ที่ซิงก์ขึ้นคลาวด์ จะสร้างโฟลเดอร์ karaoke-backup ไว้ในนั้น</span>
+              </div>
+              <div class="backup-place-field">
+                <input type="text" class="set-control" id="backup-place" list="backup-places" placeholder="/Volumes/ชื่อไดรฟ์ หรือ E:\" spellcheck="false" autocomplete="off">
+                <datalist id="backup-places"></datalist>
+                <button type="button" class="btn-secondary" id="btn-backup-save">ใช้ที่นี่</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="backup-auto">สำรองอัตโนมัติวันละครั้ง</label>
+                <span class="setting-sub">เมื่อไดรฟ์เสียบอยู่ คัดลอกเฉพาะเพลงและข้อมูลที่เพิ่มหรือเปลี่ยน</span>
+              </div>
+              <input type="checkbox" class="switch" id="backup-auto">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>สำรองล่าสุด</span>
+                <span class="setting-sub" id="backup-status" role="status" aria-live="polite">กำลังตรวจ…</span>
+                <div class="cache-meter backup-meter" aria-hidden="true" hidden><span id="backup-meter-fill"></span></div>
+              </div>
+              <button type="button" class="btn-primary set-control" id="btn-backup-run">สำรองตอนนี้</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>ข้อมูลอย่างเดียว (ไม่รวมวิดีโอ)</span>
+                <span class="setting-sub">คลังเพลง เพลย์ลิสต์ การตั้งค่า เนื้อเพลง ไฟล์เล็ก เก็บไว้ในอีเมลหรือคลาวด์ได้ วิดีโอโหลดใหม่ได้เองตอนเล่น</span>
+              </div>
+              <a class="btn-secondary set-control link-btn" href="/api/backup/data.zip" download>ดาวน์โหลด .zip</a>
+            </div>
+            <details class="backup-howto">
+              <summary>ย้ายไปเครื่องใหม่ทำอย่างไร</summary>
+              <ol>
+                <li>ติดตั้งระบบคาราโอเกะบนเครื่องใหม่ตามปกติ</li>
+                <li>เสียบไดรฟ์ที่มีโฟลเดอร์ <code>karaoke-backup</code> (หรือเตรียมไฟล์ .zip ข้อมูล)</li>
+                <li>เปิด Terminal (Windows: PowerShell) แล้วสั่ง <code>karaoke restore /Volumes/ชื่อไดรฟ์</code> หรือ <code>karaoke restore E:\</code></li>
+                <li>สั่ง <code>karaoke</code> เพื่อเปิดระบบ คิว เพลย์ลิสต์ และเพลงที่โหลดไว้จะกลับมาครบ</li>
+                <li>ติดตั้ง ca.crt ใหม่บนเครื่องจอเวที เพราะใบรับรอง HTTPS สร้างใหม่บนเครื่องใหม่</li>
+              </ol>
+            </details>
           </div>
         </section>
 
