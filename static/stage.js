@@ -114,8 +114,8 @@ let lastAudioFx = {
   vocal_cut: false,
   vocal_cut_strength: 1.0,
   pitch_semitones: 0,
-  eq_preset: "bass",
-  eq_bands: [7, 4, 0, 1, 2],
+  eq_preset: "flat",
+  eq_bands: [0, 0, 0, 0, 0],
   audio_enhance: true,
   sfx_volume: 1.0,
 };
@@ -642,9 +642,10 @@ function makeExciterCurve() {
 // The song's long-term spectrum is measured while it plays and compared with what is
 // typical (the reference values are the medians of the songs in the cache, measured
 // the same way). A song with a heavy 150–500 Hz band gets a deeper mud cut, a song
-// short of 2–6 kHz more presence, and a song short of 6–14 kHz more exciter: the
-// shelf boost stays small because there is little up there left to boost. A typical
-// song gets what the fixed enhancer used to give it.
+// short of 2–6 kHz more presence, and a song short of 6–14 kHz the exciter: the shelf
+// boost stays as it was because there is little up there left to boost.
+// The tuning only adds to what the fixed enhancer gave every song, never takes away:
+// taking it away from songs brighter than typical made half of them sound duller.
 // ---------------------------------------------------------------------------
 const ENHANCE_TICK_MS = 200;
 const ENHANCE_MIN_FRAMES = 10; // 2 s of music before the first change
@@ -668,14 +669,14 @@ function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
-// Spectral balance (dB) -> enhancer settings. The limits keep a dull song from being
-// pushed brighter than a typical one, and the filter boosts never go far past what
-// the fixed enhancer gave every song.
+// Spectral balance (dB) -> enhancer settings. Each starts at the fixed enhancer's value
+// (ENHANCE_DEFAULTS) and goes only further, up to a limit that keeps a dull song from
+// being pushed brighter than a typical one.
 function enhanceSettingsFor(bal) {
   return {
-    mud: clamp(-2.5 - 0.8 * (bal.mud + 4.7), -4, -0.5),
-    clarity: clamp(3 + 0.35 * (-8.5 - bal.presence), 0.5, 4.5),
-    air: clamp(2.5 + 0.3 * (-15.8 - bal.air), 0, 2.5),
+    mud: clamp(-2.5 - 0.8 * (bal.mud + 4.7), -4, ENHANCE_DEFAULTS.mud),
+    clarity: clamp(3 + 0.35 * (-8.5 - bal.presence), ENHANCE_DEFAULTS.clarity, 4.5),
+    air: ENHANCE_DEFAULTS.air,
     exciter: clamp((-14 - bal.air) / 8, 0, 1),
   };
 }

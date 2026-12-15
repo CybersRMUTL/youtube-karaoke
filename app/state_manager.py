@@ -119,8 +119,8 @@ class KaraokeStateManager:
             "guide_vocal": False,
             "guide_vocal_level": 0.5,
             "pitch_semitones": 0,
-            "eq_preset": "bass",
-            "eq_bands": [5.0, -2.0, 0.0, 1.0, 2.0],
+            "eq_preset": "flat",  # the enhancer already tunes each song; EQ is for taste and the room
+            "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
             "audio_enhance": True,
             "sfx_volume": 1.0,
         }
