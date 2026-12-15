@@ -1722,6 +1722,11 @@ input[type="range"] {
   white-space: nowrap;
   text-align: end;
 }
+.cache-item-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
 .cache-item .btn-del {
   min-block-size: 32px;
   padding: 0.25rem 0.65rem;
@@ -1729,6 +1734,7 @@ input[type="range"] {
 }
 @media (max-width: 520px) {
   .cache-item { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .cache-item-text { grid-column: 2 / -1; }
   .cache-item-size { grid-column: 2; text-align: start; }
 }
 

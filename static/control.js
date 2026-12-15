@@ -1867,7 +1867,16 @@ function renderCacheList() {
     del.disabled = s.playing;
     del.title = s.playing ? "เพลงนี้กำลังเล่นอยู่" : "ลบวิดีโอ เสียงที่แยกแล้ว และเวลาเนื้อเพลงของเพลงนี้";
     del.addEventListener("click", () => deleteCachedSong(s, del));
-    li.append(img, text, size, del);
+    const toList = document.createElement("button");
+    toList.type = "button";
+    toList.className = "btn-secondary btn-del";
+    toList.textContent = "+ ลิสต์";
+    toList.setAttribute("aria-label", `เพิ่ม ${cacheSongTitle(s)} ลงเพลย์ลิสต์`);
+    toList.addEventListener("click", () => openPlaylistPicker({ ...s, title: cacheSongTitle(s) }));
+    const actions = document.createElement("div");
+    actions.className = "cache-item-actions";
+    actions.append(toList, del);
+    li.append(img, text, size, actions);
     list.appendChild(li);
   }
 }
@@ -1895,6 +1904,10 @@ document.getElementById("btn-open-cache")?.addEventListener("click", async () =>
   document.getElementById("cache-dialog").showModal();
   if (!cacheData) await loadCacheStatus();
   renderCacheList();
+});
+// After adding a stored song to a playlist, its "อยู่ในเพลย์ลิสต์" badge shows up.
+playlistPickerDialog?.addEventListener("close", () => {
+  if (document.getElementById("cache-dialog")?.open) loadCacheStatus();
 });
 document.getElementById("cache-filter")?.addEventListener("input", renderCacheList);
 document.getElementById("cache-sort")?.addEventListener("change", renderCacheList);
