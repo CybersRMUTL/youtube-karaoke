@@ -813,7 +813,7 @@ body {
 
 .rate-pill {
   position: absolute;
-  top: 1rem;
+  top: 3.9rem; /* under the top bar, so the song title stays in sight */
   left: 0;
   right: 0;
   width: fit-content;
