@@ -60,6 +60,7 @@ const guideLevelOut = document.getElementById("guide-vocal-level-out");
 let guideLevelDragging = false;
 let guideLevelSendTimer = null;
 const btnAudioEnhance = document.getElementById("btn-audio-enhance");
+const btnLoudnessMatch = document.getElementById("btn-loudness-match");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const btnListenMode = document.getElementById("btn-listen-mode");
 const btnListenShuffle = document.getElementById("btn-listen-shuffle");
@@ -423,6 +424,10 @@ function renderState(st) {
   btnAudioEnhance.setAttribute("aria-pressed", String(enhanceOn));
   btnAudioEnhance.classList.toggle("active", enhanceOn);
   btnAudioEnhance.textContent = enhanceOn ? "✨ เปิดอยู่" : "ปิดอยู่";
+  const levelOn = fx.loudness_match !== false;
+  btnLoudnessMatch.setAttribute("aria-pressed", String(levelOn));
+  btnLoudnessMatch.classList.toggle("active", levelOn);
+  btnLoudnessMatch.textContent = levelOn ? "เปิดอยู่" : "ปิดอยู่";
 
   if (typeof fx.sfx_volume === "number" && sfxVolumeSlider) {
     sfxVolumeSlider.value = String(fx.sfx_volume);
@@ -972,6 +977,10 @@ btnVocalCut.addEventListener("click", () => {
   const fx = roomState?.audio_fx || {};
   const fullCut = Boolean(fx.vocal_cut) && !fx.guide_vocal;
   postJson("/api/audio-fx", fullCut ? { vocal_cut: false } : { vocal_cut: true, guide_vocal: false });
+});
+
+btnLoudnessMatch.addEventListener("click", () => {
+  postJson("/api/audio-fx", { loudness_match: roomState?.audio_fx?.loudness_match === false });
 });
 
 btnAudioEnhance.addEventListener("click", () => {

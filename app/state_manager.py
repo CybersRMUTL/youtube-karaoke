@@ -125,6 +125,9 @@ class KaraokeStateManager:
             "eq_preset": "flat",  # the enhancer already tunes each song; EQ is for taste and the room
             "eq_bands": [0.0, 0.0, 0.0, 0.0, 0.0],
             "audio_enhance": True,
+            # Every song at the same loudness, and the AI music at the song's (see
+            # loudness_service); kept in settings.json.
+            "loudness_match": read_settings().get("loudness_match", True) is not False,
             "sfx_volume": 1.0,
         }
         self.eq_profiles: list[dict[str, Any]] = _saved_eq_profiles()
@@ -569,6 +572,7 @@ class KaraokeStateManager:
         eq_bands: list[float] | None = None,
         audio_enhance: bool | None = None,
         sfx_volume: float | None = None,
+        loudness_match: bool | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if vocal_cut is not None:
@@ -599,6 +603,9 @@ class KaraokeStateManager:
                 self.audio_fx["audio_enhance"] = bool(audio_enhance)
             if sfx_volume is not None:
                 self.audio_fx["sfx_volume"] = max(0.0, min(1.5, float(sfx_volume)))
+            if loudness_match is not None and bool(loudness_match) != self.audio_fx["loudness_match"]:
+                self.audio_fx["loudness_match"] = bool(loudness_match)
+                save_setting("loudness_match", bool(loudness_match))
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap

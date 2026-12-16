@@ -96,6 +96,13 @@ let masterGain = null;
 let dryGain = null;
 let vocalCutGain = null;
 let aiInstGain = null;
+// Every song at the same loudness (server: /api/loudness). songLevel sits before the
+// key, EQ and enhancer; the AI music is raised back to the song's loudness, since
+// without the singing it is 2-6 dB quieter. loudnessFor is the song the values are for.
+let songLevel = null;
+let roomVolume = 1; // the room's volume, kept for when the audio graph starts
+let loudness = { song: 1, inst: 1 };
+let loudnessFor = null;
 let guideVocalIn = null; // AI vocal stem enters the guide-vocal effect chain here
 let guideVocalOut = null; // guide vocal level
 let eqNodes = [];
@@ -117,6 +124,7 @@ let lastAudioFx = {
   eq_preset: "flat",
   eq_bands: [0, 0, 0, 0, 0],
   audio_enhance: true,
+  loudness_match: true,
   sfx_volume: 1.0,
 };
 let toastTimer = null;
@@ -378,6 +386,7 @@ async function initAudioGraph() {
   const source = audioCtx.createMediaElementSource(videoEl);
   const fxBus = audioCtx.createGain();
   fxBus.gain.value = 1;
+  songLevel = fxBus;
 
   // AudioWorklet requires a secure context (localhost or HTTPS).
   // On plain HTTP LAN IPs, fall back gracefully so video, Vocal Cut, and EQ still work.
@@ -436,7 +445,7 @@ async function initAudioGraph() {
   vocalBandMakeup.gain.value = 1.15;
 
   masterGain = audioCtx.createGain();
-  masterGain.gain.value = 1.0;
+  masterGain.gain.value = roomVolume;
 
   // Transparent safety peak limiter before destination to prevent digital clipping/crackling
   const safetyLimiter = audioCtx.createDynamicsCompressor();
@@ -613,6 +622,7 @@ async function initAudioGraph() {
   safetyLimiter.connect(audioCtx.destination);
 
   audioReady = true;
+  videoEl.volume = 1; // the room volume is masterGain from here on
   applyAudioFx(lastAudioFx, false);
 }
 
@@ -897,16 +907,39 @@ function applyVocalGains() {
   const now = audioCtx.currentTime;
   const fx = lastAudioFx;
   const strength = fx.vocal_cut ? (fx.vocal_cut_strength ?? 1.0) : 0.0;
+  const levelled = fx.loudness_match !== false;
+  const instUp = levelled ? loudness.inst : 1;
   const useAi = Boolean(fx.vocal_cut && aiCovering);
   const guide = Boolean(fx.vocal_cut && fx.guide_vocal);
   const guideLevel = guide ? (fx.guide_vocal_level ?? 0.5) : 0.0;
   // Before AI covers this part, a little of the original mix stands in for the guide.
   const dry = useAi ? 1 - strength : Math.max(1 - strength, guideLevel * 0.6);
   dryGain.gain.setTargetAtTime(dry, now, 0.04);
-  aiInstGain.gain.setTargetAtTime(useAi ? strength : 0.0, now, 0.04);
+  aiInstGain.gain.setTargetAtTime(useAi ? strength * instUp : 0.0, now, 0.04);
   vocalCutGain.gain.setTargetAtTime(useAi ? 0.0 : strength, now, 0.04);
   if (guideVocalOut) {
-    guideVocalOut.gain.setTargetAtTime(useAi ? guideLevel * strength : 0.0, now, 0.04);
+    // Raised with the music, so the guide stays as soft beside it as it was meant to be.
+    guideVocalOut.gain.setTargetAtTime(useAi ? guideLevel * strength * instUp : 0.0, now, 0.04);
+  }
+  if (songLevel) {
+    songLevel.gain.setTargetAtTime(levelled ? loudness.song : 1, now, 0.25);
+  }
+}
+
+const dbToGain = (db) => Math.pow(10, (Number(db) || 0) / 20);
+
+async function loadLoudness(videoId) {
+  if (!videoId) return;
+  try {
+    const resp = await fetch(`/api/loudness/${encodeURIComponent(videoId)}`);
+    if (!resp.ok) return;
+    const l = await resp.json();
+    if (!currentSong || currentSong.video_id !== videoId) return;
+    loudness = { song: dbToGain(l.song_gain_db), inst: dbToGain(l.inst_gain_db), measuredInst: l.inst_lufs != null };
+    loudnessFor = videoId;
+    applyVocalGains();
+  } catch {
+    // keep the song as it is
   }
 }
 
@@ -1237,6 +1270,9 @@ async function applyState(st) {
 
       aiReset(currentSong.video_id);
       resetEnhanceAuto();
+      loudness = { song: 1, inst: 1 };
+      loudnessFor = null;
+      loadLoudness(currentSong.video_id);
 
       videoEl.src = `/api/stream/${encodeURIComponent(currentSong.video_id)}`;
       videoEl.load();
@@ -1283,7 +1319,10 @@ async function applyState(st) {
   const pb = st.playback || {};
   shouldBePlaying = Boolean(pb.is_playing);
   if (typeof pb.volume === "number") {
-    videoEl.volume = pb.volume;
+    roomVolume = pb.volume;
+    // Through Web Audio the room volume is masterGain. Some browsers (Safari) also apply
+    // the element's own volume to it, which played 85% as 72% and 50% as 25%.
+    videoEl.volume = audioReady ? 1 : pb.volume;
     if (masterGain && audioCtx) {
       masterGain.gain.setTargetAtTime(pb.volume, audioCtx.currentTime, 0.03);
     }
@@ -1798,10 +1837,12 @@ function connectWebSocket() {
       if (data.video_id === aiVideoId) {
         aiAddChunk(data.chunk);
         aiTick();
+        if (!loudness.measuredInst && aiChunks.length >= 2) loadLoudness(data.video_id);
       }
     } else if (data.type === "ai_vocal_ready") {
       if (currentSong && data.video_id === currentSong.video_id) {
         loadAiInstrumental(data.video_id);
+        loadLoudness(data.video_id); // the whole AI music measured now
         // The AI vocal map may re-time LRC lyrics to this exact recording.
         loadSubtitlesForSong(currentSong, currentLyricsConfig.lang, currentLyricsConfig.lrc_id);
       }

@@ -51,7 +51,7 @@ from app.auth import (
 from app import backup_service
 from app import lyric_align_service
 from app.library_service import Library
-from app import app_update, youtube_account, youtube_gate, ytdlp_version
+from app import app_update, loudness_service, youtube_account, youtube_gate, ytdlp_version
 from app import youtube_service as yt_settings
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
@@ -304,6 +304,7 @@ class AudioFxPayload(BaseModel):
     eq_preset: Literal["flat", "karaoke", "bass", "edm", "clear", "warm", "punch", "custom"] | None = None  # profiles: /api/eq-profiles
     eq_bands: list[float] | None = Field(default=None, min_length=5, max_length=5)
     audio_enhance: bool | None = None
+    loudness_match: bool | None = None
     sfx_volume: float | None = Field(default=None, ge=0.0, le=1.5)
 
 
@@ -1227,6 +1228,17 @@ async def _run_lyric_alignment(video_id: str) -> None:
         _alignment_jobs.discard(video_id)
 
 
+@app.get("/api/loudness/{video_id}")
+async def api_loudness(video_id: str) -> dict[str, Any]:
+    """How much the Stage turns this song, and its AI music, up or down so every song
+    plays at the same loudness. Measured from the video already here; YouTube is not asked."""
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await asyncio.to_thread(loudness_service.loudness, video_id)
+
+
 @app.get("/api/ai-status/{video_id}")
 async def api_ai_status(video_id: str, trigger: bool = False) -> dict[str, Any]:
     try:
@@ -1449,6 +1461,7 @@ async def api_audio_fx(payload: AudioFxPayload) -> dict[str, Any]:
         eq_preset=payload.eq_preset,
         eq_bands=payload.eq_bands,
         audio_enhance=payload.audio_enhance,
+        loudness_match=payload.loudness_match,
         sfx_volume=payload.sfx_volume,
     )
 
