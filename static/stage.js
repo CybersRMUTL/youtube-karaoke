@@ -1854,12 +1854,19 @@ const fsAsk = document.getElementById("fs-ask");
 
 function reportScreen() {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "stage_screen", fullscreen: Boolean(document.fullscreenElement) }));
+    ws.send(
+      JSON.stringify({
+        type: "stage_screen",
+        fullscreen: Boolean(document.fullscreenElement),
+        waiting_tap: !fsAsk.hidden,
+      })
+    );
   }
 }
 
 function enterFullscreenNow() {
   fsAsk.hidden = true;
+  reportScreen();
   // The same tap also turns the Stage's sound on, if that is still waiting for one.
   const unlock = document.getElementById("unlock-overlay");
   if (unlock && !unlock.hidden && getComputedStyle(unlock).display !== "none") btnUnlockAudio.click();
@@ -1867,21 +1874,25 @@ function enterFullscreenNow() {
   document.documentElement.requestFullscreen?.().catch(() => {});
 }
 
+function askForTap() {
+  fsAsk.hidden = false;
+  reportScreen();
+}
+
 function fullscreenFromControl(enter) {
   if (!enter) {
     fsAsk.hidden = true;
+    reportScreen();
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     return;
   }
   if (document.fullscreenElement) return;
   const tried = document.documentElement.requestFullscreen?.();
   if (!tried) {
-    fsAsk.hidden = false;
+    askForTap();
     return;
   }
-  tried.catch(() => {
-    fsAsk.hidden = false; // no tap here yet: ask for one
-  });
+  tried.catch(askForTap); // no tap here yet: ask for one
 }
 
 fsAsk.addEventListener("pointerdown", (ev) => {

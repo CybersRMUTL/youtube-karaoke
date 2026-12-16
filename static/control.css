@@ -2445,3 +2445,7 @@ input.switch:focus {
   background: #d64541;
   color: #fff;
 }
+.stage-screens.waiting {
+  color: var(--warning, #f5a524);
+  font-weight: 600;
+}

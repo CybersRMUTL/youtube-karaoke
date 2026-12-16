@@ -29,12 +29,21 @@ def test_full_screen_reaches_the_stage_and_its_answer_reaches_control():
             snap = _next_of(stage, "state")
             assert snap["stage_screens"]["count"] >= 1
 
-            assert c.post("/api/stage/fullscreen", json={"enter": True}).status_code == 200
+            c.post("/api/queue/add", json={"video_id": "abcdefghijk", "title": "เพลงในคิว"})
+            _next_of(stage, "state")
+            resp = c.post("/api/stage/fullscreen", json={"enter": True})
+            assert resp.status_code == 200
+            # Control draws every answer as the room: the queue must still be in it.
+            assert resp.json()["type"] == "state" and len(resp.json()["queue"]) >= 1
             assert _next_of(stage, "stage_fullscreen") == {"type": "stage_fullscreen", "enter": True}
+
+            stage.send_json({"type": "stage_screen", "fullscreen": False, "waiting_tap": True})
+            assert _next_of(stage, "state")["stage_screens"]["waiting_tap"] == 1
 
             stage.send_json({"type": "stage_screen", "fullscreen": True})
             snap = _next_of(stage, "state")
             assert snap["stage_screens"]["fullscreen"] == snap["stage_screens"]["count"]
+            assert snap["stage_screens"]["waiting_tap"] == 0
         assert c.get("/api/state").json()["stage_screens"]["count"] == 0
 
 

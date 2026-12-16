@@ -1567,7 +1567,7 @@ async def api_stage_fullscreen(payload: StageFullscreenPayload) -> dict[str, Any
     """Every Stage screen goes full screen, or leaves it. A browser only lets a page go
     full screen after a tap on that screen, so the Stage asks for one tap anywhere."""
     await state.broadcast({"type": "stage_fullscreen", "enter": payload.enter})
-    return {"ok": True}
+    return state.snapshot()  # Control draws the answer as the room, like every other button
 
 
 @app.post("/api/listen-loop", dependencies=[Depends(require_host)])
@@ -2000,7 +2000,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     sender=ws,
                 )
             elif msg_type == "stage_screen":
-                await state.set_stage_fullscreen(ws, bool(msg.get("fullscreen")))
+                await state.set_stage_fullscreen(
+                    ws, bool(msg.get("fullscreen")), waiting_tap=bool(msg.get("waiting_tap"))
+                )
             elif msg_type == "ended":
                 if state._master_stage is None or state._master_stage is ws:
                     await state.next_song()

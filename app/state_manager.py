@@ -103,7 +103,7 @@ class KaraokeStateManager:
         self._stages: list[WebSocket] = []
         self._master_stage: WebSocket | None = None
         # Which Stage screens are full screen now (each one says so itself).
-        self._stage_fullscreen: dict[WebSocket, bool] = {}
+        self._stage_fullscreen: dict[WebSocket, str] = {}  # "full", or "tap": waiting for one
         self._position_updated_at: float = time.monotonic()
         self.current_song: dict[str, Any] | None = None
         self.queue: list[dict[str, Any]] = []
@@ -302,13 +302,16 @@ class KaraokeStateManager:
 
     def _stage_screens(self) -> dict[str, int]:
         live = [ws for ws in self._stages if ws in self._clients]
-        return {"count": len(live), "fullscreen": sum(1 for ws in live if self._stage_fullscreen.get(ws))}
+        screens = [self._stage_fullscreen.get(ws, "") for ws in live]
+        return {"count": len(live), "fullscreen": screens.count("full"), "waiting_tap": screens.count("tap")}
 
-    async def set_stage_fullscreen(self, ws: WebSocket, fullscreen: bool) -> None:
-        """A Stage screen went in or out of full screen: Control shows it."""
-        if ws not in self._stages or self._stage_fullscreen.get(ws) == bool(fullscreen):
+    async def set_stage_fullscreen(self, ws: WebSocket, fullscreen: bool, waiting_tap: bool = False) -> None:
+        """A Stage screen went in or out of full screen, or is waiting for a tap on it to
+        go full screen (a browser allows full screen only after one): Control shows it."""
+        screen = "full" if fullscreen else "tap" if waiting_tap else ""
+        if ws not in self._stages or self._stage_fullscreen.get(ws, "") == screen:
             return
-        self._stage_fullscreen[ws] = bool(fullscreen)
+        self._stage_fullscreen[ws] = screen
         await self.broadcast()
 
     async def register_stage(self, ws: WebSocket) -> bool:

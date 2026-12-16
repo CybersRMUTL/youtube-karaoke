@@ -2995,11 +2995,17 @@ function showVolume(vol) {
 function showStageScreens(screens) {
   const count = screens?.count || 0;
   const full = screens?.fullscreen || 0;
+  const waiting = screens?.waiting_tap || 0;
   stageAllFullscreen = count > 0 && full === count;
   btnStageFullscreen.textContent = stageAllFullscreen ? "🗗 ออกจากเต็มจอ" : "⛶ เวทีเต็มจอ";
   btnStageFullscreen.disabled = count === 0;
   stageScreens.textContent =
-    count === 0 ? "ไม่มีจอเวทีเปิดอยู่" : `จอเวที ${count} เครื่อง · เต็มจอ ${full}`;
+    count === 0
+      ? "ไม่มีจอเวทีเปิดอยู่"
+      : waiting
+        ? `แตะที่จอเวที 1 ครั้งเพื่อเต็มจอ (รอ ${waiting} เครื่อง)`
+        : `จอเวที ${count} เครื่อง · เต็มจอ ${full}`;
+  stageScreens.classList.toggle("waiting", waiting > 0);
 }
 
 btnStageFullscreen.addEventListener("click", () => {
