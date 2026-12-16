@@ -2138,7 +2138,11 @@ async def _fetch_subtitles_uncached(
                 return _limited_subtitles(video_id)
         else:
             _subtitles_refused.set(True)  # nothing found now is not "no lyrics": ask later
-            print(f"[Subtitles] {video_id}: YouTube is blocking us: lyrics from LRCLIB, without YouTube", flush=True)
+            print(
+                f"[Subtitles] {video_id}: no lyrics kept yet; looking on LRCLIB"
+                " (YouTube is not asked while it is resting)",
+                flush=True,
+            )
             info = offline
     available = get_available_subtitle_tracks(info)
     bad = set(bad_subtitle_sources(video_id))  # sources the host marked as wrong for this song
