@@ -43,3 +43,27 @@ def test_the_server_says_when_it_closes(capsys):
     server.say_closed()
     server.say_closed()  # once
     assert capsys.readouterr().out.count("ปิดระบบแล้ว ปล่อยพอร์ต 8000 และ 8443") == 1
+
+
+def test_a_video_cut_off_while_closing_is_one_plain_line(capsys):
+    import asyncio
+    import logging
+
+    import uvicorn
+
+    from app.serve import _QuietCutOffAtShutdown
+
+    server = uvicorn.Server(uvicorn.Config("app.main:app"))
+    quiet = _QuietCutOffAtShutdown(server)
+
+    def record(msg, exc=None):
+        return logging.LogRecord("uvicorn.error", logging.ERROR, "", 0, msg, None,
+                                 (type(exc), exc, None) if exc else None)
+
+    cut = record("Exception in ASGI application\n", asyncio.CancelledError())
+    assert quiet.filter(cut) is True  # while running: a real error, shown in full
+    server.should_exit = True
+    assert quiet.filter(cut) is False
+    assert "ตัดการส่งวิดีโอ" in capsys.readouterr().out
+    assert quiet.filter(record("Cancel 1 running task(s), timeout graceful shutdown exceeded")) is False
+    assert quiet.filter(record("Exception in ASGI application\n", ValueError("bug"))) is True

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import os
 import socket
 import sys
@@ -150,6 +151,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     server = _Main(config)
     server.ports = [args.port] + ([https[2]] if https else [])
+    logging.getLogger("uvicorn.error").addFilter(_QuietCutOffAtShutdown(server))
     from app import app_update
 
     app_update.set_restarter(server.restart)
@@ -167,12 +169,17 @@ def main(argv: list[str] | None = None) -> None:
     async def both() -> None:
         # One process, one app: the room state is in memory and both ports must see it.
         https_server, https_sockets, _ = https
-        task = asyncio.create_task(https_server.serve(sockets=https_sockets))
-        try:
-            await server.serve(sockets=sockets)  # owns Ctrl+C and the app's startup/shutdown
-        finally:
-            https_server.should_exit = True
-            await task
+        # The main server owns Ctrl+C for both. uvicorn passes the signal on once a
+        # server's own shutdown is done; held until the HTTPS one is done too, or it would
+        # cut the HTTPS server off mid-shutdown (a video still going to a Stage on another
+        # machine ended with "Exception in ASGI application").
+        with server.capture_signals():
+            task = asyncio.create_task(https_server.serve(sockets=https_sockets))
+            try:
+                await server._serve(sockets)  # the app's startup/shutdown; no signals of its own
+            finally:
+                https_server.should_exit = True
+                await task
 
     loop_factory = getattr(config, "get_loop_factory", lambda: None)()
     try:
@@ -259,6 +266,30 @@ class _Main(uvicorn.Server):
         self.should_exit = True
         if self.partner is not None:
             self.partner.should_exit = True
+
+
+class _QuietCutOffAtShutdown(logging.Filter):
+    """While closing, a video a Stage is still downloading is cut off after the grace
+    period: uvicorn reports that as a long "Exception in ASGI application" trace. It is
+    expected then, so one plain line says it instead."""
+
+    def __init__(self, server: uvicorn.Server) -> None:
+        super().__init__()
+        self.server = server
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self.server.should_exit:
+            return True
+        text = record.getMessage().strip()
+        if text.endswith("timeout graceful shutdown exceeded"):
+            return False  # said by the line below, for each video cut off
+        if text != "Exception in ASGI application":
+            return True
+        exc = record.exc_info[1] if record.exc_info else None
+        if not isinstance(exc, asyncio.CancelledError):
+            return True
+        print("karaoke: ตัดการส่งวิดีโอที่ยังค้างอยู่ (จอเวทีที่ยังโหลดไม่เสร็จ) — ปกติเมื่อปิดระบบ", flush=True)
+        return False
 
 
 class _NoSignals(uvicorn.Server):
