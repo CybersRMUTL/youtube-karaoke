@@ -814,17 +814,39 @@
         ห้ามใช้บัญชีหลัก (Gmail, รูปภาพ, Drive จะเสียไปด้วย) ให้สร้างบัญชี Google ใหม่ไว้ใช้กับคาราโอเกะเท่านั้น
         ถ้าไม่เชื่อม ระบบทำงานเหมือนเดิมทุกอย่าง
       </div>
-      <ol class="yt-steps">
-        <li>เปิดหน้าต่างส่วนตัว (Private / Incognito) แล้วล็อกอิน youtube.com ด้วย<strong>บัญชีสำรอง</strong></li>
-        <li>ส่งออก cookies ของ youtube.com เป็นไฟล์ <code>cookies.txt</code> ด้วยส่วนขยายเบราว์เซอร์ที่ส่งออก cookies แบบ Netscape (ตามคู่มือ yt-dlp)</li>
-        <li>ปิดหน้าต่างส่วนตัวนั้นทันที (ไม่ต้องออกจากระบบ) แล้วเลือกไฟล์ด้านล่าง</li>
+      <label class="yt-agree"><input type="checkbox" id="yt-agree"> ฉันเข้าใจความเสี่ยง และจะล็อกอินด้วยบัญชีสำรอง ไม่ใช่บัญชีหลัก</label>
+      <ol class="yt-steps" id="yt-signin-steps">
+        <li>
+          กดปุ่มนี้ หน้าล็อกอิน YouTube จะเปิด<strong>บนเครื่องที่รันระบบคาราโอเกะ</strong>
+          ในหน้าต่างแยกของ <span id="yt-browser-name">เบราว์เซอร์</span> (โปรไฟล์ "Karaoke" แยกจากที่คุณใช้ประจำ บัญชีหลักไม่ถูกแตะ)
+          <div class="yt-actions">
+            <label class="visually-hidden" for="yt-browser">เบราว์เซอร์</label>
+            <select id="yt-browser" hidden></select>
+            <button type="button" class="btn-primary" id="btn-yt-open-signin" disabled>เปิดหน้าล็อกอิน YouTube</button>
+          </div>
+        </li>
+        <li>ล็อกอินด้วย<strong>บัญชีสำรอง</strong>ในหน้าต่างนั้นจนเห็นหน้า YouTube แล้วปิดหน้าต่างนั้นได้เลย</li>
+        <li>
+          กลับมากดปุ่มนี้ (Mac อาจถามรหัสผ่านเครื่องเพื่อให้อ่าน "Safe Storage" ของเบราว์เซอร์: ใส่รหัสแล้วกดอนุญาต)
+          <div class="yt-actions">
+            <button type="button" class="btn-primary" id="btn-yt-from-browser" disabled>ล็อกอินเสร็จแล้ว ใช้บัญชีนี้</button>
+          </div>
+        </li>
       </ol>
-      <label class="yt-agree"><input type="checkbox" id="yt-agree"> ฉันเข้าใจความเสี่ยง และไฟล์นี้มาจากบัญชีสำรอง ไม่ใช่บัญชีหลัก</label>
-      <label class="visually-hidden" for="yt-cookies-file">ไฟล์ cookies.txt</label>
-      <input type="file" id="yt-cookies-file" accept=".txt,text/plain">
+      <p class="setting-sub warn" id="yt-no-browser" hidden>
+        ไม่พบ Chrome, Brave หรือ Edge ในเครื่องที่รันระบบ: ติดตั้ง Google Chrome ก่อน หรือใช้วิธีเลือกไฟล์ด้านล่าง
+      </p>
+      <details class="yt-file-way" id="yt-file-way">
+        <summary>วิธีสำรอง: เลือกไฟล์ cookies.txt เอง</summary>
+        <p class="setting-sub">ส่งออก cookies ของ youtube.com จากหน้าต่างส่วนตัวที่ล็อกอินบัญชีสำรองไว้ เป็นไฟล์ cookies.txt (Netscape format) ด้วยส่วนขยายเบราว์เซอร์ แล้วเลือกไฟล์</p>
+        <label class="visually-hidden" for="yt-cookies-file">ไฟล์ cookies.txt</label>
+        <input type="file" id="yt-cookies-file" accept=".txt,text/plain">
+        <div class="yt-actions">
+          <button type="button" class="btn-secondary" id="btn-yt-connect" disabled>เชื่อมด้วยไฟล์นี้</button>
+        </div>
+      </details>
       <p class="setting-sub" id="yt-account-result" role="status" aria-live="polite"></p>
       <div class="yt-actions">
-        <button type="button" class="btn-primary" id="btn-yt-connect" disabled>เชื่อมบัญชี</button>
         <button type="button" class="btn-secondary danger-text" id="btn-yt-forget" hidden>ยกเลิกการเชื่อมบัญชี</button>
       </div>
     </div>

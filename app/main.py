@@ -434,6 +434,40 @@ async def api_youtube_account_connect(request: Request) -> dict[str, Any]:
     return youtube_account.status()
 
 
+class YoutubeBrowserPayload(BaseModel):
+    browser: str
+
+
+@app.get("/api/youtube/browsers", dependencies=[Depends(require_host)])
+async def api_youtube_browsers() -> dict[str, Any]:
+    """Browsers on the machine running karaoke that can open the sign-in page."""
+    return {"browsers": await asyncio.to_thread(youtube_account.browsers), "profile": youtube_account.PROFILE}
+
+
+@app.post("/api/youtube/account/open-signin", dependencies=[Depends(require_host)])
+async def api_youtube_open_signin(payload: YoutubeBrowserPayload) -> dict[str, Any]:
+    """Open YouTube's sign-in page on this machine, in a browser profile of its own."""
+    try:
+        await asyncio.to_thread(youtube_account.open_signin, payload.browser)
+    except youtube_account.CookiesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"เปิดเบราว์เซอร์ไม่ได้: {exc}") from exc
+    return {"ok": True}
+
+
+@app.post("/api/youtube/account/from-browser", dependencies=[Depends(require_host)])
+async def api_youtube_from_browser(payload: YoutubeBrowserPayload) -> dict[str, Any]:
+    """The host signed in in that window: take the login from it."""
+    try:
+        await asyncio.to_thread(youtube_account.import_from_browser, payload.browser)
+    except youtube_account.CookiesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    youtube_gate.end_rest()
+    await _update_room_prep()
+    return youtube_account.status()
+
+
 @app.delete("/api/youtube/account", dependencies=[Depends(require_host)])
 async def api_youtube_account_forget() -> dict[str, Any]:
     await asyncio.to_thread(youtube_account.forget)

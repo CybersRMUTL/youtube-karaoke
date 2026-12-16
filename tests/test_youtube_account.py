@@ -108,3 +108,89 @@ def test_expired_cookies_are_noticed():
     youtube_account.save(SIGNED_IN)
     youtube_account.mark_invalid()
     assert main._youtube_notice()["expired"] is True
+
+
+# --- Signing in from a browser on this machine ---------------------------------------
+
+
+def _cookie(name: str, domain: str = ".youtube.com"):
+    import http.cookiejar
+
+    return http.cookiejar.Cookie(
+        0, name, f"v-{name}", None, False, domain, True, True, "/", True, True,
+        2000000000, False, None, None, {"HttpOnly": None},
+    )
+
+
+def test_the_sign_in_page_opens_in_a_profile_of_its_own(monkeypatch):
+    calls = []
+    monkeypatch.setattr(youtube_account, "_program", lambda b: "/fake/chrome" if b == "chrome" else None)
+    monkeypatch.setattr(youtube_account._subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    assert youtube_account.browsers() == [{"id": "chrome", "name": "Google Chrome"}]
+    youtube_account.open_signin("chrome")
+    assert calls[0][0] == "/fake/chrome"
+    assert "--profile-directory=Karaoke" in calls[0] and youtube_account.SIGNIN_URL in calls[0]
+    with pytest.raises(youtube_account.CookiesError):
+        youtube_account.open_signin("brave")  # not on this machine
+
+
+def test_the_login_is_read_from_that_profile_only(monkeypatch):
+    import yt_dlp.cookies
+
+    asked = []
+
+    def fake_extract(browser, profile, **kw):
+        asked.append((browser, profile))
+        return [_cookie("SID"), _cookie("PREF"), _cookie("other", ".example.com")]
+
+    monkeypatch.setattr(yt_dlp.cookies, "extract_cookies_from_browser", fake_extract)
+    youtube_account.import_from_browser("chrome")
+    assert asked == [("chrome", "Karaoke")]
+    text = youtube_account.COOKIES_PATH.read_text()
+    assert "v-SID" in text and "#HttpOnly_.youtube.com" in text and "example.com" not in text
+    from app.youtube_service import _AccountRun
+
+    with _AccountRun() as extra:
+        assert "cookiefile" in extra
+
+
+def test_not_signed_in_yet_says_so(monkeypatch):
+    import yt_dlp.cookies
+
+    monkeypatch.setattr(yt_dlp.cookies, "extract_cookies_from_browser", lambda *a, **k: [_cookie("PREF")])
+    with pytest.raises(youtube_account.CookiesError, match="ยังไม่ได้ล็อกอิน"):
+        youtube_account.import_from_browser("chrome")
+
+    def no_profile(*a, **k):
+        raise FileNotFoundError("no Karaoke profile")
+
+    monkeypatch.setattr(yt_dlp.cookies, "extract_cookies_from_browser", no_profile)
+    with pytest.raises(youtube_account.CookiesError, match="เปิดหน้าล็อกอิน"):
+        youtube_account.import_from_browser("chrome")
+    assert not youtube_account.connected()
+
+
+def test_the_browser_endpoints_need_the_host(monkeypatch):
+    from app.main import app
+
+    guest = TestClient(app)
+    assert guest.post("/api/youtube/account/open-signin", json={"browser": "chrome"}).status_code == 401
+    assert guest.post("/api/youtube/account/from-browser", json={"browser": "chrome"}).status_code == 401
+    monkeypatch.setattr(youtube_account, "_program", lambda b: None)
+    c = _host()
+    assert c.get("/api/youtube/browsers").json()["browsers"] == []
+    res = c.post("/api/youtube/account/open-signin", json={"browser": "chrome"})
+    assert res.status_code == 400 and "ไม่พบ" in res.json()["detail"]
+
+
+def test_a_missing_profile_is_reported_by_the_real_reader(tmp_path, monkeypatch):
+    """yt-dlp itself (not a fake) runs up to looking for the profile's cookies."""
+    import yt_dlp.cookies
+
+    monkeypatch.setattr(
+        yt_dlp.cookies, "_get_chromium_based_browser_settings",
+        lambda b: {"browser_dir": str(tmp_path), "keyring_name": "Chrome", "supports_profiles": True},
+    )
+    with pytest.raises(youtube_account.CookiesError) as err:
+        youtube_account.import_from_browser("chrome")
+    assert isinstance(err.value.__cause__, FileNotFoundError)

@@ -2407,3 +2407,15 @@ input.switch:focus {
 .yt-pill[hidden] {
   display: none;
 }
+.yt-file-way summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+}
+.yt-file-way[open] {
+  display: grid;
+  gap: 0.5rem;
+}
+.yt-steps .yt-actions {
+  margin-top: 0.45rem;
+}

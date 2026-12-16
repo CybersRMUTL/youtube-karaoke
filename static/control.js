@@ -2823,8 +2823,78 @@ function showYtAccount(d) {
   ytAccountStatus.textContent = text;
   document.getElementById("yt-account-now").textContent = `สถานะ: ${text}`;
   btnYtForget.hidden = !d.connected;
-  btnYtConnect.textContent = d.connected ? "เชื่อมใหม่ด้วยไฟล์นี้" : "เชื่อมบัญชี";
+  btnYtFromBrowser.textContent = d.connected ? "ล็อกอินใหม่แล้ว ใช้บัญชีนี้แทน" : "ล็อกอินเสร็จแล้ว ใช้บัญชีนี้";
 }
+
+const ytBrowser = document.getElementById("yt-browser");
+const btnYtOpenSignin = document.getElementById("btn-yt-open-signin");
+const btnYtFromBrowser = document.getElementById("btn-yt-from-browser");
+
+async function loadYtBrowsers() {
+  try {
+    const resp = await fetch("/api/youtube/browsers");
+    if (!resp.ok) return;
+    const { browsers } = await resp.json();
+    ytBrowser.innerHTML = "";
+    for (const b of browsers) ytBrowser.add(new Option(b.name, b.id));
+    ytBrowser.hidden = browsers.length < 2;
+    document.getElementById("yt-browser-name").textContent = browsers[0]?.name || "เบราว์เซอร์";
+    document.getElementById("yt-no-browser").hidden = browsers.length > 0;
+    document.getElementById("yt-signin-steps").hidden = browsers.length === 0;
+    if (!browsers.length) document.getElementById("yt-file-way").open = true;
+  } catch {
+    /* the file way still works */
+  }
+  syncYtConnect();
+}
+
+ytBrowser.addEventListener("change", () => {
+  document.getElementById("yt-browser-name").textContent =
+    ytBrowser.selectedOptions[0]?.textContent || "เบราว์เซอร์";
+});
+
+btnYtOpenSignin.addEventListener("click", async () => {
+  if (!ytAgree.checked) return;
+  btnYtOpenSignin.disabled = true;
+  try {
+    const resp = await fetch("/api/youtube/account/open-signin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ browser: ytBrowser.value }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    ytAccountResult.textContent = resp.ok
+      ? "เปิดหน้าล็อกอินบนเครื่องที่รันระบบแล้ว: ล็อกอินด้วยบัญชีสำรอง แล้วกดปุ่มข้อ 3"
+      : d.detail || "เปิดหน้าล็อกอินไม่ได้";
+  } catch {
+    ytAccountResult.textContent = "เปิดหน้าล็อกอินไม่ได้";
+  }
+  syncYtConnect();
+});
+
+btnYtFromBrowser.addEventListener("click", async () => {
+  if (!ytAgree.checked) return;
+  btnYtFromBrowser.disabled = true;
+  ytAccountResult.textContent = "กำลังอ่านการล็อกอิน… (ถ้า Mac ถามรหัสผ่าน ให้กดอนุญาต)";
+  try {
+    const resp = await fetch("/api/youtube/account/from-browser", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ browser: ytBrowser.value }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      showYtAccount(d);
+      ytAccountResult.textContent = "✓ เชื่อมแล้ว ระบบจะลองโหลดเพลงในคิวใหม่ทันที";
+      ytAgree.checked = false;
+    } else {
+      ytAccountResult.textContent = d.detail || "เชื่อมไม่สำเร็จ";
+    }
+  } catch {
+    ytAccountResult.textContent = "เชื่อมไม่สำเร็จ";
+  }
+  syncYtConnect();
+});
 
 async function loadYtAccount() {
   try {
@@ -2839,8 +2909,9 @@ function openYtAccount() {
   ytAgree.checked = false;
   ytFile.value = "";
   ytAccountResult.textContent = "";
-  btnYtConnect.disabled = true;
+  syncYtConnect();
   loadYtAccount();
+  loadYtBrowsers();
   if (ytBlockDialog.open) ytBlockDialog.close();
   ytAccountDialog.showModal();
 }
@@ -2850,6 +2921,9 @@ document.getElementById("btn-yt-connect-from-block").addEventListener("click", o
 
 function syncYtConnect() {
   btnYtConnect.disabled = !(ytAgree.checked && ytFile.files.length);
+  const ready = ytAgree.checked && Boolean(ytBrowser.value);
+  btnYtOpenSignin.disabled = !ready;
+  btnYtFromBrowser.disabled = !ready;
 }
 ytAgree.addEventListener("change", syncYtConnect);
 ytFile.addEventListener("change", syncYtConnect);

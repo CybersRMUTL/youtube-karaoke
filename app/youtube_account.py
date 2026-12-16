@@ -159,3 +159,123 @@ def clean_leftovers() -> None:
     if d.is_dir():
         for p in d.iterdir():
             p.unlink(missing_ok=True)
+
+
+# --- Signing in from a browser on this machine -------------------------------------------
+# Finding and exporting a cookies.txt is hard. Instead Control opens YouTube's sign-in page
+# in a browser profile of its own (named "Karaoke": the host's everyday profile and main
+# account are never touched), and once the host has signed in there, the cookies are read
+# from that profile (yt-dlp's cookies-from-browser) and kept as above.
+
+import os as _os
+import shutil as _shutil
+import subprocess as _subprocess
+import sys as _sys
+
+PROFILE = "Karaoke"
+SIGNIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+
+# yt-dlp's name -> (shown name, where its program is on macOS / Windows / Linux)
+_BROWSERS: dict[str, tuple[str, list[str]]] = {
+    "chrome": ("Google Chrome", [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+        r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+        r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
+        "google-chrome", "google-chrome-stable",
+    ]),
+    "brave": ("Brave", [
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe",
+        "brave-browser",
+    ]),
+    "edge": ("Microsoft Edge", [
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+        r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+        "microsoft-edge",
+    ]),
+    "chromium": ("Chromium", [
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "chromium", "chromium-browser",
+    ]),
+}
+
+
+def _program(browser: str) -> str | None:
+    for where in _BROWSERS[browser][1]:
+        if _os.sep in where or "\\" in where or where.startswith("/"):
+            path = _os.path.expandvars(where)
+            if "%" not in path and _os.path.isfile(path):
+                return path
+        elif found := _shutil.which(where):
+            return found
+    return None
+
+
+def browsers() -> list[dict[str, str]]:
+    """Browsers on this machine that can sign in with a profile of their own."""
+    return [{"id": b, "name": name} for b, (name, _) in _BROWSERS.items() if _program(b)]
+
+
+def open_signin(browser: str) -> None:
+    """Open YouTube's sign-in page in the browser's "Karaoke" profile (made the first
+    time), on this machine's screen."""
+    if browser not in _BROWSERS or not (program := _program(browser)):
+        raise CookiesError("ไม่พบเบราว์เซอร์นี้ในเครื่องที่รันระบบ")
+    cmd = [program, f"--profile-directory={PROFILE}", "--no-first-run", "--no-default-browser-check", SIGNIN_URL]
+    kwargs: dict[str, Any] = {"stdin": _subprocess.DEVNULL, "stdout": _subprocess.DEVNULL, "stderr": _subprocess.DEVNULL}
+    if _sys.platform != "win32":
+        kwargs["start_new_session"] = True  # not ended by the server's Ctrl+C
+    _subprocess.Popen(cmd, **kwargs)
+    print(f"[YouTube] เปิดหน้าล็อกอิน YouTube ใน {_BROWSERS[browser][0]} โปรไฟล์ {PROFILE}", flush=True)
+
+
+class _Quiet:
+    def debug(self, msg: str, *a: Any, **k: Any) -> None: pass
+    def info(self, msg: str, *a: Any, **k: Any) -> None: pass
+    def warning(self, msg: str, *a: Any, **k: Any) -> None: pass
+    def error(self, msg: str, *a: Any, **k: Any) -> None: pass
+
+    class _Bar:
+        def print(self, *a: Any) -> None: pass
+        def close(self) -> None: pass
+        def __enter__(self) -> "_Quiet._Bar": return self
+        def __exit__(self, *a: Any) -> None: pass
+
+    def progress_bar(self) -> "_Quiet._Bar":
+        return self._Bar()
+
+
+def import_from_browser(browser: str) -> None:
+    """Read the signed-in YouTube session from the browser's "Karaoke" profile and keep
+    it (only youtube.com and google.com cookies). On macOS the system may ask once to
+    let this read the browser's saved keys."""
+    if browser not in _BROWSERS:
+        raise CookiesError("ไม่รู้จักเบราว์เซอร์นี้")
+    from yt_dlp.cookies import extract_cookies_from_browser
+
+    try:
+        jar = extract_cookies_from_browser(browser, PROFILE, logger=_Quiet())
+    except Exception as exc:  # no such profile yet, the key was refused, ...
+        raise CookiesError(
+            f"อ่านการล็อกอินจาก {_BROWSERS[browser][0]} ไม่ได้: กด \"เปิดหน้าล็อกอิน\" แล้วล็อกอินก่อน"
+            " (ถ้า Mac ถามรหัสผ่านเพื่อให้อ่าน \"Safe Storage\" ให้กดอนุญาต)"
+        ) from exc
+    keep = [c for c in jar if c.domain.endswith(("youtube.com", "google.com"))]
+    if not keep:
+        raise CookiesError("ยังไม่ได้ล็อกอิน YouTube ในหน้าต่างนั้น: ล็อกอินให้เสร็จก่อน แล้วกดอีกครั้ง")
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in keep:
+        name = c.name
+        lines.append("\t".join([
+            ("#HttpOnly_" if c.has_nonstandard_attr("HttpOnly") else "") + c.domain,
+            "TRUE" if c.domain.startswith(".") else "FALSE",
+            c.path or "/",
+            "TRUE" if c.secure else "FALSE",
+            str(int(c.expires or 0)),
+            name,
+            c.value or "",
+        ]))
+    save("\n".join(lines) + "\n")
