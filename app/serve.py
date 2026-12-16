@@ -28,6 +28,7 @@ import sys
 
 import uvicorn
 
+from app import server_log
 from app.netinfo import primary_ip
 
 
@@ -86,6 +87,8 @@ def _who(port: int, taken: dict[int, set[int]]) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Before uvicorn sets up its logging: its handlers write to the streams set here.
+    server_log.start()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=int(os.environ.get("KARAOKE_PORT") or 8000))
     parser.add_argument(

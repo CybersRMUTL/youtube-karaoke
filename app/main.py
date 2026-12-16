@@ -121,6 +121,7 @@ async def lifespan(_app: FastAPI):
         print("  (ใช้รหัสนี้ต่อทุกครั้งที่เปิดระบบ เปลี่ยนได้ที่ Control › ⚙ ตั้งค่า › ระบบ)")
     base = f"http://{_get_lan_ip()}:{os.environ.get('KARAOKE_PORT') or 8000}"
     print(f"  หน้าแรก   : {_page_url('home')}")
+    print("  log       : .cache/logs/karaoke.log (ทุกข้อความที่ขึ้นในหน้าต่างนี้)")
     print(f"  ควบคุม    : {_page_url('control')}")
     print(f"  ขอเพลง    : {_page_url('join')}")
     print("  เวที(เครื่องนี้, ปรับคีย์ได้): http://localhost:"
