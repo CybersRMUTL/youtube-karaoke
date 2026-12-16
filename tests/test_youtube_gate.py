@@ -226,3 +226,20 @@ def test_a_downloaded_song_is_not_shown_as_blocked_during_a_rest(monkeypatch):
     gate.note_blocked("HTTP Error 429")
     step = main._prep_step({"video_id": "abcdefghijk", "is_karaoke": False}, 0)
     assert step["step"] == "lyrics" and step["wait"] > 0
+
+
+def test_a_failed_download_whose_wait_is_over_is_waiting_not_retrying_in_1_second(monkeypatch, tmp_path):
+    """A song far down the queue is not tried again until it comes near its turn: once
+    its wait is over the row must not keep saying "retry in 1 second"."""
+    import time
+
+    monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ys, "_download_locks", {})
+    monkeypatch.setattr(ys, "_waiting_download", set())
+    monkeypatch.setattr(ys, "_prefetching", set())
+    gate.end_rest()
+    monkeypatch.setattr(ys, "_prefetch_failures", {"abcdefghijk": (1, time.monotonic() + 40)})
+    kind, wait = ys.download_state("abcdefghijk")
+    assert kind == "retry" and 39 <= wait <= 40
+    monkeypatch.setattr(ys, "_prefetch_failures", {"abcdefghijk": (1, time.monotonic() - 300)})
+    assert ys.download_state("abcdefghijk") == ("waiting", 0)

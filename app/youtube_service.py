@@ -1101,8 +1101,10 @@ def download_state(video_id: str) -> tuple[str, int] | None:
     if video_id in _prefetching or (lock is not None and lock.locked()):
         return ("downloading", 0)
     failed = _prefetch_failures.get(video_id)
-    if failed:
-        return ("retry", max(0, int(failed[1] - time.monotonic())))
+    if failed and failed[1] > time.monotonic():
+        return ("retry", max(1, round(failed[1] - time.monotonic())))
+    # Its wait after a failed try is over: it is tried again when it comes near its turn
+    # (or now, if it already is). Until then it is waiting, not "retrying in 1 second".
     rest = gate.resting_for()
     if rest > 0:
         return ("retry", int(rest))
