@@ -652,8 +652,15 @@ def _job_has_work(job: dict[str, Any]) -> bool:
     return bool(_free_chunks(job)) or not job.get("busy")
 
 
+def _can_start(video_id: str, job: dict[str, Any]) -> bool:
+    """A song is separated once its video is here. The worker never downloads it itself:
+    downloads go through the queue's paced download (one at a time, gaps, rests after a
+    YouTube block); a separate one here would be a second request at the same time."""
+    return "manifest" in job or job.get("may_download") or (CACHE_DIR / f"{video_id}.mp4").exists()
+
+
 def _pick_job() -> str | None:
-    ready = {v: j for v, j in _jobs.items() if _job_has_work(j)}
+    ready = {v: j for v, j in _jobs.items() if _job_has_work(j) and _can_start(v, j)}
     if not ready:
         return None
     vid, _pos = _playhead()
@@ -744,7 +751,9 @@ async def _worker(slot: int) -> None:
         while _jobs:
             vid = _pick_job()
             if vid is None:
-                await asyncio.sleep(0.2)  # the other worker holds the only work left
+                # The other worker holds the only work left, or the songs left are still
+                # downloading.
+                await asyncio.sleep(0.5)
                 continue
             try:
                 await _step(vid, slot)
@@ -802,6 +811,7 @@ async def separate_now(video_id: str) -> dict[str, Any]:
 
     trigger_ai_separation(video_id, on_ready=_ready)
     if video_id in _jobs:
+        _jobs[video_id]["may_download"] = True  # nothing else will download it here
         while video_id in _jobs and not done.is_set():
             await asyncio.sleep(0.2)
     return get_ai_status(video_id)

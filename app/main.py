@@ -51,7 +51,7 @@ from app.auth import (
 from app import backup_service
 from app import lyric_align_service
 from app.library_service import Library
-from app import app_update, ytdlp_version
+from app import app_update, youtube_gate, ytdlp_version
 from app import youtube_service as yt_settings
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
@@ -71,7 +71,6 @@ from app.youtube_service import (
     upgrade_picture,
     wants_sharper_picture,
     downloads_backing_off,
-    details_ready,
     ensure_media_cached,
     is_downloading,
     get_foreign_lyrics_mode,
@@ -581,6 +580,10 @@ async def api_search(
     local = [] if yt_settings.video_id_from_link(q) else library.search(q, is_media_cached, mode=mode)
     try:
         found = await search_songs(q, mode=mode)
+    except youtube_gate.YouTubeResting as exc:
+        if not local:
+            raise HTTPException(status_code=503, detail=f"{exc} (เพลงที่อยู่ในเครื่องยังค้นได้)") from exc
+        found = {"query": q.strip(), "mode": mode, "youtube_failed": True, "results": []}
     except Exception as exc:
         if not local:
             raise HTTPException(status_code=502, detail=f"YouTube search failed: {exc}") from exc
@@ -671,7 +674,8 @@ async def api_subtitles(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        return await get_subtitles(video_id, lang=lang, lrc_id=lrc_id)
+        on_stage = bool(state.current_song) and state.current_song["video_id"] == video_id
+        return await get_subtitles(video_id, lang=lang, lrc_id=lrc_id, urgent=on_stage)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Subtitle extraction failed: {exc}") from exc
 
@@ -897,6 +901,9 @@ def _prep_step(song: dict[str, Any], position: int) -> dict[str, Any]:
         if lyric_align_service.is_available() and not lyric_align_service.get_emissions_path(vid).exists():
             return {"step": "listen"}
     if vid not in state.subtitle_status:
+        rest = youtube_gate.resting_for()
+        if rest > 0:  # the lyrics check waits for YouTube's rest to end: say so
+            return {"step": "retry", "wait": int(rest)}
         return {"step": "lyrics"}
     return {"step": "ready"}
 
@@ -1008,6 +1015,9 @@ async def _hint_from_lrclib(song: dict[str, Any]) -> None:
         _hint_pending.discard(vid)
 
 
+_SUBTITLE_RETRY_S = (60, 180, 600, 1800)
+
+
 async def _keep_room_ready() -> None:
     """Every couple of seconds: prepare upcoming songs, then find out (one song at a time)
     whether each song in the room has subtitles, so the queue can show it."""
@@ -1044,10 +1054,11 @@ async def _keep_room_ready() -> None:
             v
             for v in state.room_video_ids()
             if v not in state.subtitle_status
-            # Its download keeps the song's details as soon as it has read them, and
-            # until then checking would ask YouTube for them a second time.
-            and (is_media_cached(v) or details_ready(v))
-            and failures.get(v, 0) < 3
+            # After its download: the download keeps the song's details (no second
+            # request for them), and a subtitle file is never asked for while the video
+            # is still coming down. Nothing while YouTube has us resting.
+            and is_media_cached(v)
+            and not youtube_gate.is_resting()
             and time.monotonic() >= limited_until.get(v, 0.0)
         ]
         if not todo:
@@ -1060,8 +1071,12 @@ async def _keep_room_ready() -> None:
         try:
             result = await get_subtitles(vid)
         except Exception as exc:
+            # Try again later, longer each time (never give up for good: the song would
+            # sit at "lyrics" for the rest of the night).
             failures[vid] = failures.get(vid, 0) + 1
-            print(f"[Subtitles] status check failed for {vid}: {exc}", flush=True)
+            wait = _SUBTITLE_RETRY_S[min(failures[vid], len(_SUBTITLE_RETRY_S)) - 1]
+            limited_until[vid] = time.monotonic() + wait
+            print(f"[Subtitles] status check failed for {vid} (next in {wait}s): {exc}", flush=True)
             continue
         if result.get("limited"):
             limited_until[vid] = time.monotonic() + 180
@@ -1158,7 +1173,7 @@ async def api_stream(video_id: str) -> FileResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        media_path = await ensure_media_cached(video_id)
+        media_path = await ensure_media_cached(video_id, urgent=True)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Stream download failed: {exc}") from exc
 

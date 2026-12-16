@@ -8,12 +8,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install ffmpeg and nodejs (needed by yt-dlp for YouTube JS challenges)
+# ffmpeg, and Deno for YouTube's JS challenges (yt-dlp's preferred runtime; the nodejs
+# Debian ships is older than the Node 22 yt-dlp needs, so it was silently unused).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
-    nodejs \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 RUN python3 -m venv /opt/venv
 

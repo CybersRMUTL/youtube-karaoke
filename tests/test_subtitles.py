@@ -813,7 +813,7 @@ def test_of_two_heard_lyrics_the_one_with_every_chorus_written_out_wins(monkeypa
         return None
 
     async def no_anchor(fmts):
-        return [], True
+        return [], 200
 
     monkeypatch.setattr(ys, "get_video_info", fake_info)
     monkeypatch.setattr(ys, "_search_lrclib_for_video", fake_search)
@@ -934,7 +934,7 @@ def test_a_subtitle_source_marked_wrong_is_skipped_for_that_song(tmp_path, monke
 
     async def fake_lines(fmts):
         kind = fmts[0]["url"]
-        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"{kind} เนื้อเพลง {i}", "words": []} for i in range(8)], True
+        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"{kind} เนื้อเพลง {i}", "words": []} for i in range(8)], 200
 
     async def no_lrc(*_a, **_k):
         return []
@@ -1014,7 +1014,7 @@ def test_a_song_played_before_gets_its_lyrics_without_asking_youtube(monkeypatch
 
     async def fake_lines(fmts):
         calls["track"] += 1
-        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"เนื้อเพลง {i}", "words": []} for i in range(8)], True
+        return [{"start_ms": i * 5000, "end_ms": i * 5000 + 4000, "text": f"เนื้อเพลง {i}", "words": []} for i in range(8)], 200
 
     async def same(_vid, result):
         return result
@@ -1049,14 +1049,14 @@ def test_an_expired_kept_track_address_is_refreshed_once(monkeypatch, tmp_path):
 
     async def fake_lines(fmts):
         urls.append(fmts[0]["url"])
-        return ([{"start_ms": 0, "end_ms": 1000, "text": "x", "words": []}], True) if fmts[0]["url"] == "new" else ([], False)
+        return ([{"start_ms": 0, "end_ms": 1000, "text": "x", "words": []}], 200) if fmts[0]["url"] == "new" else ([], 403)
 
     async def fresh_info(_vid, saved_ok=False):
         return {"subtitles": {"th": [{"ext": "json3", "url": "new"}]}}
 
     monkeypatch.setattr(ys, "_download_yt_subtitle_lines", fake_lines)
     monkeypatch.setattr(ys, "get_video_info", fresh_info)
-    old = {"_saved": True}
+    old = {"_saved": True, "_saved_at": 0}  # kept long ago: its addresses have expired
     lines = asyncio.run(ys._yt_track_lines("expired0001", old, ("th", "manual", [{"ext": "json3", "url": "old"}])))
     assert lines and urls == ["old", "new"]
     asyncio.run(ys._yt_track_lines("expired0001", old, ("th", "manual", [{"ext": "json3", "url": "old"}])))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import html
 import json
 import os
@@ -17,6 +18,10 @@ from typing import Any, Callable
 
 import httpx
 import yt_dlp
+from yt_dlp.utils.networking import std_headers as _ytdlp_headers
+
+from app import youtube_gate as gate
+from app.youtube_gate import YouTubeResting
 
 from app.lyrics_service import (
     FIRST_NAME_SCORE,
@@ -148,8 +153,7 @@ def _normalize_search_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 def _yt_search_sync(search_query: str, limit: int = 8) -> list[dict[str, Any]]:
     ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
+        **_quiet_opts(),
         "extract_flat": True,
         "skip_download": True,
         "ignoreerrors": True,
@@ -207,7 +211,8 @@ async def _song_from_link(video_id: str) -> dict[str, Any]:
     i.ytimg.com. The length is known once the song is downloaded."""
     title, channel = f"YouTube {video_id}", "YouTube"
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        await gate.wait_turn("link")
+        async with httpx.AsyncClient(timeout=6.0, headers=_browser_headers()) as client:
             resp = await client.get(
                 "https://www.youtube.com/oembed",
                 params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
@@ -216,7 +221,7 @@ async def _song_from_link(video_id: str) -> dict[str, Any]:
             data = resp.json()
             title = str(data.get("title") or title)
             channel = str(data.get("author_name") or channel)
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError, YouTubeResting):
         pass  # still offer the video: the link alone is enough to play it
     return {
         "video_id": video_id,
@@ -303,13 +308,22 @@ SEARCH_RESULTS = 20
 _AUTO_EACH = SEARCH_RESULTS // 2
 
 
+async def _search_once(query: str, limit: int) -> list[dict[str, Any]]:
+    """One search request to YouTube, in its turn (youtube_gate)."""
+    await gate.wait_turn("search")
+    items = await asyncio.to_thread(_yt_search_sync, query, limit)
+    if items:
+        gate.note_ok()
+    return items
+
+
 async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
     """In 'auto' mode, two searches of 10 each: '<query> karaoke' and '<query>' (the
     original/MV, which plays with sweeping subtitle lyrics). Karaoke clips first when
     there are any, else the originals first; up to 20 in all, no clip twice."""
 
     if mode == "karaoke":
-        items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", SEARCH_RESULTS)
+        items = await _search_once(f"{clean_query} karaoke", SEARCH_RESULTS)
         return {
             "query": clean_query,
             "mode": mode,
@@ -318,7 +332,7 @@ async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
         }
 
     if mode == "original":
-        items = await asyncio.to_thread(_yt_search_sync, clean_query, SEARCH_RESULTS)
+        items = await _search_once(clean_query, SEARCH_RESULTS)
         return {
             "query": clean_query,
             "mode": mode,
@@ -327,9 +341,9 @@ async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
         }
 
     # Auto mode: run karaoke search first, and also original search if needed
-    karaoke_items = await asyncio.to_thread(_yt_search_sync, f"{clean_query} karaoke", _AUTO_EACH)
+    karaoke_items = await _search_once(f"{clean_query} karaoke", _AUTO_EACH)
     strong_karaoke = [i for i in karaoke_items if i["is_karaoke"]]
-    original_items = await asyncio.to_thread(_yt_search_sync, clean_query, _AUTO_EACH)
+    original_items = await _search_once(clean_query, _AUTO_EACH)
 
     if strong_karaoke:
         seen = {i["video_id"] for i in strong_karaoke}
@@ -360,16 +374,86 @@ async def _search_youtube(clean_query: str, mode: str) -> dict[str, Any]:
     }
 
 
+class _YtDlpLog:
+    """yt-dlp's messages: its warnings and errors go to the server log (they say when
+    YouTube asks whether we are a bot, or a JS runtime is missing), and one that means
+    YouTube is blocking this address makes every request rest (youtube_gate)."""
+
+    _seen: dict[str, float] = {}
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    def info(self, msg: str) -> None:
+        pass
+
+    def _show(self, level: str, msg: str) -> None:
+        text = str(msg).replace("ERROR: ", "").replace("WARNING: ", "").strip()
+        if gate.looks_blocked(text):
+            gate.note_blocked(text)
+        now = time.monotonic()
+        if now - self._seen.get(text, 0.0) < 600:  # the same line over and over says nothing
+            return
+        if len(self._seen) > 200:
+            self._seen.clear()
+        self._seen[text] = now
+        print(f"[yt-dlp] {level}: {text[:400]}", flush=True)
+
+    def warning(self, msg: str) -> None:
+        self._show("warning", msg)
+
+    def error(self, msg: str) -> None:
+        self._show("error", msg)
+
+
+def _quiet_opts() -> dict[str, Any]:
+    return {"quiet": True, "noprogress": True, "logger": _YtDlpLog()}
+
+
+_MIN_NODE = (22, 0)
+_js_runtimes_cache: dict[str, dict[str, str]] | None = None
+
+
+def _js_runtimes() -> dict[str, dict[str, str]]:
+    """JavaScript runtimes yt-dlp may use for YouTube's challenges: Deno when installed
+    (yt-dlp's first choice), Node 22 or newer. Without one YouTube gives fewer formats and
+    blocks more; that is said once in the log rather than silently."""
+    global _js_runtimes_cache
+    if _js_runtimes_cache is not None:
+        return _js_runtimes_cache
+    found: dict[str, dict[str, str]] = {}
+    deno = shutil.which("deno")
+    if deno:
+        found["deno"] = {"path": deno}
+    node = shutil.which("node")
+    if node:
+        try:
+            out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=10).stdout
+            major, minor = (int(x) for x in out.strip().lstrip("v").split(".")[:2])
+            if (major, minor) >= _MIN_NODE:
+                found["node"] = {"path": node}
+            else:
+                print(f"[yt-dlp] Node.js {out.strip()} is too old for YouTube (needs 22+): install Deno or a newer Node", flush=True)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    if not found:
+        print("[yt-dlp] no JavaScript runtime (Deno, or Node 22+): YouTube downloads may fail or get blocked more", flush=True)
+    _js_runtimes_cache = found
+    return found
+
+
 def _base_ydl_opts() -> dict[str, Any]:
-    opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "remote_components": ["ejs:github"],
-    }
-    node_path = shutil.which("node")
-    if node_path:
-        opts["js_runtimes"] = {"node": {"path": node_path}}
+    opts: dict[str, Any] = {**_quiet_opts(), "remote_components": ["ejs:github"]}
+    runtimes = _js_runtimes()
+    if runtimes:
+        opts["js_runtimes"] = runtimes
     return opts
+
+
+def _browser_headers() -> dict[str, str]:
+    """Headers for the few requests made without yt-dlp (subtitle files, oEmbed): the
+    same browser yt-dlp says it is, not "python-httpx"."""
+    return {k: v for k, v in _ytdlp_headers.items() if k in ("User-Agent", "Accept-Language", "Accept")}
 
 
 def _extract_info_sync(video_id: str) -> dict[str, Any]:
@@ -432,14 +516,22 @@ async def get_video_info(video_id: str, saved_ok: bool = False) -> dict[str, Any
             if saved:
                 return saved
 
-    info = await asyncio.to_thread(_extract_info_sync, video_id)
+    await gate.wait_turn("info", urgent=_urgent.get())
+    try:
+        info = await asyncio.to_thread(_extract_info_sync, video_id)
+    except Exception as exc:
+        if gate.looks_blocked(str(exc)):
+            gate.note_blocked(str(exc))
+        raise
     _info_cache[video_id] = (now, info)
     if info.get("_limited"):
         print(f"[YouTube] {video_id}: YouTube is limiting this address (details without the player); trying again later", flush=True)
+        gate.note_blocked("details without the player")
         saved = _load_saved_info(video_id)
         if saved:  # an older full answer beats a limited one
             return saved
     else:
+        gate.note_ok()
         _remember_song_language(video_id, info)
         _save_info(video_id, info)
     return info
@@ -483,6 +575,10 @@ def _load_saved_info(video_id: str) -> dict[str, Any] | None:
     if not isinstance(info, dict) or not (info.get("title") or info.get("duration")):
         return None
     info["_saved"] = True
+    try:
+        info["_saved_at"] = _info_path(video_id).stat().st_mtime
+    except OSError:
+        pass
     return info
 
 
@@ -706,6 +802,7 @@ def upgrade_picture(video_id: str, can_replace: Callable[[str], bool]) -> None:
                     _write_video_sidecar(video_id, have, best_at=marks)
                     return
                 print(f"[Video] {video_id}: sharper picture {have}p -> {best}p", flush=True)
+                await gate.wait_turn("download")
                 if not await asyncio.to_thread(_upgrade_picture_sync, video_id, can_replace):
                     _upgrade_retry_at[video_id] = time.monotonic() + _jittered(_UPGRADE_RETRY_S)
         except Exception as exc:
@@ -727,13 +824,11 @@ def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> 
     mp4 = CACHE_DIR / f"{video_id}.mp4"
     tpl = str(CACHE_DIR / f"{video_id}.up.%(ext)s")
     merged = CACHE_DIR / f"{video_id}.upmerged.mp4"
-    _note_download()
     try:
         opts = {
             **_base_ydl_opts(),
             **_download_pacing(),
             "format": _video_only_format(_video_height),
-            "noprogress": True,
             "outtmpl": tpl,
             "overwrites": True,
         }
@@ -787,55 +882,23 @@ def _download_pacing() -> dict[str, Any]:
     return {"sleep_interval_requests": round(random.uniform(*_REQUEST_PAUSE_S), 2)}
 
 
-# Songs whose details a download in this run has kept (fresh subtitle-track addresses):
-# their lyrics can be checked while the video is still downloading, asking YouTube nothing
-# more than it would have after the download.
-_fresh_details: set[str] = set()
-
-
-def details_ready(video_id: str) -> bool:
-    return video_id in _fresh_details
-
-
-class _KeepDetailsEarly(yt_dlp.postprocessor.PostProcessor):
-    """Runs once yt-dlp has read the song's details and before it downloads anything:
-    keeps them on disk then, not after the whole video, so the lyrics check can start."""
-
-    def __init__(self, video_id: str) -> None:
-        super().__init__()
-        self._video_id = video_id
-
-    def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
-        if info.get("duration"):
-            try:
-                _save_info(self._video_id, info)
-                _remember_song_language(self._video_id, info)
-                _fresh_details.add(self._video_id)
-            except Exception as exc:
-                print(f"[YouTube] {self._video_id}: could not keep its details: {exc}", flush=True)
-        return [], info
-
-
 def _download_media_sync(video_id: str, dest_path: Path) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _note_download()
     tmp_tpl = str(CACHE_DIR / f"{video_id}.part.%(ext)s")
     ydl_opts = {
         **_base_ydl_opts(),
         **_download_pacing(),
         "format": _video_format(),
         "merge_output_format": "mp4",
-        "noprogress": True,  # a progress line per second per download floods the log
         "outtmpl": tmp_tpl,
         "overwrites": True,
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        # The download already reads the song's details: keep them (as soon as they are
-        # read), so the lyrics don't ask YouTube a second time for the same song.
-        ydl.add_post_processor(_KeepDetailsEarly(video_id), when="pre_process")
         info = ydl.extract_info(url, download=True)
-    if info and info.get("duration") and not _info_path(video_id).exists():
+    # The download already read the song's details: keep them, so the lyrics don't ask
+    # YouTube a second time for the same song.
+    if info and info.get("duration"):
         try:
             _save_info(video_id, info)
             _remember_song_language(video_id, info)
@@ -957,8 +1020,10 @@ def prune_cache(keep_also: set[str] | None = None) -> list[str]:
     return removed
 
 
-async def ensure_media_cached(video_id: str) -> Path:
-    """Download and cache the playable MP4 locally so Stage <video> streams with zero 403s."""
+async def ensure_media_cached(video_id: str, urgent: bool = False) -> Path:
+    """Download and cache the playable MP4 locally so Stage <video> streams with zero 403s.
+    The download waits its turn with YouTube (youtube_gate); urgent (Stage needs the song
+    now) keeps the gap but does not wait out a rest after a block."""
     validate_video_id(video_id)
     dest_path = CACHE_DIR / f"{video_id}.mp4"
     if dest_path.exists() and dest_path.stat().st_size > 0:
@@ -969,7 +1034,14 @@ async def ensure_media_cached(video_id: str) -> Path:
     async with lock:
         if dest_path.exists() and dest_path.stat().st_size > 0:
             return dest_path
-        await asyncio.to_thread(_download_media_sync, video_id, dest_path)
+        await gate.wait_turn("download", urgent=urgent)
+        try:
+            await asyncio.to_thread(_download_media_sync, video_id, dest_path)
+        except Exception as exc:
+            if gate.looks_blocked(str(exc)):
+                gate.note_blocked(str(exc))
+            raise
+        gate.note_ok()
     return dest_path
 
 
@@ -991,6 +1063,8 @@ def is_downloading() -> bool:
 def downloads_backing_off() -> bool:
     """True while a recent download failed and is waiting to retry: YouTube may be asking
     whether we are a bot, so this is no time to fetch more."""
+    if gate.is_resting():
+        return True
     now = time.monotonic()
     return any(retry_at > now for _n, retry_at in _prefetch_failures.values())
 
@@ -1009,6 +1083,9 @@ def download_state(video_id: str) -> tuple[str, int] | None:
     failed = _prefetch_failures.get(video_id)
     if failed:
         return ("retry", max(0, int(failed[1] - time.monotonic())))
+    rest = gate.resting_for()
+    if rest > 0:
+        return ("retry", int(rest))
     return ("waiting", 0)
 
 
@@ -1036,17 +1113,12 @@ _BACKGROUND_GAP_S = (4.0, 9.0)
 # while is what YouTube looks at most. Songs keep their queue order.
 _HOURLY_DOWNLOADS = 25
 _BUSY_GAP_S = (60.0, 150.0)
-_recent_downloads: list[float] = []  # monotonic times downloads started, last hour
-
-
-def _note_download() -> None:
-    now = time.monotonic()
-    _recent_downloads[:] = [t for t in _recent_downloads if now - t < 3600] + [now]
 
 
 def downloads_last_hour() -> int:
-    now = time.monotonic()
-    return sum(1 for t in _recent_downloads if now - t < 3600)
+    """Downloads started in the last hour (kept on disk by youtube_gate: a restart
+    doesn't reset it)."""
+    return gate.downloads_last_hour()
 
 
 def _background_gap() -> float:
@@ -1097,12 +1169,16 @@ def prefetch_media(video_id: str) -> None:
     failed = _prefetch_failures.get(video_id)
     if failed and time.monotonic() < failed[1]:
         return
+    if gate.is_resting():
+        return
 
     async def _run() -> None:
         try:
             async with _background_download(video_id):
                 await ensure_media_cached(video_id)
             _prefetch_failures.pop(video_id, None)
+        except YouTubeResting:
+            pass  # every song waits for the rest to end: not this song's failure
         except Exception as exc:
             n = (_prefetch_failures.get(video_id, (0, 0.0))[0]) + 1
             wait = _jittered(_PREFETCH_RETRY_S[min(n, len(_PREFETCH_RETRY_S)) - 1])
@@ -1437,23 +1513,46 @@ def parse_vtt_subtitles(vtt_text: str) -> list[dict[str, Any]]:
     return lines
 
 
-async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
-    """Lines of one YouTube subtitle track, and whether YouTube gave the file."""
+async def _download_yt_subtitle_lines(fmts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Lines of one YouTube subtitle track, and YouTube's answer: 200 when it gave the
+    file, 429 when it is rate-limiting us (everything then rests), 403/404 for an expired
+    address, 0 when there was nothing to ask or no answer."""
     fmt_by_ext = {f.get("ext"): f.get("url") for f in fmts if f.get("url")}
+    parsers = (("json3", lambda r: parse_json3_subtitles(r.json())), ("vtt", lambda r: parse_vtt_subtitles(r.text)))
+    ext = next((e for e, _p in parsers if e in fmt_by_ext), None)
+    if ext is None:
+        return [], 0
+    parse = dict(parsers)[ext]
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            for ext, parse in (("json3", lambda r: parse_json3_subtitles(r.json())), ("vtt", lambda r: parse_vtt_subtitles(r.text))):
-                if ext not in fmt_by_ext:
-                    continue
-                resp = await client.get(fmt_by_ext[ext])
-                if resp.status_code == 200:
-                    return parse(resp), True
-                # 429: YouTube is rate-limiting this address; 403/404: an old address.
-                print(f"[Subtitles] YouTube subtitle file not available now (HTTP {resp.status_code})", flush=True)
-                break
+        await gate.wait_turn("subtitles", urgent=_urgent.get())
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=_browser_headers()) as client:
+            resp = await client.get(fmt_by_ext[ext])
+        if resp.status_code == 200:
+            gate.note_ok()
+            return parse(resp), 200
+        print(f"[Subtitles] YouTube subtitle file not available now (HTTP {resp.status_code})", flush=True)
+        if resp.status_code == 429:
+            gate.note_blocked("subtitle file HTTP 429")
+            _subtitles_refused.set(True)
+        return [], resp.status_code
+    except YouTubeResting as exc:
+        _subtitles_refused.set(True)
+        print(f"[Subtitles] not asking YouTube now: {exc}", flush=True)
     except (httpx.HTTPError, ValueError) as exc:
         print(f"[Subtitles] YouTube subtitle file not available now ({exc})", flush=True)
-    return [], False
+    return [], 0
+
+
+# Set for the lyrics of the song on stage: its requests keep the gap but don't wait out a
+# rest (someone is singing now; no lyrics at all would be worse).
+_urgent: contextvars.ContextVar[bool] = contextvars.ContextVar("_urgent", default=False)
+
+# Set when YouTube refused a subtitle file during one lyrics check (429, or resting), so
+# that check is not taken as "this song has no subtitles".
+_subtitles_refused: contextvars.ContextVar[bool] = contextvars.ContextVar("_subtitles_refused", default=False)
+
+# Subtitle-file addresses in kept details stay good for a few hours.
+_TRACK_ADDRESS_GOOD_S = 3 * 3600
 
 
 def _tracks_path(video_id: str) -> Path:
@@ -1478,9 +1577,12 @@ async def _yt_track_lines(
     saved = _load_saved_tracks(video_id)
     if isinstance(saved.get(key), list):
         return saved[key]
-    lines, ok = await _download_yt_subtitle_lines(fmts)
-    if not ok and info.get("_saved"):
-        # Kept details carry track addresses that expire: ask YouTube for fresh ones.
+    lines, status = await _download_yt_subtitle_lines(fmts)
+    stale = info.get("_saved") and time.time() - float(info.get("_saved_at") or 0) > _TRACK_ADDRESS_GOOD_S
+    if status in (403, 404) and stale:
+        # Old kept details: the track address expired. Ask YouTube for fresh ones (in
+        # turn). Not after a 429 (that is YouTube telling us to stop), and not for
+        # details kept minutes ago (asking again would get the same answer).
         try:
             fresh = await get_video_info(video_id)
         except Exception as exc:
@@ -1488,7 +1590,8 @@ async def _yt_track_lines(
             fresh = {}
         tracks = fresh.get("subtitles" if source == "manual" else "automatic_captions") or {}
         if not fresh.get("_limited") and tracks.get(lang):
-            lines, ok = await _download_yt_subtitle_lines(tracks[lang])
+            lines, status = await _download_yt_subtitle_lines(tracks[lang])
+    ok = status == 200
     if ok:
         saved = _load_saved_tracks(video_id)
         saved[key] = lines
@@ -1914,6 +2017,7 @@ async def get_subtitles(
     video_id: str,
     lang: str | None = None,
     lrc_id: int | None = None,
+    urgent: bool = False,
 ) -> dict[str, Any]:
     """Fetch karaoke lyrics with priority:
     1. Explicit LRCLIB ID (if Host selected one)
@@ -1932,7 +2036,15 @@ async def get_subtitles(
         _sub_cache[cache_key] = (now, saved)
         return saved
 
-    result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
+    _subtitles_refused.set(False)
+    _urgent.set(urgent)
+    try:
+        result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
+    except YouTubeResting:
+        _subtitles_refused.set(True)
+        result = _limited_subtitles(video_id)
+    if _subtitles_refused.get() and not result.get("has_subtitles"):
+        result["limited"] = True  # YouTube said "not now", not "no subtitles": ask later
     result["bad_sources"] = len(bad_subtitle_sources(video_id))
     result = await _refine_with_vocals(video_id, result)
     result = _drop_unreadable_lines(result)
@@ -1940,6 +2052,21 @@ async def get_subtitles(
     if result.get("has_subtitles") and not result.get("limited"):
         _save_lyrics(cache_key, result)
     return result
+
+
+def _limited_subtitles(video_id: str) -> dict[str, Any]:
+    return {
+        "video_id": video_id,
+        "has_subtitles": False,
+        "limited": True,
+        "language": None,
+        "source": None,
+        "duration_match": None,
+        "auto_offset_ms": 0,
+        "lrc_track": None,
+        "available_languages": [],
+        "lines": [],
+    }
 
 
 async def _fetch_subtitles_uncached(
@@ -1950,18 +2077,7 @@ async def _fetch_subtitles_uncached(
     info = await get_video_info(video_id, saved_ok=True)
     if info.get("_limited") and lrc_id is None:
         # Not "no lyrics": nothing can be decided from this reply. Asked again later.
-        return {
-            "video_id": video_id,
-            "has_subtitles": False,
-            "limited": True,
-            "language": None,
-            "source": None,
-            "duration_match": None,
-            "auto_offset_ms": 0,
-            "lrc_track": None,
-            "available_languages": [],
-            "lines": [],
-        }
+        return _limited_subtitles(video_id)
     available = get_available_subtitle_tracks(info)
     bad = set(bad_subtitle_sources(video_id))  # sources the host marked as wrong for this song
     yt_duration = int(info.get("duration") or 0)

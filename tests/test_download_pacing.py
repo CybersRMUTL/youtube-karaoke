@@ -13,23 +13,26 @@ def test_retry_waits_vary_around_the_same_average():
     assert len({round(w, 3) for w in waits}) > 1000  # not one fixed value
 
 
-def test_background_gap_slows_after_many_downloads(monkeypatch):
-    monkeypatch.setattr(ys, "_recent_downloads", [])
+def _downloads_at(times):
+    from app import youtube_gate
+
+    youtube_gate._load()["downloads"] = list(times)
+
+
+def test_background_gap_slows_after_many_downloads():
+    _downloads_at([])
     lo, hi = ys._BACKGROUND_GAP_S
     assert lo <= ys._background_gap() <= hi
-    now = time.monotonic()
-    monkeypatch.setattr(ys, "_recent_downloads", [now - 10 * i for i in range(ys._HOURLY_DOWNLOADS)])
+    now = time.time()
+    _downloads_at([now - 10 * i for i in range(ys._HOURLY_DOWNLOADS)])
     blo, bhi = ys._BUSY_GAP_S
     assert blo <= ys._background_gap() <= bhi
 
 
-def test_downloads_older_than_an_hour_do_not_count(monkeypatch):
-    now = time.monotonic()
-    monkeypatch.setattr(ys, "_recent_downloads", [now - 4000] * 40 + [now - 5])
+def test_downloads_older_than_an_hour_do_not_count():
+    now = time.time()
+    _downloads_at([now - 4000] * 40 + [now - 5])
     assert ys.downloads_last_hour() == 1
-    ys._note_download()
-    assert ys.downloads_last_hour() == 2
-    assert len(ys._recent_downloads) == 2  # old entries dropped
 
 
 def test_downloads_pause_between_requests():

@@ -88,7 +88,7 @@ async def update() -> dict[str, Any]:
     async with _update_lock:
         proc = await asyncio.to_thread(
             subprocess.run,
-            [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", "yt-dlp"],
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", "yt-dlp[default]"],
             capture_output=True,
             text=True,
             timeout=300,
