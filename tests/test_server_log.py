@@ -31,3 +31,15 @@ def test_a_big_log_starts_again(tmp_path, monkeypatch):
     server_log.start(path)
     assert (tmp_path / "karaoke.log.1").read_text() == "x" * 100
     assert "x" * 100 not in path.read_text()
+
+
+def test_the_server_says_when_it_closes(capsys):
+    import uvicorn
+
+    from app.serve import _Main
+
+    server = _Main(uvicorn.Config("app.main:app"))
+    server.ports = [8000, 8443]
+    server.say_closed()
+    server.say_closed()  # once
+    assert capsys.readouterr().out.count("ปิดระบบแล้ว ปล่อยพอร์ต 8000 และ 8443") == 1

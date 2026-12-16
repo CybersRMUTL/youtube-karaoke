@@ -25,6 +25,8 @@ import contextlib
 import os
 import socket
 import sys
+import threading
+import time
 
 import uvicorn
 
@@ -147,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
         timeout_graceful_shutdown=_GRACEFUL_S,
     )
     server = _Main(config)
+    server.ports = [args.port] + ([https[2]] if https else [])
     from app import app_update
 
     app_update.set_restarter(server.restart)
@@ -155,6 +158,8 @@ def main(argv: list[str] | None = None) -> None:
             server.run(sockets=sockets)
         except KeyboardInterrupt:
             pass  # Ctrl+C: uvicorn already shut down cleanly and passes the signal on
+        finally:
+            server.say_closed()
         _restart_if_asked(server, sockets)
         return
     server.partner = https[0]
@@ -177,10 +182,15 @@ def main(argv: list[str] | None = None) -> None:
             asyncio.run(both())
     except KeyboardInterrupt:
         pass  # Ctrl+C: both servers already shut down; uvicorn passes the signal on
+    finally:
+        server.say_closed()
     _restart_if_asked(server, sockets + https[1])
 
 
 _GRACEFUL_S = 5
+# Ctrl+C always ends the server: if it is still running this long after, it is stopped
+# hard (after noting in the log what held it up).
+_HARD_STOP_S = 15
 
 
 def _restart_if_asked(server: "_Main", sockets: list[socket.socket]) -> None:
@@ -208,11 +218,40 @@ class _Main(uvicorn.Server):
 
     partner: uvicorn.Server | None = None
     restart_requested = False
+    ports: list[int] = []
+    _closing_said = False
+    _closed_said = False
 
     def handle_exit(self, sig, frame) -> None:  # type: ignore[override]
+        first = not self.should_exit
         super().handle_exit(sig, frame)
         if self.partner is not None:
             self.partner.should_exit = True
+        if first:
+            # Said at once, whatever the server is busy with, and kept in the log.
+            print(f"\nkaraoke: กำลังปิดระบบ (พอร์ต {self._ports_text()})…", flush=True)
+            threading.Thread(target=self._stop_hard_if_stuck, name="karaoke-stop", daemon=True).start()
+
+    def _ports_text(self) -> str:
+        return " และ ".join(str(p) for p in self.ports) or "-"
+
+    def _stop_hard_if_stuck(self) -> None:
+        time.sleep(_HARD_STOP_S)
+        if self.restart_requested:
+            return
+        server_log.dump_threads(f"still running {_HARD_STOP_S} s after Ctrl+C")
+        print(
+            f"karaoke: ปิดไม่เสร็จใน {_HARD_STOP_S} วินาที จึงบังคับปิด (ปล่อยพอร์ต {self._ports_text()} แล้ว)"
+            " — รายละเอียดอยู่ใน .cache/logs/karaoke.log",
+            flush=True,
+        )
+        os._exit(0)
+
+    def say_closed(self) -> None:
+        if self._closed_said or self.restart_requested:
+            return
+        self._closed_said = True
+        print(f"karaoke: ปิดระบบแล้ว ปล่อยพอร์ต {self._ports_text()} แล้ว", flush=True)
 
     def restart(self) -> None:
         """Stop both servers; main() then starts this program again (app/app_update.py)."""

@@ -7,6 +7,7 @@ karaoke.log.1, so it never grows without end.
 """
 from __future__ import annotations
 
+import faulthandler
 import sys
 import threading
 import time
@@ -64,7 +65,29 @@ def start(path: Path | None = None) -> Path | None:
     except OSError as exc:
         print(f"karaoke: cannot write the log file {path}: {exc}", file=sys.stderr)
         return None
-    lock = threading.Lock()
+    # Re-entrant: a Ctrl+C handler may print while this thread is mid-write.
+    lock = threading.RLock()
     sys.stdout = _Both(sys.stdout, file, lock)
     sys.stderr = _Both(sys.stderr, file, lock)
+    global _file
+    _file = file
+    # A hard crash (segfault, abort) leaves where every thread was in the log.
+    faulthandler.enable(file=file, all_threads=True)
     return path
+
+
+_file: TextIO | None = None
+
+
+def dump_threads(why: str) -> None:
+    """Where every thread is now, into the log (to see what keeps the server from
+    stopping)."""
+    if _file is None:
+        return
+    try:
+        _file.write(f"\n----- {why}: where each thread is -----\n")
+        _file.flush()
+        faulthandler.dump_traceback(file=_file, all_threads=True)
+        _file.flush()
+    except (OSError, ValueError):
+        pass
