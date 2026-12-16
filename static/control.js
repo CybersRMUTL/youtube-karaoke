@@ -62,6 +62,7 @@ let guideLevelSendTimer = null;
 const btnAudioEnhance = document.getElementById("btn-audio-enhance");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const btnListenMode = document.getElementById("btn-listen-mode");
+const btnListenShuffle = document.getElementById("btn-listen-shuffle");
 const btnSaveNpPlaylist = document.getElementById("btn-save-np-playlist");
 const vocalStrength = document.getElementById("vocal-strength");
 const btnKeyDown = document.getElementById("btn-key-down");
@@ -518,6 +519,13 @@ function renderState(st) {
     btnListenMode.classList.toggle("active", listenOn);
     btnListenMode.textContent = listenOn ? "🎧 ฟังเพลง: เปิด (Enhanced)" : "🎧 ฟังเพลง: ปิด";
   }
+  if (btnListenShuffle) {
+    const shuffleOn = Boolean(st.listen_shuffle);
+    btnListenShuffle.hidden = !listenOn;
+    btnListenShuffle.setAttribute("aria-pressed", String(shuffleOn));
+    btnListenShuffle.classList.toggle("active", shuffleOn);
+    btnListenShuffle.textContent = shuffleOn ? "🔀 สุ่มเพลง: เปิด" : "🔀 สุ่มเพลง: ปิด";
+  }
 
   if (btnSaveQueuePlaylist) {
     const hasAny = Boolean(st.current_song) || (st.queue || []).length > 0;
@@ -972,6 +980,10 @@ btnListenMode?.addEventListener("click", async () => {
     searchMode.value = "auto";
   }
   await postJson("/api/listen-mode", { enabled: next });
+});
+
+btnListenShuffle?.addEventListener("click", () => {
+  postJson("/api/listen-shuffle", { enabled: !Boolean(roomState?.listen_shuffle) });
 });
 
 btnSaveNpPlaylist?.addEventListener("click", () => {

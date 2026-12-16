@@ -1514,6 +1514,13 @@ async def api_foreign_lyrics(payload: ForeignLyricsPayload) -> dict[str, Any]:
     return snap
 
 
+@app.post("/api/listen-shuffle", dependencies=[Depends(require_host)])
+async def api_listen_shuffle(payload: ListenModePayload) -> dict[str, Any]:
+    """Listen mode plays the queue in a random order (on: the songs in line are mixed now,
+    and each one added goes to a random place)."""
+    return await state.set_listen_shuffle(payload.enabled)
+
+
 @app.post("/api/listen-mode", dependencies=[Depends(require_host)])
 async def api_listen_mode(payload: ListenModePayload) -> dict[str, Any]:
     return await state.set_listen_mode(payload.enabled)

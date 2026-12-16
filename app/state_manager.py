@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import secrets
 import time
 import uuid
@@ -150,6 +151,8 @@ class KaraokeStateManager:
         self._reaction_counts: dict[str, int] = {}
         self._rating_announced: tuple[str, bool] | None = None  # (queue_id, open) last told
         self.listen_mode: bool = False
+        # Listen mode plays the queue in a random order (only while listen mode is on).
+        self.listen_shuffle: bool = False
         # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
         self.subtitle_status: dict[str, str] = {}
         # video_id -> what is being done to get it ready (main._prep_step), for the queue.
@@ -265,6 +268,7 @@ class KaraokeStateManager:
             "video_height": get_video_height(),
             "picture_upgrades": get_picture_upgrades(),
             "listen_mode": self.listen_mode,
+            "listen_shuffle": self.listen_shuffle,
             "subtitle_status": self._subtitle_status_for_room(),
             "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},
             "youtube_notice": self.youtube_notice,
@@ -361,7 +365,7 @@ class KaraokeStateManager:
                 self.lyrics["lrc_id"] = None
                 self.lyrics["offset_ms"] = 0
             else:
-                self.queue.append(item)
+                self._add_to_queue_locked([item])
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap
@@ -761,6 +765,32 @@ class KaraokeStateManager:
         await self.broadcast(snap)
         return snap
 
+    def _shuffling(self) -> bool:
+        return self.listen_mode and self.listen_shuffle
+
+    def _add_to_queue_locked(self, items: list[dict[str, Any]]) -> None:
+        """At the end; while listen mode shuffles, each at a random place in line (the
+        queue shows the real order, so what plays next is what Control shows next)."""
+        if not self._shuffling():
+            self.queue.extend(items)
+            return
+        for item in items:
+            self.queue.insert(random.randint(0, len(self.queue)), item)
+
+    def _shuffle_queue_locked(self) -> None:
+        random.shuffle(self.queue)
+
+    async def set_listen_shuffle(self, enabled: bool) -> dict[str, Any]:
+        """Turning it on mixes the songs in line now; turning it off keeps that order."""
+        async with self._lock:
+            enabled = bool(enabled)
+            if enabled and not self.listen_shuffle and self.listen_mode:
+                self._shuffle_queue_locked()
+            self.listen_shuffle = enabled
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
+
     def _apply_listen_mode_locked(self, enabled: bool) -> None:
         enabled = bool(enabled)
         if enabled == self.listen_mode:
@@ -771,6 +801,8 @@ class KaraokeStateManager:
             return
 
         self.listen_mode = enabled
+        if enabled and self.listen_shuffle:
+            self._shuffle_queue_locked()
         if enabled:
             # EQ is the room's main setting: listen mode never touches it.
             self._saved_karaoke_fx = {
@@ -805,6 +837,8 @@ class KaraokeStateManager:
                 self._apply_listen_mode_locked(listen_mode)
 
             items = [self._make_queue_item(s) for s in songs]
+            if self._shuffling():
+                random.shuffle(items)  # the first song to play is a random one too
             if replace:
                 self.queue.clear()
                 if items:
@@ -838,7 +872,7 @@ class KaraokeStateManager:
                     self.lyrics["lang"] = None
                     self.lyrics["lrc_id"] = None
                     self.lyrics["offset_ms"] = 0
-                self.queue.extend(items)
+                self._add_to_queue_locked(items)
             snap = self.snapshot()
         await self.broadcast(snap)
         return snap
