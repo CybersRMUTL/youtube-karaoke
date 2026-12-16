@@ -153,6 +153,9 @@ class KaraokeStateManager:
         self.listen_mode: bool = False
         # Listen mode plays the queue in a random order (only while listen mode is on).
         self.listen_shuffle: bool = False
+        # Listen mode keeps every song: one that played goes to the end of the queue
+        # (marked "played" this round), and none comes again before all the others played.
+        self.listen_loop: bool = False
         # video_id -> "synced" | "lrc" | "yt" | "auto" | "none": what subtitles a song has.
         self.subtitle_status: dict[str, str] = {}
         # video_id -> what is being done to get it ready (main._prep_step), for the queue.
@@ -269,6 +272,7 @@ class KaraokeStateManager:
             "picture_upgrades": get_picture_upgrades(),
             "listen_mode": self.listen_mode,
             "listen_shuffle": self.listen_shuffle,
+            "listen_loop": self.listen_loop,
             "subtitle_status": self._subtitle_status_for_room(),
             "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},
             "youtube_notice": self.youtube_notice,
@@ -354,6 +358,7 @@ class KaraokeStateManager:
         async with self._lock:
             item = self._make_queue_item(song)
             if play_now:
+                self._retire_current_locked()
                 self.current_song = item
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
@@ -372,7 +377,10 @@ class KaraokeStateManager:
 
     async def next_song(self) -> dict[str, Any]:
         async with self._lock:
+            just_played = self.current_song["video_id"] if self.current_song else None
+            self._retire_current_locked()
             if self.queue:
+                self._start_round_if_done_locked(just_played)
                 nxt = self.queue.pop(0)
                 self.current_song = nxt
                 self.playback["is_playing"] = True
@@ -398,6 +406,7 @@ class KaraokeStateManager:
             idx = next((i for i, q in enumerate(self.queue) if q["queue_id"] == queue_id), -1)
             if idx != -1:
                 item = self.queue.pop(idx)
+                self._retire_current_locked()
                 self.current_song = item
                 self.playback["is_playing"] = True
                 self.playback["position"] = 0.0
@@ -481,6 +490,7 @@ class KaraokeStateManager:
     ) -> dict[str, Any]:
         async with self._lock:
             if is_playing is True and self.current_song is None and self.queue:
+                self._start_round_if_done_locked(None)
                 nxt = self.queue.pop(0)
                 self.current_song = nxt
                 self.playback["is_playing"] = True
@@ -768,17 +778,62 @@ class KaraokeStateManager:
     def _shuffling(self) -> bool:
         return self.listen_mode and self.listen_shuffle
 
+    def _looping(self) -> bool:
+        return self.listen_mode and self.listen_loop
+
+    def _played_from(self) -> int:
+        """Where this round's played songs start (they wait at the end of the queue)."""
+        return next((i for i, q in enumerate(self.queue) if q.get("played")), len(self.queue))
+
     def _add_to_queue_locked(self, items: list[dict[str, Any]]) -> None:
-        """At the end; while listen mode shuffles, each at a random place in line (the
-        queue shows the real order, so what plays next is what Control shows next)."""
-        if not self._shuffling():
-            self.queue.extend(items)
-            return
+        """At the end of the songs still to play this round (before the ones that played
+        already); while listen mode shuffles, each at a random place among them. The
+        queue shows the real order, so what plays next is what Control shows next."""
         for item in items:
-            self.queue.insert(random.randint(0, len(self.queue)), item)
+            end = self._played_from()
+            where = random.randint(0, end) if self._shuffling() else end
+            self.queue.insert(where, item)
 
     def _shuffle_queue_locked(self) -> None:
-        random.shuffle(self.queue)
+        """Mix the songs still to play this round; those that played stay behind them."""
+        end = self._played_from()
+        waiting, played = self.queue[:end], self.queue[end:]
+        random.shuffle(waiting)
+        random.shuffle(played)
+        self.queue = waiting + played
+
+    def _retire_current_locked(self) -> None:
+        """The song leaving the stage: while listen mode loops, back to the end of the
+        queue for the next round, instead of gone."""
+        if self._looping() and self.current_song is not None:
+            self.queue.append({**self.current_song, "played": True})
+
+    def _start_round_if_done_locked(self, just_played: str | None) -> None:
+        """Every song has played this round: the next round starts (mixed again when
+        shuffling, never with the song that just played, unless it is the only one)."""
+        if not self._looping() or not self.queue or not all(q.get("played") for q in self.queue):
+            return
+        for q in self.queue:
+            q.pop("played", None)
+        if self.listen_shuffle:
+            random.shuffle(self.queue)
+            if len(self.queue) > 1 and self.queue[0]["video_id"] == just_played:
+                swap = random.randint(1, len(self.queue) - 1)
+                self.queue[0], self.queue[swap] = self.queue[swap], self.queue[0]
+
+    def _forget_rounds_locked(self) -> None:
+        for q in self.queue:
+            q.pop("played", None)
+
+    async def set_listen_loop(self, enabled: bool) -> dict[str, Any]:
+        """Off: the songs that played this round stay in line as ordinary songs."""
+        async with self._lock:
+            self.listen_loop = bool(enabled)
+            if not self.listen_loop:
+                self._forget_rounds_locked()
+            snap = self.snapshot()
+        await self.broadcast(snap)
+        return snap
 
     async def set_listen_shuffle(self, enabled: bool) -> dict[str, Any]:
         """Turning it on mixes the songs in line now; turning it off keeps that order."""
@@ -801,6 +856,8 @@ class KaraokeStateManager:
             return
 
         self.listen_mode = enabled
+        if not enabled:
+            self._forget_rounds_locked()  # karaoke: every song in line is simply waiting
         if enabled and self.listen_shuffle:
             self._shuffle_queue_locked()
         if enabled:

@@ -63,6 +63,7 @@ const btnAudioEnhance = document.getElementById("btn-audio-enhance");
 const btnToggleSubs = document.getElementById("btn-toggle-subs");
 const btnListenMode = document.getElementById("btn-listen-mode");
 const btnListenShuffle = document.getElementById("btn-listen-shuffle");
+const btnListenLoop = document.getElementById("btn-listen-loop");
 const btnSaveNpPlaylist = document.getElementById("btn-save-np-playlist");
 const vocalStrength = document.getElementById("vocal-strength");
 const btnKeyDown = document.getElementById("btn-key-down");
@@ -526,6 +527,13 @@ function renderState(st) {
     btnListenShuffle.classList.toggle("active", shuffleOn);
     btnListenShuffle.textContent = shuffleOn ? "🔀 สุ่มเพลง: เปิด" : "🔀 สุ่มเพลง: ปิด";
   }
+  if (btnListenLoop) {
+    const loopOn = Boolean(st.listen_loop);
+    btnListenLoop.hidden = !listenOn;
+    btnListenLoop.setAttribute("aria-pressed", String(loopOn));
+    btnListenLoop.classList.toggle("active", loopOn);
+    btnListenLoop.textContent = loopOn ? "🔁 วนลูป: เปิด" : "🔁 วนลูป: ปิด";
+  }
 
   if (btnSaveQueuePlaylist) {
     const hasAny = Boolean(st.current_song) || (st.queue || []).length > 0;
@@ -850,7 +858,8 @@ function renderQueue(queue) {
     ];
     queueList.appendChild(
       buildSongRow(item, {
-        titlePrefix: `${idx + 1}. `,
+        // Played this round (listen mode's loop): waits for every other song first.
+        titlePrefix: item.played ? `${idx + 1}. ↻ ` : `${idx + 1}. `,
         showRequester: true,
         draggableHandle: true,
         onToggleMode: (song) =>
@@ -980,6 +989,10 @@ btnListenMode?.addEventListener("click", async () => {
     searchMode.value = "auto";
   }
   await postJson("/api/listen-mode", { enabled: next });
+});
+
+btnListenLoop?.addEventListener("click", () => {
+  postJson("/api/listen-loop", { enabled: !Boolean(roomState?.listen_loop) });
 });
 
 btnListenShuffle?.addEventListener("click", () => {
@@ -2728,8 +2741,36 @@ function fillYoutubeNotice() {
     : "เชื่อมบัญชี YouTube (ไม่บังคับ)…";
 }
 
+const ytPill = document.getElementById("btn-yt-pill");
+
+// Always in the top bar while YouTube refuses us (the pop-up shows once per rest).
+function fillYoutubePill() {
+  const n = ytNotice;
+  const left = n?.until ? Math.round(n.until - Date.now() / 1000) : 0;
+  if (n && left > 0) {
+    const what = n.kind === "signin" ? "YouTube ขอให้ล็อกอิน" : "YouTube บล็อกชั่วคราว";
+    ytPill.textContent = `⚠️ ${what} · ${n.search_too ? "ค้นหา/" : ""}โหลดเพลงใหม่อีก ${waitText(left)}`;
+    ytPill.classList.remove("expired");
+    ytPill.hidden = false;
+  } else if (n?.expired) {
+    ytPill.textContent = "⚠️ บัญชี YouTube หมดอายุ";
+    ytPill.classList.add("expired");
+    ytPill.hidden = false;
+  } else {
+    ytPill.hidden = true;
+  }
+}
+
+ytPill.addEventListener("click", () => {
+  if (!ytNotice) return;
+  fillYoutubeNotice();
+  ytBlockResult.textContent = "";
+  if (!ytBlockDialog.open) ytBlockDialog.showModal();
+});
+
 function showYoutubeNotice(notice) {
   ytNotice = notice;
+  fillYoutubePill();
   if (!notice) {
     if (ytBlockDialog.open) ytBlockDialog.close();
     return;
@@ -2746,6 +2787,7 @@ function showYoutubeNotice(notice) {
 }
 
 setInterval(() => {
+  fillYoutubePill();
   if (ytBlockDialog.open) fillYoutubeNotice();
 }, 15000);
 

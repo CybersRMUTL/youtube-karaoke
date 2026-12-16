@@ -27,6 +27,8 @@
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-sfx">
         🎉 เอฟเฟกต์
       </button>
+      <button type="button" class="yt-pill" id="btn-yt-pill" hidden aria-live="polite"
+        title="YouTube ไม่ให้โหลดเพลงใหม่ชั่วคราว — กดเพื่อดูรายละเอียด"></button>
       <button type="button" class="update-pill" id="btn-update-pill" hidden>⬆ มีรุ่นใหม่</button>
       <button type="button" class="btn-secondary settings-trigger" id="btn-open-settings">
         ⚙ ตั้งค่า
@@ -238,6 +240,10 @@
               <button type="button" class="btn-toggle" id="btn-listen-shuffle" aria-pressed="false" hidden
                 title="สุ่มลำดับเพลงในคิว (เฉพาะโหมดฟังเพลง)">
                 🔀 สุ่มเพลง: ปิด
+              </button>
+              <button type="button" class="btn-toggle" id="btn-listen-loop" aria-pressed="false" hidden
+                title="เล่นวนทั้งคิว: เพลงที่เล่นแล้วกลับไปท้ายคิว ไม่ซ้ำจนกว่าจะเล่นครบทุกเพลง">
+                🔁 วนลูป: ปิด
               </button>
             </div>
             <div class="guide-level" id="guide-level-row" hidden>

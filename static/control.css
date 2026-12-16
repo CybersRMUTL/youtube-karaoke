@@ -2388,3 +2388,22 @@ input.switch:focus {
 .yt-dialog .warn {
   color: var(--orange-text);
 }
+
+/* YouTube is refusing us: stays in the top bar for the whole rest. */
+.yt-pill {
+  padding: 0.35rem 0.8rem;
+  border: none;
+  border-radius: 999px;
+  background: #d64541;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.yt-pill.expired {
+  background: var(--peach-text, #f59e0b);
+  color: #111;
+}
+.yt-pill[hidden] {
+  display: none;
+}
