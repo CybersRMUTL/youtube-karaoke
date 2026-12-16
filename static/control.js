@@ -465,6 +465,7 @@ function renderState(st) {
 
   subtitleStatus = st.subtitle_status || {};
   prepStatus = st.prep_status || {};
+  showYoutubeNotice(st.youtube_notice || null);
   renderQueue(st.queue || []);
   if (lastSearchData) {
     renderSearchResults(lastSearchData);
@@ -2669,3 +2670,173 @@ pickerCreateForm?.addEventListener("submit", async (e) => {
     renderPlaylists();
   }
 });
+
+
+// --- YouTube refusing us: a pop-up once per rest; the optional account -----------------
+
+const ytBlockDialog = document.getElementById("yt-block-dialog");
+const ytAccountDialog = document.getElementById("yt-account-dialog");
+const ytAccountStatus = document.getElementById("yt-account-status");
+const ytAgree = document.getElementById("yt-agree");
+const ytFile = document.getElementById("yt-cookies-file");
+const btnYtConnect = document.getElementById("btn-yt-connect");
+const btnYtForget = document.getElementById("btn-yt-forget");
+const ytAccountResult = document.getElementById("yt-account-result");
+const ytBlockResult = document.getElementById("yt-block-result");
+let ytNotice = null;
+let ytNoticeShownFor = sessionStorage.getItem("ytNoticeShownFor") || "";
+
+function ytLeftText(until) {
+  const sec = Math.max(0, Math.round(until - Date.now() / 1000));
+  return sec > 0 ? `อีกราว ${waitText(sec)}` : "กำลังจะลองใหม่";
+}
+
+function fillYoutubeNotice() {
+  const n = ytNotice;
+  if (!n) return;
+  const signin = n.kind === "signin";
+  const what = document.getElementById("yt-block-what");
+  if (n.until) {
+    what.textContent = signin
+      ? `YouTube ตอบว่า "Sign in to confirm you're not a bot" (ให้ล็อกอินเพื่อยืนยันว่าไม่ใช่บอท) ระบบพักโหลดเพลงใหม่ ${ytLeftText(n.until)}`
+      : `YouTube ตอบว่าส่งคำขอถี่เกินไป ระบบพักโหลดเพลงใหม่ ${ytLeftText(n.until)} แล้วจะลองใหม่เอง`;
+  } else {
+    what.textContent = "YouTube ยังให้โหลดเพลงตามปกติ";
+  }
+  document.getElementById("yt-block-search").textContent = n.search_too
+    ? " · การค้นหา YouTube พักด้วย (ค้นเพลงในเครื่องได้)"
+    : " · ค้นหา YouTube ได้ตามปกติ";
+  document.getElementById("yt-block-signin").hidden = !(n.until && signin);
+  document.getElementById("yt-block-busy").hidden = !(n.until && !signin);
+  document.getElementById("yt-block-expired").hidden = !n.expired;
+  document.getElementById("btn-yt-retry").hidden = !n.until;
+  document.getElementById("btn-yt-open").hidden = !(n.until && !signin);
+  document.getElementById("btn-yt-connect-from-block").textContent = n.account
+    ? "บัญชี YouTube…"
+    : "เชื่อมบัญชี YouTube (ไม่บังคับ)…";
+}
+
+function showYoutubeNotice(notice) {
+  ytNotice = notice;
+  if (!notice) {
+    if (ytBlockDialog.open) ytBlockDialog.close();
+    return;
+  }
+  fillYoutubeNotice();
+  // Once per rest (and once for expired cookies), not on every state update.
+  const key = `${notice.until || 0}:${notice.expired ? 1 : 0}`;
+  if (key !== ytNoticeShownFor && !ytBlockDialog.open && !ytAccountDialog.open) {
+    ytNoticeShownFor = key;
+    sessionStorage.setItem("ytNoticeShownFor", key);
+    ytBlockResult.textContent = "";
+    ytBlockDialog.showModal();
+  }
+}
+
+setInterval(() => {
+  if (ytBlockDialog.open) fillYoutubeNotice();
+}, 15000);
+
+document.getElementById("btn-yt-open").addEventListener("click", () => {
+  window.open("https://www.youtube.com/", "_blank", "noopener");
+});
+
+document.getElementById("btn-yt-retry").addEventListener("click", async (ev) => {
+  ev.currentTarget.disabled = true;
+  ytBlockResult.textContent = "กำลังลองใหม่…";
+  try {
+    const resp = await fetch("/api/youtube/retry-now", { method: "POST" });
+    ytBlockResult.textContent = resp.ok
+      ? "หยุดพักแล้ว ระบบจะลองโหลดเพลงในคิวทีละเพลง ถ้า YouTube ยังไม่ให้ หน้าต่างนี้จะขึ้นอีกครั้ง"
+      : "สั่งไม่สำเร็จ";
+    if (resp.ok) setTimeout(() => ytBlockDialog.open && ytBlockDialog.close(), 2500);
+  } catch {
+    ytBlockResult.textContent = "สั่งไม่สำเร็จ";
+  }
+  ev.currentTarget.disabled = false;
+});
+
+function showYtAccount(d) {
+  let text;
+  if (!d.connected) {
+    text = "ไม่ได้เชื่อม — โหลดเพลงแบบไม่ล็อกอิน (ค่าเริ่มต้น)";
+  } else if (d.expired) {
+    text = "เชื่อมไว้ แต่ cookies ใช้ไม่ได้แล้ว — เชื่อมใหม่หรือยกเลิก";
+  } else {
+    const when = d.saved_at ? new Date(d.saved_at * 1000).toLocaleString("th-TH") : "";
+    text = `เชื่อมแล้ว — ใช้ทุกครั้งที่โหลดเพลง (ไม่ใช้กับการค้นหา)${when ? ` · อัปเดต ${when}` : ""}`;
+  }
+  ytAccountStatus.textContent = text;
+  document.getElementById("yt-account-now").textContent = `สถานะ: ${text}`;
+  btnYtForget.hidden = !d.connected;
+  btnYtConnect.textContent = d.connected ? "เชื่อมใหม่ด้วยไฟล์นี้" : "เชื่อมบัญชี";
+}
+
+async function loadYtAccount() {
+  try {
+    const resp = await fetch("/api/youtube/account");
+    if (resp.ok) showYtAccount(await resp.json());
+  } catch {
+    /* shown next time */
+  }
+}
+
+function openYtAccount() {
+  ytAgree.checked = false;
+  ytFile.value = "";
+  ytAccountResult.textContent = "";
+  btnYtConnect.disabled = true;
+  loadYtAccount();
+  if (ytBlockDialog.open) ytBlockDialog.close();
+  ytAccountDialog.showModal();
+}
+
+document.getElementById("btn-yt-account").addEventListener("click", openYtAccount);
+document.getElementById("btn-yt-connect-from-block").addEventListener("click", openYtAccount);
+
+function syncYtConnect() {
+  btnYtConnect.disabled = !(ytAgree.checked && ytFile.files.length);
+}
+ytAgree.addEventListener("change", syncYtConnect);
+ytFile.addEventListener("change", syncYtConnect);
+
+btnYtConnect.addEventListener("click", async () => {
+  const file = ytFile.files[0];
+  if (!file || !ytAgree.checked) return;
+  btnYtConnect.disabled = true;
+  ytAccountResult.textContent = "กำลังตรวจไฟล์…";
+  try {
+    const resp = await fetch("/api/youtube/account", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: await file.text(),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      showYtAccount(d);
+      ytAccountResult.textContent = "✓ เชื่อมแล้ว ระบบจะลองโหลดเพลงในคิวใหม่ทันที";
+      ytFile.value = "";
+      ytAgree.checked = false;
+    } else {
+      ytAccountResult.textContent = d.detail || "เชื่อมไม่สำเร็จ";
+    }
+  } catch {
+    ytAccountResult.textContent = "เชื่อมไม่สำเร็จ";
+  }
+  syncYtConnect();
+});
+
+btnYtForget.addEventListener("click", async () => {
+  if (!confirm("ยกเลิกการเชื่อมบัญชี YouTube?\nระบบจะลบ cookies ที่เก็บไว้ และกลับไปโหลดแบบไม่ล็อกอิน")) return;
+  try {
+    const resp = await fetch("/api/youtube/account", { method: "DELETE" });
+    if (resp.ok) {
+      showYtAccount(await resp.json());
+      ytAccountResult.textContent = "ยกเลิกแล้ว";
+    }
+  } catch {
+    ytAccountResult.textContent = "ยกเลิกไม่สำเร็จ";
+  }
+});
+
+loadYtAccount();

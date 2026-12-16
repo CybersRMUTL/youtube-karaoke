@@ -153,6 +153,34 @@ def status() -> dict[str, Any]:
         }
 
 
+def notice() -> dict[str, Any] | None:
+    """What Control's pop-up says while YouTube has us resting, or None. Wall times, so
+    it only changes when a rest starts or ends (not every second)."""
+    with _state_lock:
+        st = _load()
+        now = time.time()
+        if st["rest_until"] <= now:
+            return None
+        reason = st["reason"].lower()
+        signin = "sign in" in reason or "not a bot" in reason
+        return {
+            "until": int(st["rest_until"]),
+            "kind": "signin" if signin else "busy",
+            "search_too": st["search_rest_until"] > now,
+        }
+
+
+def end_rest() -> None:
+    """The host asked to try again now (or connected an account): the rests end; the
+    next block still rests longer than the last one did."""
+    with _state_lock:
+        st = _load()
+        st["rest_until"] = 0.0
+        st["search_rest_until"] = 0.0
+        _save()
+    print("[YouTube] ลองใหม่ตอนนี้ (ผู้ควบคุมสั่ง): หยุดพัก", flush=True)
+
+
 def _rest(st: dict[str, Any], lane: str, now: float) -> float | None:
     """Start the lane's next rest; None if it is resting already (the same block reported
     twice, e.g. by a download and its subtitle check, does not stack)."""

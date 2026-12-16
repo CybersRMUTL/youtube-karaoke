@@ -154,6 +154,9 @@ class KaraokeStateManager:
         self.subtitle_status: dict[str, str] = {}
         # video_id -> what is being done to get it ready (main._prep_step), for the queue.
         self.prep_status: dict[str, dict[str, Any]] = {}
+        # YouTube is refusing us (youtube_gate.notice) and the account state, for
+        # Control's pop-up; None while YouTube lets us through.
+        self.youtube_notice: dict[str, Any] | None = None
         # video_id -> "lrc" | "none" from the quick search-result check: shown until the
         # full check (subtitle_status) has an answer, so an added song doesn't go blank.
         self.subtitle_hint: dict[str, str] = {}
@@ -264,6 +267,7 @@ class KaraokeStateManager:
             "listen_mode": self.listen_mode,
             "subtitle_status": self._subtitle_status_for_room(),
             "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},
+            "youtube_notice": self.youtube_notice,
         }
 
     def room_video_ids(self) -> list[str]:

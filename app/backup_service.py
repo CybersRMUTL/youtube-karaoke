@@ -35,9 +35,9 @@ BACKUP_DIR_NAME = "karaoke-backup"
 MANIFEST_NAME = "backup.json"
 
 # Never copied: this machine's secrets, and work in progress.
-_SKIP_DIRS = {"tls", "logs"}
+_SKIP_DIRS = {"tls", "logs", "youtube_cookies.in_use"}
 _SKIP_NAMES = {
-    "host_remember.key", "host_session.key", "host_pin",
+    "host_remember.key", "host_session.key", "host_pin", "youtube_cookies.txt",
     "host_remember.tmp", "host_session.tmp", "host_pin.tmp", "room.tmp", "settings.tmp",
 }
 _SKIP_SUFFIXES = (".part", ".tmp", ".ytdl", ".lock", ".temp")

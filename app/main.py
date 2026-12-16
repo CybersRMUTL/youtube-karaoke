@@ -51,7 +51,7 @@ from app.auth import (
 from app import backup_service
 from app import lyric_align_service
 from app.library_service import Library
-from app import app_update, youtube_gate, ytdlp_version
+from app import app_update, youtube_account, youtube_gate, ytdlp_version
 from app import youtube_service as yt_settings
 from app.lyrics_service import search_lrclib
 from app.netinfo import primary_ip
@@ -95,6 +95,7 @@ ROOM_PATH = yt_settings.CACHE_DIR / "room.json"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    youtube_account.clean_leftovers()
     # The AI worker always processes the song on stage first.
     set_priority_provider(state.current_playhead)
     set_alignment_requester(_request_lyric_alignment)
@@ -406,6 +407,47 @@ async def api_auth_remember(payload: RememberPayload, response: Response) -> dic
     else:
         response.delete_cookie(key=REMEMBER_COOKIE_NAME, path="/")
     return {"remembered": payload.remember, "pin_fixed": is_pin_fixed()}
+
+
+@app.get("/api/youtube/account", dependencies=[Depends(require_host)])
+async def api_youtube_account() -> dict[str, Any]:
+    """Whether a YouTube account is connected (never the cookies themselves)."""
+    return youtube_account.status()
+
+
+@app.post("/api/youtube/account", dependencies=[Depends(require_host)])
+async def api_youtube_account_connect(request: Request) -> dict[str, Any]:
+    """The host's cookies.txt (exported from a signed-in YouTube tab) as the body."""
+    body = await request.body()
+    if len(body) > 1024 * 1024:
+        raise HTTPException(status_code=413, detail="ไฟล์ใหญ่เกินไป (cookies.txt ปกติไม่ถึง 1 MB)")
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="ไฟล์นี้ไม่ใช่ cookies.txt") from exc
+    try:
+        await asyncio.to_thread(youtube_account.save, text)
+    except youtube_account.CookiesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    youtube_gate.end_rest()  # YouTube sees a signed-in viewer now: try at once
+    await _update_room_prep()
+    return youtube_account.status()
+
+
+@app.delete("/api/youtube/account", dependencies=[Depends(require_host)])
+async def api_youtube_account_forget() -> dict[str, Any]:
+    await asyncio.to_thread(youtube_account.forget)
+    await _update_room_prep()
+    return youtube_account.status()
+
+
+@app.post("/api/youtube/retry-now", dependencies=[Depends(require_host)])
+async def api_youtube_retry_now() -> dict[str, Any]:
+    """End YouTube's rest and try the songs in line again at once (one request at a
+    time, as always; a new refusal rests again, longer)."""
+    youtube_gate.end_rest()
+    await _update_room_prep()
+    return {"ok": True}
 
 
 @app.post("/api/auth/pin", dependencies=[Depends(require_host)])
@@ -958,10 +1000,20 @@ def _sharpen_upcoming() -> None:
             )
 
 
+def _youtube_notice() -> dict[str, Any] | None:
+    notice = youtube_gate.notice()
+    account = youtube_account.status()
+    if notice is None and not account.get("expired"):
+        return None
+    return {**(notice or {}), "account": account.get("connected", False), "expired": account.get("expired", False)}
+
+
 async def _update_room_prep() -> None:
     prep = _room_prep()
-    if prep != state.prep_status:
+    notice = _youtube_notice()
+    if prep != state.prep_status or notice != state.youtube_notice:
         state.prep_status = prep
+        state.youtube_notice = notice
         await state.broadcast()
 
 

@@ -574,6 +574,13 @@
               </div>
               <button type="button" class="btn-secondary set-control" id="btn-change-pin">เปลี่ยน PIN</button>
             </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span>บัญชี YouTube <span class="opt-tag">ไม่บังคับ</span></span>
+                <span class="setting-sub" id="yt-account-status" role="status" aria-live="polite">ไม่ได้เชื่อม — โหลดเพลงแบบไม่ล็อกอิน (ค่าเริ่มต้น)</span>
+              </div>
+              <button type="button" class="btn-secondary set-control" id="btn-yt-account">จัดการ…</button>
+            </div>
             <div class="setting-row app-update-row" id="app-update-row" hidden>
               <div class="setting-info">
                 <span>โปรแกรมคาราโอเกะ</span>
@@ -750,6 +757,66 @@
         </select>
       </div>
       <ul class="picker-list" id="cache-list"></ul>
+    </div>
+  </dialog>
+
+  <dialog id="yt-block-dialog" class="settings-dialog yt-dialog" closedby="any" aria-labelledby="yt-block-title">
+    <div class="dialog-header">
+      <h2 id="yt-block-title">⚠️ YouTube ไม่ให้โหลดเพลงชั่วคราว</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่าง">✕ ปิด</button>
+      </form>
+    </div>
+    <div class="yt-dialog-body">
+      <p id="yt-block-what"></p>
+      <p class="yt-ok">✓ เพลงที่มีในเครื่องแล้ว เล่นได้ตามปกติ<span id="yt-block-search"></span></p>
+      <div id="yt-block-signin" hidden>
+        <p>ข้อความนี้ไม่มีปุ่มหรือรูปให้คลิกยืนยัน: YouTube ต้องการผู้ใช้ที่ล็อกอิน ทางแก้มีสองทาง</p>
+        <ol>
+          <li><strong>เปลี่ยนอินเทอร์เน็ต</strong> (ปลอดภัยที่สุด): ต่อเครื่องนี้กับฮอตสปอตมือถือ หรือรีสตาร์ทเราเตอร์ แล้วกด "ลองอีกครั้งตอนนี้"</li>
+          <li><strong>เชื่อมบัญชี YouTube</strong> (ไม่บังคับ มีความเสี่ยงต่อบัญชี): ใช้บัญชีสำรองเท่านั้น</li>
+        </ol>
+      </div>
+      <div id="yt-block-busy" hidden>
+        <p>ระบบจะลองใหม่เองเมื่อหมดเวลาพัก ถ้าอยากลองเลย เปิด YouTube ในเบราว์เซอร์ก่อน ถ้ามีหน้า "ยืนยันว่าไม่ใช่โปรแกรมอัตโนมัติ" ขึ้นมา ให้ยืนยันเอง แล้วกด "ลองอีกครั้งตอนนี้"</p>
+      </div>
+      <p class="setting-sub warn" id="yt-block-expired" hidden>cookies ของบัญชี YouTube ที่เชื่อมไว้ใช้ไม่ได้แล้ว (หมดอายุหรือออกจากระบบ): เชื่อมใหม่ หรือยกเลิกการเชื่อม</p>
+      <p class="setting-sub" id="yt-block-result" role="status" aria-live="polite"></p>
+      <div class="yt-actions">
+        <button type="button" class="btn-primary" id="btn-yt-retry">ลองอีกครั้งตอนนี้</button>
+        <button type="button" class="btn-secondary" id="btn-yt-open">เปิด YouTube</button>
+        <button type="button" class="btn-secondary" id="btn-yt-connect-from-block">เชื่อมบัญชี YouTube…</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="yt-account-dialog" class="settings-dialog yt-dialog" closedby="any" aria-labelledby="yt-account-title">
+    <div class="dialog-header">
+      <h2 id="yt-account-title">บัญชี YouTube (ไม่บังคับ)</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่าง">✕ ปิด</button>
+      </form>
+    </div>
+    <div class="yt-dialog-body">
+      <p class="setting-sub" id="yt-account-now" role="status" aria-live="polite"></p>
+      <div class="yt-risk">
+        <strong>ความเสี่ยง:</strong> คู่มือของ yt-dlp เตือนว่าบัญชีที่ใช้โหลดแบบนี้<strong>อาจถูก YouTube ระงับชั่วคราวหรือถาวร</strong>
+        ห้ามใช้บัญชีหลัก (Gmail, รูปภาพ, Drive จะเสียไปด้วย) ให้สร้างบัญชี Google ใหม่ไว้ใช้กับคาราโอเกะเท่านั้น
+        ถ้าไม่เชื่อม ระบบทำงานเหมือนเดิมทุกอย่าง
+      </div>
+      <ol class="yt-steps">
+        <li>เปิดหน้าต่างส่วนตัว (Private / Incognito) แล้วล็อกอิน youtube.com ด้วย<strong>บัญชีสำรอง</strong></li>
+        <li>ส่งออก cookies ของ youtube.com เป็นไฟล์ <code>cookies.txt</code> ด้วยส่วนขยายเบราว์เซอร์ที่ส่งออก cookies แบบ Netscape (ตามคู่มือ yt-dlp)</li>
+        <li>ปิดหน้าต่างส่วนตัวนั้นทันที (ไม่ต้องออกจากระบบ) แล้วเลือกไฟล์ด้านล่าง</li>
+      </ol>
+      <label class="yt-agree"><input type="checkbox" id="yt-agree"> ฉันเข้าใจความเสี่ยง และไฟล์นี้มาจากบัญชีสำรอง ไม่ใช่บัญชีหลัก</label>
+      <label class="visually-hidden" for="yt-cookies-file">ไฟล์ cookies.txt</label>
+      <input type="file" id="yt-cookies-file" accept=".txt,text/plain">
+      <p class="setting-sub" id="yt-account-result" role="status" aria-live="polite"></p>
+      <div class="yt-actions">
+        <button type="button" class="btn-primary" id="btn-yt-connect" disabled>เชื่อมบัญชี</button>
+        <button type="button" class="btn-secondary danger-text" id="btn-yt-forget" hidden>ยกเลิกการเชื่อมบัญชี</button>
+      </div>
     </div>
   </dialog>
 

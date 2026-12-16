@@ -20,6 +20,7 @@ import httpx
 import yt_dlp
 from yt_dlp.utils.networking import std_headers as _ytdlp_headers
 
+from app import youtube_account
 from app import youtube_gate as gate
 from app.youtube_gate import YouTubeResting
 
@@ -392,6 +393,8 @@ class _YtDlpLog:
 
     def _show(self, level: str, msg: str) -> None:
         text = str(msg).replace("ERROR: ", "").replace("WARNING: ", "").strip()
+        if "cookies are no longer valid" in text.lower():
+            youtube_account.mark_invalid()
         if gate.looks_blocked(text):
             gate.note_blocked(text, self.lane)
         now = time.monotonic()
@@ -453,6 +456,20 @@ def _base_ydl_opts() -> dict[str, Any]:
     return opts
 
 
+class _AccountRun:
+    """One yt-dlp run of the video lane, as the connected YouTube account if there is one
+    (yt-dlp reads and renews the cookies in a private copy). Searches never use it: they
+    work without, and the account is asked for as little as possible."""
+
+    def __enter__(self) -> dict[str, Any]:
+        self.copy = youtube_account.borrow()
+        return {"cookiefile": str(self.copy)} if self.copy else {}
+
+    def __exit__(self, *exc: object) -> None:
+        if self.copy:
+            youtube_account.give_back(self.copy)
+
+
 def _browser_headers() -> dict[str, str]:
     """Headers for the few requests made without yt-dlp (subtitle files, oEmbed): the
     same browser yt-dlp says it is, not "python-httpx"."""
@@ -466,7 +483,7 @@ def _extract_info_sync(video_id: str) -> dict[str, Any]:
         "ignore_no_formats_error": True,
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    with _AccountRun() as account, yt_dlp.YoutubeDL({**ydl_opts, **account}) as ydl:
         info = ydl.extract_info(url, download=False)
     if not info:
         raise RuntimeError(f"Could not extract info for {video_id}")
@@ -835,7 +852,7 @@ def _upgrade_picture_sync(video_id: str, can_replace: Callable[[str], bool]) -> 
             "outtmpl": tpl,
             "overwrites": True,
         }
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _AccountRun() as account, yt_dlp.YoutubeDL({**opts, **account}) as ydl:
             ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
         pictures = [p for p in CACHE_DIR.glob(f"{video_id}.up.*") if not p.name.endswith(".part")]
         if not pictures:
@@ -897,7 +914,7 @@ def _download_media_sync(video_id: str, dest_path: Path) -> None:
         "overwrites": True,
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    with _AccountRun() as account, yt_dlp.YoutubeDL({**ydl_opts, **account}) as ydl:
         info = ydl.extract_info(url, download=True)
     # The download already read the song's details: keep them, so the lyrics don't ask
     # YouTube a second time for the same song.
