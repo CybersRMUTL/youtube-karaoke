@@ -168,7 +168,8 @@ def test_the_ai_worker_never_downloads_a_song_itself(monkeypatch, tmp_path):
     assert ai._pick_job() == "downloaded1"
 
 
-def test_lyrics_for_the_song_on_stage_still_ask_during_a_rest(monkeypatch, tmp_path):
+def test_lyrics_never_ask_youtube_during_a_rest_not_even_on_stage(monkeypatch, tmp_path):
+    """Hybrid lyrics: while YouTube blocks us they come from elsewhere (LRCLIB)."""
     monkeypatch.setattr(ys, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(ys, "_sub_cache", {})
     monkeypatch.setattr(ys, "_info_cache", {})
@@ -184,8 +185,8 @@ def test_lyrics_for_the_song_on_stage_still_ask_during_a_rest(monkeypatch, tmp_p
     try:
         asyncio.run(ys.get_subtitles("onstage0001", urgent=True))
     except Exception:
-        pass  # whatever the lyrics come to: YouTube was asked for the details
-    assert asked == ["onstage0001"]
+        pass  # whatever the lyrics come to: YouTube was not asked
+    assert asked == []
 
 
 def test_a_video_block_leaves_search_working():

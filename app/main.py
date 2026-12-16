@@ -59,6 +59,7 @@ from app.playlist_service import PlaylistService
 from app.state_manager import KaraokeStateManager
 from app.youtube_service import (
     VIDEO_HEIGHTS,
+    set_song_hint_provider,
     clear_bad_subtitles,
     mark_subtitles_bad,
     cached_video_height,
@@ -96,6 +97,7 @@ ROOM_PATH = yt_settings.CACHE_DIR / "room.json"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     youtube_account.clean_leftovers()
+    set_song_hint_provider(_song_hint)
     # The AI worker always processes the song on stage first.
     set_priority_provider(state.current_playhead)
     set_alignment_requester(_request_lyric_alignment)
@@ -1032,6 +1034,14 @@ def _sharpen_upcoming() -> None:
                 vid,
                 lambda v: not (state.current_song and state.current_song["video_id"] == v),
             )
+
+
+def _song_hint(video_id: str) -> dict[str, Any] | None:
+    """A song's title, channel and length from the room or the library (no YouTube)."""
+    for song in [state.current_song, *state.queue]:
+        if song and song.get("video_id") == video_id:
+            return song
+    return library.get(video_id)
 
 
 def _youtube_notice() -> dict[str, Any] | None:

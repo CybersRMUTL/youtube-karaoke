@@ -2057,7 +2057,9 @@ async def get_subtitles(
         return saved
 
     _subtitles_refused.set(False)
-    _urgent.set(urgent)
+    # While YouTube blocks us, lyrics never ask it (not even for the song on stage):
+    # they come from elsewhere (_fetch_subtitles_uncached), the video still plays.
+    _urgent.set(urgent and not gate.is_resting())
     try:
         result = await _fetch_subtitles_uncached(video_id, lang=lang, lrc_id=lrc_id)
     except YouTubeResting:
@@ -2089,15 +2091,55 @@ def _limited_subtitles(video_id: str) -> dict[str, Any]:
     }
 
 
+# What the room knows about a song without asking YouTube (main sets it: the queue and
+# the library), so lyrics can be looked for while YouTube is blocking us.
+_song_hint: Callable[[str], dict[str, Any] | None] = lambda _vid: None
+
+
+def set_song_hint_provider(provider: Callable[[str], dict[str, Any] | None]) -> None:
+    global _song_hint
+    _song_hint = provider
+
+
+def _info_without_youtube(video_id: str, limited: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The song's title, channel and length from the room (or what a limited reply did
+    say), with no subtitle tracks: enough to look for its lyrics on LRCLIB."""
+    hint = _song_hint(video_id) or {}
+    limited = limited or {}
+    title = hint.get("title") or limited.get("title") or ""
+    if not title:
+        return None
+    return {
+        "id": video_id,
+        "title": title,
+        "channel": hint.get("channel") or limited.get("channel") or limited.get("uploader") or "",
+        "duration": int(hint.get("duration") or limited.get("duration") or 0),
+        "_without_youtube": True,
+    }
+
+
 async def _fetch_subtitles_uncached(
     video_id: str,
     lang: str | None = None,
     lrc_id: int | None = None,
 ) -> dict[str, Any]:
-    info = await get_video_info(video_id, saved_ok=True)
-    if info.get("_limited") and lrc_id is None:
-        # Not "no lyrics": nothing can be decided from this reply. Asked again later.
-        return _limited_subtitles(video_id)
+    # Hybrid: YouTube's details and subtitle tracks when YouTube lets us; while it blocks
+    # us, the lyrics are looked for elsewhere at once (LRCLIB, timed by listening to the
+    # singer) instead of waiting, and nothing more is asked of YouTube.
+    try:
+        info = await get_video_info(video_id, saved_ok=True)
+    except YouTubeResting:
+        info = {"_limited": True}
+    if info.get("_limited"):
+        offline = _info_without_youtube(video_id, info)
+        if offline is None:
+            if lrc_id is None:
+                # Not "no lyrics": nothing can be decided without a title. Asked again later.
+                return _limited_subtitles(video_id)
+        else:
+            _subtitles_refused.set(True)  # nothing found now is not "no lyrics": ask later
+            print(f"[Subtitles] {video_id}: YouTube is blocking us: lyrics from LRCLIB, without YouTube", flush=True)
+            info = offline
     available = get_available_subtitle_tracks(info)
     bad = set(bad_subtitle_sources(video_id))  # sources the host marked as wrong for this song
     yt_duration = int(info.get("duration") or 0)
