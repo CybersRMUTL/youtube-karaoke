@@ -14,8 +14,10 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -395,12 +397,23 @@ def _preload_cuda_libraries() -> None:
         print(f"[AI Vocal] could not load the CUDA libraries for onnxruntime: {exc}")
 
 
+class _ProviderActiveAfterAll(logging.Filter):
+    """audio-separator compares the provider we ask for, a (name, options) pair such as
+    ("CoreMLExecutionProvider", {...}), against the names the session uses, so it warns
+    "could not activate requested provider" even when that provider is running. Drop the
+    warning only in that case; a provider that really failed still shows."""
+
+    _PATTERN = re.compile(r"could not activate requested provider \('(\w+)'.*session is using \[(.*?)\]", re.S)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        m = self._PATTERN.search(record.getMessage())
+        return not (m and f"'{m.group(1)}'" in m.group(2))
+
+
 def _get_separator(slot: int = 0):
     with _separator_lock:
         if slot in _separators:
             return _separators[slot]
-        import logging
-
         from audio_separator.separator import Separator
 
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -418,6 +431,8 @@ def _get_separator(slot: int = 0):
                 "enable_denoise": False,
             },
         )
+        if not any(isinstance(f, _ProviderActiveAfterAll) for f in sep.logger.filters):
+            sep.logger.addFilter(_ProviderActiveAfterAll())
         providers = _onnx_providers()
         if providers:
             sep.onnx_execution_provider = providers
