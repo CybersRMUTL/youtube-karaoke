@@ -1,6 +1,35 @@
 import { enableQueueDragSort } from "/static/drag-sort.js";
 import { handleServerHello } from "/static/update-banner.js";
 
+// A server started anew (by hand, or after a crash) has a new PIN, so this page's login is
+// gone. The queue still shows (anyone may watch the room), but every button would be
+// refused without a word: go to the login page instead.
+let goingToLogin = false;
+function goToLogin() {
+  if (goingToLogin) return;
+  goingToLogin = true;
+  location.reload(); // /control serves the PIN page to a browser that is not logged in
+}
+const plainFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const resp = await plainFetch(...args);
+  if (resp.status === 401) {
+    const url = new URL(resp.url || String(args[0]), location.href);
+    if (url.origin === location.origin && url.pathname.startsWith("/api/")) goToLogin();
+  }
+  return resp;
+};
+
+// After the connection comes back (the server restarted), ask whether we are still in.
+async function checkStillLoggedIn() {
+  try {
+    await fetch("/api/auth/remember", { cache: "no-store" }); // 401 → goToLogin
+  } catch {
+    /* server still starting: the next reconnect asks again */
+  }
+}
+let wsWasOpen = false;
+
 const connBadge = document.getElementById("conn-badge");
 const searchForm = document.getElementById("search-form");
 const searchInput = document.getElementById("search-input");
@@ -1403,6 +1432,8 @@ function connectWebSocket() {
   ws.onopen = () => {
     connBadge.textContent = "เชื่อมต่อแล้ว";
     connBadge.classList.add("connected");
+    if (wsWasOpen) checkStillLoggedIn();
+    wsWasOpen = true;
   };
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
