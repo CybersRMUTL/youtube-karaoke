@@ -17,6 +17,7 @@ from fastapi import WebSocket
 from app.youtube_service import (
     get_foreign_lyrics_mode,
     get_picture_upgrades,
+    get_picture_sharpen,
     get_video_height,
     read_settings,
     save_setting,
@@ -275,6 +276,7 @@ class KaraokeStateManager:
             "foreign_lyrics": get_foreign_lyrics_mode(),
             "video_height": get_video_height(),
             "picture_upgrades": get_picture_upgrades(),
+            "picture_sharpen": get_picture_sharpen(),
             "listen_mode": self.listen_mode,
             "listen_shuffle": self.listen_shuffle,
             "listen_loop": self.listen_loop,

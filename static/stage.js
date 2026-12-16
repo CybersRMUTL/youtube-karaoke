@@ -1,5 +1,6 @@
 import { handleServerHello } from "/static/update-banner.js";
 import { isCrowdEffect, render as renderCrowd, toWav, CROWD_EFFECTS } from "/static/crowd-sfx.js";
+import { createUpscaler } from "/static/stage-upscale.js";
 const videoEl = document.getElementById("stage-video");
 const idleScreen = document.getElementById("idle-screen");
 const joinUrlText = document.getElementById("join-url-text");
@@ -11,6 +12,9 @@ const cornerQr = document.getElementById("corner-qr");
 const idleQrFrame = document.getElementById("idle-qr-frame");
 const btnFullscreen = document.getElementById("btn-fullscreen");
 const stageRoot = document.getElementById("stage-root");
+// Coarse videos (360p, 480p) drawn sharper by the GPU, if the host leaves it on
+const upscaler = createUpscaler(videoEl, stageRoot);
+window.stageUpscale = upscaler;
 
 const nowPlayingPill = document.getElementById("now-playing-pill");
 const hudSongTitle = document.getElementById("hud-song-title");
@@ -1366,6 +1370,7 @@ async function applyState(st) {
   if (st.audio_fx) {
     applyAudioFx(st.audio_fx, true);
   }
+  if (typeof st.picture_sharpen === "boolean") upscaler.setEnabled(st.picture_sharpen);
 }
 
 // Lyrics run a little ahead of the voice, on every line: the eye needs the cue as the

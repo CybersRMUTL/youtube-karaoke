@@ -683,6 +683,21 @@ def set_picture_upgrades(enabled: bool) -> None:
     _save_setting("picture_upgrades", _picture_upgrades)
 
 
+# Coarse videos (360p, 480p) are upscaled and sharpened live by the Stage's GPU: no
+# download, so on unless the host turns it off.
+_picture_sharpen = _read_settings().get("picture_sharpen", True) is not False
+
+
+def get_picture_sharpen() -> bool:
+    return _picture_sharpen
+
+
+def set_picture_sharpen(enabled: bool) -> None:
+    global _picture_sharpen
+    _picture_sharpen = bool(enabled)
+    _save_setting("picture_sharpen", _picture_sharpen)
+
+
 def _video_only_format(h: int) -> str:
     """The picture stream: H.264 up to 1080p (every browser decodes it, mostly in
     hardware); above 1080p YouTube has only VP9 and AV1, and VP9 first, which more

@@ -69,6 +69,8 @@ from app.youtube_service import (
     set_video_height,
     set_picture_upgrades,
     get_picture_upgrades,
+    set_picture_sharpen,
+    get_picture_sharpen,
     upgrade_picture,
     wants_sharper_picture,
     downloads_backing_off,
@@ -216,6 +218,7 @@ class ForeignLyricsPayload(BaseModel):
 class VideoQualityPayload(BaseModel):
     height: int | None = None
     upgrades: bool | None = None  # sharper picture for songs already downloaded lower
+    sharpen: bool | None = None  # coarse videos upscaled live on the Stage
 
 
 class ListenModePayload(BaseModel):
@@ -1552,6 +1555,8 @@ async def api_video_quality(payload: VideoQualityPayload) -> dict[str, Any]:
             set_video_height(payload.height)
     if payload.upgrades is not None and payload.upgrades != get_picture_upgrades():
         set_picture_upgrades(payload.upgrades)
+    if payload.sharpen is not None and payload.sharpen != get_picture_sharpen():
+        set_picture_sharpen(payload.sharpen)
     snap = state.snapshot()
     await state.broadcast(snap)
     return snap

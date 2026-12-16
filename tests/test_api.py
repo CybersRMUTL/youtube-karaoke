@@ -1151,6 +1151,21 @@ def test_host_turns_off_sharper_pictures_for_songs_already_downloaded(tmp_path, 
     assert host.post("/api/video-quality", json={"upgrades": True}).json()["picture_upgrades"] is True
 
 
+def test_host_turns_live_upscaling_of_coarse_videos_off_and_on(tmp_path, monkeypatch):
+    from app import youtube_service as ys
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ys, "_picture_sharpen", True)
+    assert TestClient(app).post("/api/video-quality", json={"sharpen": False}).status_code in (401, 403)
+    host = TestClient(app)
+    _login_host(host)
+    assert host.get("/api/state").json()["picture_sharpen"] is True  # on unless turned off
+    snap = host.post("/api/video-quality", json={"sharpen": False}).json()
+    assert snap["picture_sharpen"] is False
+    assert json.loads((tmp_path / "settings.json").read_text())["picture_sharpen"] is False
+    assert host.post("/api/video-quality", json={"sharpen": True}).json()["picture_sharpen"] is True
+
+
 def test_lyric_lead_out_of_range_is_refused():
     _reset_state()
     host_client = TestClient(app)

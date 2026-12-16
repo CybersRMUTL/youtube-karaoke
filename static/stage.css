@@ -50,6 +50,19 @@ body {
   background: #000;
 }
 
+/* The upscaled picture of a coarse video, laid over the video itself */
+.stage-upscale {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.stage-upscale[hidden] {
+  display: none;
+}
+
 /* Idle Screen */
 .idle-screen {
   position: absolute;
