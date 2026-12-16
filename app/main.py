@@ -902,8 +902,8 @@ def _prep_step(song: dict[str, Any], position: int) -> dict[str, Any]:
             return {"step": "listen"}
     if vid not in state.subtitle_status:
         rest = youtube_gate.resting_for()
-        if rest > 0:  # the lyrics check waits for YouTube's rest to end: say so
-            return {"step": "retry", "wait": int(rest)}
+        if rest > 0:  # downloaded and playable; only its lyrics may wait for YouTube
+            return {"step": "lyrics", "wait": int(rest)}
         return {"step": "lyrics"}
     return {"step": "ready"}
 
@@ -1056,9 +1056,10 @@ async def _keep_room_ready() -> None:
             if v not in state.subtitle_status
             # After its download: the download keeps the song's details (no second
             # request for them), and a subtitle file is never asked for while the video
-            # is still coming down. Nothing while YouTube has us resting.
+            # is still coming down. During a rest the check still runs: lyrics kept on
+            # this machine need nothing from YouTube, and one that does is answered
+            # "ask later" by the gate without a request.
             and is_media_cached(v)
-            and not youtube_gate.is_resting()
             and time.monotonic() >= limited_until.get(v, 0.0)
         ]
         if not todo:

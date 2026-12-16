@@ -752,7 +752,9 @@ function prepLine(song) {
     text.textContent = "กำลังฟังเสียงร้องเพื่อจับเวลาซับ…";
   } else if (p.step === "lyrics") {
     step = 3;
-    text.textContent = "กำลังหาและตรวจเนื้อเพลง…";
+    text.textContent = p.wait
+      ? `เล่นได้แล้ว · เนื้อเพลงรอ YouTube อีก ${waitText(p.wait)}`
+      : "กำลังหาและตรวจเนื้อเพลง…";
   } else {
     cls = "done";
     const sub = song.is_karaoke ? "" : SUB_READY_TEXT[subtitleStatus[song.video_id]];

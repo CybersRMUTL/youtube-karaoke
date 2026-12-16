@@ -213,3 +213,15 @@ def test_search_endpoint_says_why_while_search_rests():
     gate.note_blocked("HTTP Error 429", "search")
     res = TestClient(app).get("/api/search", params={"q": "เพลงที่ไม่มีในเครื่องแน่นอน zzqx"})
     assert res.status_code == 503 and "พัก" in res.json()["detail"]
+
+
+def test_a_downloaded_song_is_not_shown_as_blocked_during_a_rest(monkeypatch):
+    """Its video is here: only its lyrics may wait, and the row says it can be played."""
+    from app import main
+
+    monkeypatch.setattr(main, "download_state", lambda vid: None)
+    monkeypatch.setattr(main, "is_ai_available", lambda: False)
+    monkeypatch.setattr(main.state, "subtitle_status", {})
+    gate.note_blocked("HTTP Error 429")
+    step = main._prep_step({"video_id": "abcdefghijk", "is_karaoke": False}, 0)
+    assert step["step"] == "lyrics" and step["wait"] > 0
