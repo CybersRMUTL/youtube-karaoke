@@ -2419,3 +2419,29 @@ input.switch:focus {
 .yt-steps .yt-actions {
   margin-top: 0.45rem;
 }
+
+/* The Stage: full screen, and its volume, on the main page. */
+.stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.stage-bar input[type="range"] {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+.stage-bar output {
+  min-width: 3.2em;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.stage-screens {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+#btn-stage-mute[aria-pressed="true"] {
+  background: #d64541;
+  color: #fff;
+}

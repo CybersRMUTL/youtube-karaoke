@@ -102,6 +102,8 @@ class KaraokeStateManager:
         self._clients: set[WebSocket] = set()
         self._stages: list[WebSocket] = []
         self._master_stage: WebSocket | None = None
+        # Which Stage screens are full screen now (each one says so itself).
+        self._stage_fullscreen: dict[WebSocket, bool] = {}
         self._position_updated_at: float = time.monotonic()
         self.current_song: dict[str, Any] | None = None
         self.queue: list[dict[str, Any]] = []
@@ -273,6 +275,7 @@ class KaraokeStateManager:
             "listen_mode": self.listen_mode,
             "listen_shuffle": self.listen_shuffle,
             "listen_loop": self.listen_loop,
+            "stage_screens": self._stage_screens(),
             "subtitle_status": self._subtitle_status_for_room(),
             "prep_status": {v: p for v, p in self.prep_status.items() if v in set(self.room_video_ids())},
             "youtube_notice": self.youtube_notice,
@@ -297,6 +300,17 @@ class KaraokeStateManager:
         self._clients.add(ws)
         await ws.send_json(self.snapshot())
 
+    def _stage_screens(self) -> dict[str, int]:
+        live = [ws for ws in self._stages if ws in self._clients]
+        return {"count": len(live), "fullscreen": sum(1 for ws in live if self._stage_fullscreen.get(ws))}
+
+    async def set_stage_fullscreen(self, ws: WebSocket, fullscreen: bool) -> None:
+        """A Stage screen went in or out of full screen: Control shows it."""
+        if ws not in self._stages or self._stage_fullscreen.get(ws) == bool(fullscreen):
+            return
+        self._stage_fullscreen[ws] = bool(fullscreen)
+        await self.broadcast()
+
     async def register_stage(self, ws: WebSocket) -> bool:
         """Register a Stage screen and elect a single Master Clock Stage."""
         if ws not in self._stages:
@@ -305,10 +319,12 @@ class KaraokeStateManager:
             self._master_stage = ws
         is_master = self._master_stage is ws
         await ws.send_json({"type": "stage_role", "is_master": is_master})
+        await self.broadcast()  # Control shows how many Stage screens there are
         return is_master
 
     async def disconnect_async(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
+        self._stage_fullscreen.pop(ws, None)
         if ws in self._stages:
             self._stages.remove(ws)
         if self._master_stage is ws:
@@ -321,6 +337,7 @@ class KaraokeStateManager:
 
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
+        self._stage_fullscreen.pop(ws, None)
         if ws in self._stages:
             self._stages.remove(ws)
         if self._master_stage is ws:

@@ -253,6 +253,16 @@
             </div>
           </div>
 
+          <div class="stage-bar" role="group" aria-label="จอเวที">
+            <button type="button" class="btn-secondary" id="btn-stage-fullscreen"
+              title="ให้จอเวทีทุกเครื่องเต็มจอ (ถ้าเบราว์เซอร์ไม่ยอม จอเวทีจะขึ้นให้แตะหนึ่งครั้ง)">⛶ เวทีเต็มจอ</button>
+            <button type="button" class="icon-btn btn-secondary" id="btn-stage-mute" aria-pressed="false" aria-label="ปิดเสียงหน้าเวที">🔊</button>
+            <label class="visually-hidden" for="volume-slider">ระดับเสียงหน้าเวที</label>
+            <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1">
+            <output id="volume-out" for="volume-slider">100%</output>
+            <span class="stage-screens" id="stage-screens" role="status" aria-live="polite"></span>
+          </div>
+
           <div class="key-bar" role="group" aria-label="ปรับคีย์เพลง">
             <span class="key-bar-label">คีย์:</span>
             <div class="key-presets">
@@ -312,12 +322,6 @@
         <section class="set-group" aria-labelledby="set-sound-title">
           <h3 id="set-sound-title">เสียง</h3>
           <div class="set-card">
-            <div class="setting-row">
-              <div class="setting-info">
-                <label for="volume-slider">ระดับเสียงหน้าเวที</label>
-              </div>
-              <input type="range" id="volume-slider" class="set-control" min="0" max="1" step="0.05" value="1">
-            </div>
             <div class="setting-row">
               <div class="setting-info">
                 <label for="vocal-strength">ความแรงการตัดเสียงร้อง</label>

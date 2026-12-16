@@ -1769,6 +1769,7 @@ function connectWebSocket() {
   ws = new WebSocket(`${proto}//${location.host}/ws`);
   ws.onopen = () => {
     ws.send(JSON.stringify({ type: "register_stage" }));
+    reportScreen();
   };
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
@@ -1782,6 +1783,8 @@ function connectWebSocket() {
       applyState(data);
     } else if (data.type === "progress") {
       syncFollowerToProgress(data);
+    } else if (data.type === "stage_fullscreen") {
+      fullscreenFromControl(Boolean(data.enter));
     } else if (data.type === "sfx") {
       handleSfxEvent(data);
     } else if (data.type === "reaction") {
@@ -1843,6 +1846,56 @@ btnToggleQr.addEventListener("click", () => {
 });
 
 btnFullscreen.addEventListener("click", toggleFullscreen);
+
+// --- Full screen from Control -------------------------------------------------------
+// A page may go full screen only after a tap on its own screen: when Control asks, try,
+// and if the browser says no, ask for one tap anywhere. Leaving needs no tap.
+const fsAsk = document.getElementById("fs-ask");
+
+function reportScreen() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "stage_screen", fullscreen: Boolean(document.fullscreenElement) }));
+  }
+}
+
+function enterFullscreenNow() {
+  fsAsk.hidden = true;
+  // The same tap also turns the Stage's sound on, if that is still waiting for one.
+  const unlock = document.getElementById("unlock-overlay");
+  if (unlock && !unlock.hidden && getComputedStyle(unlock).display !== "none") btnUnlockAudio.click();
+  if (document.fullscreenElement) return;
+  document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+function fullscreenFromControl(enter) {
+  if (!enter) {
+    fsAsk.hidden = true;
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    return;
+  }
+  if (document.fullscreenElement) return;
+  const tried = document.documentElement.requestFullscreen?.();
+  if (!tried) {
+    fsAsk.hidden = false;
+    return;
+  }
+  tried.catch(() => {
+    fsAsk.hidden = false; // no tap here yet: ask for one
+  });
+}
+
+fsAsk.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  enterFullscreenNow();
+});
+fsAsk.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" || ev.key === " ") enterFullscreenNow();
+});
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) fsAsk.hidden = true;
+  reportScreen();
+});
 
 // Operator buttons appear while the mouse moves, and hide 3 s after it stops.
 let pointerTimer = null;

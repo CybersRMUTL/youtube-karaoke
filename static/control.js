@@ -382,6 +382,7 @@ function renderState(st) {
   renderProgress(pb.position || 0, pb.duration || 0, Boolean(pb.is_playing));
   if (typeof pb.volume === "number") {
     volumeSlider.value = String(pb.volume);
+    showVolume(pb.volume);
   }
 
   const fx = st.audio_fx || {};
@@ -513,6 +514,8 @@ function renderState(st) {
       ? "💬 รีแอคชันและให้ดาวจาก Guest: เปิด"
       : "💬 รีแอคชันและให้ดาวจาก Guest: ปิด";
   }
+
+  showStageScreens(st.stage_screens);
 
   const listenOn = Boolean(st.listen_mode);
   if (btnListenMode) {
@@ -961,6 +964,7 @@ seekSlider.addEventListener("change", () => {
 });
 
 volumeSlider.addEventListener("input", () => {
+  showVolume(Number(volumeSlider.value));
   postJson("/api/playback", { volume: Number(volumeSlider.value) });
 });
 
@@ -2968,3 +2972,45 @@ btnYtForget.addEventListener("click", async () => {
 });
 
 loadYtAccount();
+
+
+// --- The Stage from the main page: full screen, volume, mute ---------------------------
+
+const btnStageFullscreen = document.getElementById("btn-stage-fullscreen");
+const btnStageMute = document.getElementById("btn-stage-mute");
+const volumeOut = document.getElementById("volume-out");
+const stageScreens = document.getElementById("stage-screens");
+let stageAllFullscreen = false;
+
+function showVolume(vol) {
+  const pct = Math.round(vol * 100);
+  volumeOut.textContent = `${pct}%`;
+  const muted = pct === 0;
+  btnStageMute.setAttribute("aria-pressed", String(muted));
+  btnStageMute.textContent = muted ? "🔇" : "🔊";
+  btnStageMute.setAttribute("aria-label", muted ? "เปิดเสียงหน้าเวที" : "ปิดเสียงหน้าเวที");
+  if (!muted) localStorage.setItem("stageVolumeBeforeMute", String(vol));
+}
+
+function showStageScreens(screens) {
+  const count = screens?.count || 0;
+  const full = screens?.fullscreen || 0;
+  stageAllFullscreen = count > 0 && full === count;
+  btnStageFullscreen.textContent = stageAllFullscreen ? "🗗 ออกจากเต็มจอ" : "⛶ เวทีเต็มจอ";
+  btnStageFullscreen.disabled = count === 0;
+  stageScreens.textContent =
+    count === 0 ? "ไม่มีจอเวทีเปิดอยู่" : `จอเวที ${count} เครื่อง · เต็มจอ ${full}`;
+}
+
+btnStageFullscreen.addEventListener("click", () => {
+  postJson("/api/stage/fullscreen", { enter: !stageAllFullscreen });
+});
+
+btnStageMute.addEventListener("click", () => {
+  const muted = Number(volumeSlider.value) === 0;
+  const back = Number(localStorage.getItem("stageVolumeBeforeMute")) || 1;
+  const vol = muted ? back : 0;
+  volumeSlider.value = String(vol);
+  showVolume(vol);
+  postJson("/api/playback", { volume: vol });
+});

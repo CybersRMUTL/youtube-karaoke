@@ -225,6 +225,8 @@ def test_multi_stage_master_follower_sync(monkeypatch):
             ws2.send_json({"type": "progress", "position": 99.0, "duration": 200.0})
             ws1.send_json({"type": "progress", "position": 45.0, "duration": 200.0})
             msg_on_2 = ws2.receive_json()
+            while msg_on_2["type"] == "state":  # Control learns how many Stage screens there are
+                msg_on_2 = ws2.receive_json()
             assert msg_on_2["type"] == "progress"
             assert msg_on_2["position"] == 45.0
 
