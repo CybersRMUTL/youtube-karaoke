@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import secrets
 import time
@@ -25,60 +24,89 @@ REMEMBER_KEY_PATH = Path(__file__).resolve().parent.parent / ".cache" / "host_re
 _MAX_FAILED_ATTEMPTS = 5
 _LOCKOUT_WINDOW_SEC = 60
 
-# A restart from Control (after an update) hands the PIN and the session key to the new
-# process, so the host stays logged in and remembered devices keep working. Kept in a
-# file only this user can read, taken (and deleted) at startup, and good for 2 minutes:
-# a karaoke started by hand later still gets a new PIN, as before.
-RESTART_HANDOFF_PATH = Path(__file__).resolve().parent.parent / ".cache" / "restart_handoff.json"
-_HANDOFF_MAX_AGE_S = 120
+# The PIN and the key that signs logins are made once and kept on this machine, so a
+# restart (by hand, after a crash, after an update) changes neither: nobody has to log in
+# again. The PIN changes only when the host asks for a new one (change_pin) or the file is
+# deleted; KARAOKE_ADMIN_PIN, when set, is used instead and never changes.
+PIN_PATH = Path(__file__).resolve().parent.parent / ".cache" / "host_pin"
+SESSION_KEY_PATH = Path(__file__).resolve().parent.parent / ".cache" / "host_session.key"
+
+_HOST_PIN: str | None = None
+_SECRET_KEY: bytes | None = None
 
 
-def _take_restart_handoff(path: Path | None = None) -> dict[str, str]:
-    path = path or RESTART_HANDOFF_PATH
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    finally:
-        try:
-            path.unlink()
-        except OSError:
-            pass
-    if not isinstance(data, dict) or not 0 <= time.time() - float(data.get("at") or 0) <= _HANDOFF_MAX_AGE_S:
-        return {}
-    pin, secret = str(data.get("pin") or ""), str(data.get("secret") or "")
-    try:
-        if pin.isdigit() and len(bytes.fromhex(secret)) == 32:
-            return {"pin": pin, "secret": secret}
-    except ValueError:
-        pass
-    return {}
+def _new_pin(old: str = "") -> str:
+    while True:
+        pin = str(secrets.randbelow(900000) + 100000)
+        if pin != old:
+            return pin
 
 
-def write_restart_handoff(path: Path | None = None) -> None:
-    """Called just before this server restarts itself (app/serve.py)."""
-    path = path or RESTART_HANDOFF_PATH
-    data = json.dumps({"at": time.time(), "pin": _HOST_PIN, "secret": _SECRET_KEY.hex()})
+def _write_private(path: Path, data: bytes) -> bool:
+    """Write a file only this user can read (atomically). False if it could not be."""
+    tmp = path.with_suffix(".tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+        return True
     except OSError as exc:
-        print(f"[Auth] could not keep the PIN across the restart: {exc}", flush=True)
+        print(f"[Auth] could not keep {path.name}: {exc}", flush=True)
+        return False
 
 
-_handoff = _take_restart_handoff()
-_SECRET_KEY: bytes = bytes.fromhex(_handoff["secret"]) if _handoff else secrets.token_bytes(32)
-_HOST_PIN: str = (
-    os.environ.get("KARAOKE_ADMIN_PIN") or _handoff.get("pin") or str(secrets.randbelow(900000) + 100000)
-)
+def _kept_pin(path: Path | None = None) -> str:
+    path = path or PIN_PATH
+    try:
+        pin = path.read_text(encoding="utf-8").strip()
+        if pin.isdigit() and 4 <= len(pin) <= 12:
+            return pin
+    except OSError:
+        pass
+    pin = _new_pin()
+    _write_private(path, pin.encode("utf-8"))  # unwritable: new on every start, as before
+    return pin
+
+
+def _pin() -> str:
+    global _HOST_PIN
+    if _HOST_PIN is None:
+        _HOST_PIN = os.environ.get("KARAOKE_ADMIN_PIN") or _kept_pin()
+    return _HOST_PIN
+
+
+def _session_key() -> bytes:
+    global _SECRET_KEY
+    if _SECRET_KEY is None:
+        _SECRET_KEY = _key_file(SESSION_KEY_PATH)
+    return _SECRET_KEY
+
+
+def change_pin() -> str:
+    """A new random PIN (kept for later starts), and every device logged out: logins are
+    re-signed with a new key, and remembered devices are signed over the old PIN."""
+    global _HOST_PIN, _SECRET_KEY
+    if is_pin_fixed():
+        raise ValueError("PIN มาจาก KARAOKE_ADMIN_PIN ให้เปลี่ยนที่ค่านั้นแล้วเปิดระบบใหม่")
+    pin = _new_pin(_pin())
+    _write_private(PIN_PATH, pin.encode("utf-8"))
+    key = secrets.token_bytes(32)
+    _write_private(SESSION_KEY_PATH, key)
+    _HOST_PIN, _SECRET_KEY = pin, key
+    _failed_attempts.clear()
+    print(f"[Auth] เปลี่ยน PIN แล้ว: {pin}", flush=True)
+    return pin
+
+
 _failed_attempts: dict[str, list[float]] = defaultdict(list)
 
 
 def get_host_pin() -> str:
-    """Return the active Host PIN (from KARAOKE_ADMIN_PIN or generated on startup)."""
-    return _HOST_PIN
+    """Return the active Host PIN (KARAOKE_ADMIN_PIN, or the one kept on this machine)."""
+    return _pin()
 
 
 def verify_pin(candidate: str, client_ip: str = "unknown") -> bool:
@@ -93,7 +121,7 @@ def verify_pin(candidate: str, client_ip: str = "unknown") -> bool:
             detail="ลองรหัสผิดหลายครั้งเกินไป กรุณารอ 1 นาทีแล้วลองใหม่",
         )
 
-    if hmac.compare_digest(candidate.strip(), _HOST_PIN):
+    if hmac.compare_digest(candidate.strip(), _pin()):
         _failed_attempts.pop(client_ip, None)
         return True
 
@@ -106,7 +134,7 @@ def create_session_token() -> str:
     exp = int(time.time()) + SESSION_TTL_SEC
     nonce = secrets.token_hex(12)
     payload = f"{exp}.{nonce}"
-    sig = hmac.new(_SECRET_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    sig = hmac.new(_session_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
@@ -119,7 +147,7 @@ def verify_session_token(token: str | None) -> bool:
         return False
     exp_str, nonce, sig = parts
     payload = f"{exp_str}.{nonce}"
-    expected_sig = hmac.new(_SECRET_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(_session_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return False
     try:
@@ -129,14 +157,12 @@ def verify_session_token(token: str | None) -> bool:
 
 
 def is_pin_fixed() -> bool:
-    """True when the PIN comes from KARAOKE_ADMIN_PIN, so it stays the same after a restart;
-    a generated PIN is new on every start (and so is every remembered device forgotten)."""
+    """True when the PIN comes from KARAOKE_ADMIN_PIN (then only that setting changes it)."""
     return bool(os.environ.get("KARAOKE_ADMIN_PIN"))
 
 
-def _remember_key(path: Path | None = None) -> bytes:
-    """A secret kept on this machine for signing remembered devices (made once)."""
-    path = path or REMEMBER_KEY_PATH
+def _key_file(path: Path) -> bytes:
+    """A secret kept on this machine (made once). Unwritable: it lasts until the server stops."""
     try:
         key = path.read_bytes()
         if len(key) >= 32:
@@ -144,13 +170,13 @@ def _remember_key(path: Path | None = None) -> bytes:
     except OSError:
         pass
     key = secrets.token_bytes(32)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(key)
-        os.chmod(path, 0o600)
-    except OSError:
-        pass  # unwritable: the key lasts until the server stops
+    _write_private(path, key)
     return key
+
+
+def _remember_key(path: Path | None = None) -> bytes:
+    """A secret kept on this machine for signing remembered devices (made once)."""
+    return _key_file(path or REMEMBER_KEY_PATH)
 
 
 def _remember_sig(issued: str, pin: str, key: bytes) -> str:
@@ -161,7 +187,7 @@ def _remember_sig(issued: str, pin: str, key: bytes) -> str:
 def create_remember_token(key_path: Path | None = None) -> str:
     """A token that keeps this device signed in until the PIN changes (or a year passes)."""
     issued = str(int(time.time()))
-    return f"{issued}.{_remember_sig(issued, _HOST_PIN, _remember_key(key_path))}"
+    return f"{issued}.{_remember_sig(issued, _pin(), _remember_key(key_path))}"
 
 
 def verify_remember_token(token: str | None, key_path: Path | None = None) -> bool:
@@ -173,7 +199,7 @@ def verify_remember_token(token: str | None, key_path: Path | None = None) -> bo
         return False
     if int(issued) + REMEMBER_TTL_SEC < time.time():
         return False
-    expected = _remember_sig(issued, _HOST_PIN, _remember_key(key_path))
+    expected = _remember_sig(issued, _pin(), _remember_key(key_path))
     return hmac.compare_digest(sig, expected)
 
 

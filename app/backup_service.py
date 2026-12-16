@@ -12,7 +12,8 @@ first (long) run it takes seconds. Nothing is ever deleted from a backup: a song
 from this machine stays there, and a failing disk can't empty the copy.
 
 Not copied: tls/ (this machine's HTTPS keys; a new machine makes its own, and the Stage
-installs the new ca.crt), host_remember.key, and files still being written.
+installs the new ca.crt), the host PIN and login keys (host_pin, host_session.key,
+host_remember.key: a new machine makes its own PIN), and files still being written.
 
     karaoke backup /Volumes/MyDrive         from the command line
     karaoke restore /Volumes/MyDrive        on the new machine (stops the server first)
@@ -35,7 +36,10 @@ MANIFEST_NAME = "backup.json"
 
 # Never copied: this machine's secrets, and work in progress.
 _SKIP_DIRS = {"tls"}
-_SKIP_NAMES = {"host_remember.key", "room.tmp", "settings.tmp"}
+_SKIP_NAMES = {
+    "host_remember.key", "host_session.key", "host_pin",
+    "host_remember.tmp", "host_session.tmp", "host_pin.tmp", "room.tmp", "settings.tmp",
+}
 _SKIP_SUFFIXES = (".part", ".tmp", ".ytdl", ".lock", ".temp")
 # Small files that hold what can't be downloaded again: the data-only zip takes these.
 _DATA_SUFFIXES = (".json", ".lrc", ".txt")

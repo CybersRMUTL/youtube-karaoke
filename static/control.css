@@ -1040,6 +1040,7 @@ input[type="range"] {
 #tls-server-status.warn,
 #tls-ca-status.warn,
 #app-update-status.warn,
+#pin-status.warn,
 #ytdlp-status.warn {
   color: var(--peach-text);
   font-weight: 600;

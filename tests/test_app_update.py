@@ -142,26 +142,3 @@ def _spy_pip(runs: list):
 
     return run
 
-
-def test_restart_handoff_keeps_pin_and_sessions(tmp_path, monkeypatch):
-    from app import auth
-
-    path = tmp_path / "handoff.json"
-    auth.write_restart_handoff(path)
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
-    got = auth._take_restart_handoff(path)
-    assert got == {"pin": auth.get_host_pin(), "secret": auth._SECRET_KEY.hex()}
-    assert not path.exists()  # taken once
-    assert auth._take_restart_handoff(path) == {}
-
-
-def test_stale_restart_handoff_is_ignored(tmp_path, monkeypatch):
-    import json
-    import time
-
-    from app import auth
-
-    path = tmp_path / "handoff.json"
-    path.write_text(json.dumps({"at": time.time() - 600, "pin": "123456", "secret": "00" * 32}))
-    assert auth._take_restart_handoff(path) == {}
-    assert not path.exists()

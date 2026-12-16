@@ -35,6 +35,7 @@ from app.auth import (
     REMEMBER_TTL_SEC,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
+    change_pin,
     create_remember_token,
     has_stale_remember,
     is_pin_fixed,
@@ -115,7 +116,10 @@ async def lifespan(_app: FastAPI):
     pin = get_host_pin()
     print(f"\n{'=' * 54}")
     print(f"  [HOST CONTROL PIN] : {pin}")
-    print("  (กำหนดเองได้ผ่าน env: KARAOKE_ADMIN_PIN=...)")
+    if is_pin_fixed():
+        print("  (มาจาก KARAOKE_ADMIN_PIN)")
+    else:
+        print("  (ใช้รหัสนี้ต่อทุกครั้งที่เปิดระบบ เปลี่ยนได้ที่ Control › ⚙ ตั้งค่า › ระบบ)")
     base = f"http://{_get_lan_ip()}:{os.environ.get('KARAOKE_PORT') or 8000}"
     print(f"  หน้าแรก   : {_page_url('home')}")
     print(f"  ควบคุม    : {_page_url('control')}")
@@ -402,6 +406,29 @@ async def api_auth_remember(payload: RememberPayload, response: Response) -> dic
     else:
         response.delete_cookie(key=REMEMBER_COOKIE_NAME, path="/")
     return {"remembered": payload.remember, "pin_fixed": is_pin_fixed()}
+
+
+@app.post("/api/auth/pin", dependencies=[Depends(require_host)])
+async def api_auth_change_pin(request: Request, response: Response) -> dict[str, Any]:
+    """A new random PIN. Every other device is logged out; this one stays in (and stays
+    remembered if it was)."""
+    remembered = is_remembered(request)
+    try:
+        pin = change_pin()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=create_session_token(),
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SEC,
+        path="/",
+    )
+    if remembered:
+        _set_remember_cookie(response)
+    await state.broadcast({"type": "pin_changed"})
+    return {"pin": pin, "remembered": remembered, "pin_fixed": False}
 
 
 @app.post("/api/auth/logout")

@@ -1363,6 +1363,33 @@ btnToggleGuest.addEventListener("click", () => {
 // "Remember the passcode": this device stays signed in until the PIN changes.
 const btnRemember = document.getElementById("btn-remember");
 let pinFixed = true;
+const btnChangePin = document.getElementById("btn-change-pin");
+const pinStatus = document.getElementById("pin-status");
+
+function showPinFixed() {
+  if (!pinFixed) return;
+  btnChangePin.disabled = true;
+  pinStatus.textContent = "รหัสมาจาก KARAOKE_ADMIN_PIN — เปลี่ยนที่ค่านั้นแล้วเปิดระบบใหม่";
+}
+
+btnChangePin.addEventListener("click", async () => {
+  const ask = "สุ่ม PIN ใหม่?\nทุกเครื่องที่เข้าระบบอยู่ (ยกเว้นเครื่องนี้) และเครื่องที่จำรหัสไว้ จะต้องใส่ PIN ใหม่";
+  if (!confirm(ask)) return;
+  btnChangePin.disabled = true;
+  try {
+    const resp = await fetch("/api/auth/pin", { method: "POST" });
+    const d = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      pinStatus.textContent = `PIN ใหม่: ${d.pin} — จดไว้ (แสดงใน Terminal ทุกครั้งที่เปิดระบบด้วย)`;
+      pinStatus.className = "setting-sub warn";
+    } else {
+      pinStatus.textContent = d.detail || "เปลี่ยน PIN ไม่สำเร็จ";
+    }
+  } catch {
+    pinStatus.textContent = "เปลี่ยน PIN ไม่สำเร็จ";
+  }
+  btnChangePin.disabled = false;
+});
 
 function showRemembered(remembered) {
   btnRemember.hidden = false;
@@ -1371,8 +1398,7 @@ function showRemembered(remembered) {
   btnRemember.textContent = remembered ? "🔑 จำรหัสแล้ว" : "🔑 จำรหัส";
   btnRemember.title = remembered
     ? "เครื่องนี้จำรหัสไว้แล้ว ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน (กดเพื่อลืม)"
-    : "จำรหัสไว้บนเครื่องนี้ ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน"
-      + (pinFixed ? "" : " · รหัสตอนนี้สุ่มใหม่ทุกครั้งที่เปิดระบบ จึงจำได้ถึงตอนปิดระบบ (ตั้ง KARAOKE_ADMIN_PIN เพื่อใช้รหัสเดิมเสมอ)");
+    : "จำรหัสไว้บนเครื่องนี้ ไม่ต้องใส่อีกจนกว่ารหัสจะเปลี่ยน";
 }
 
 fetch("/api/auth/remember")
@@ -1381,6 +1407,7 @@ fetch("/api/auth/remember")
     if (!d) return;
     pinFixed = d.pin_fixed;
     showRemembered(d.remembered);
+    showPinFixed();
   })
   .catch(() => {});
 
@@ -1450,6 +1477,8 @@ function connectWebSocket() {
         roomState.playback.is_playing = data.is_playing;
       }
       renderProgress(data.position, data.duration, data.is_playing);
+    } else if (data.type === "pin_changed") {
+      checkStillLoggedIn(); // another device changed the PIN: this one may be logged out
     } else if (data.type === "ai_vocal_ready") {
       if (roomState?.current_song?.video_id === data.video_id) {
         refreshSubtitleMeta(data.video_id, roomState?.lyrics?.lrc_id || null);

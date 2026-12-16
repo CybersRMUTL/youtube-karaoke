@@ -18,6 +18,10 @@ def _machine_files_in_tmp(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app_main, "ROOM_PATH", tmp_path / "room.json")
     monkeypatch.setattr("app.auth.REMEMBER_KEY_PATH", tmp_path / "host_remember.key")
+    monkeypatch.setattr("app.auth.PIN_PATH", tmp_path / "host_pin")
+    monkeypatch.setattr("app.auth.SESSION_KEY_PATH", tmp_path / "host_session.key")
+    monkeypatch.setattr("app.auth._HOST_PIN", None)
+    monkeypatch.setattr("app.auth._SECRET_KEY", None)
     yield
     app_main.state._room_path = None
     app_main.state._room_saved = None

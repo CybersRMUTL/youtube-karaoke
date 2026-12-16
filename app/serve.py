@@ -189,9 +189,6 @@ def _restart_if_asked(server: "_Main", sockets: list[socket.socket]) -> None:
     for sock in sockets:
         with contextlib.suppress(OSError):
             sock.close()
-    from app.auth import write_restart_handoff
-
-    write_restart_handoff()  # same PIN after the restart: the host stays logged in
     cmd = [sys.executable, "-m", "app.serve", *sys.argv[1:]]
     print("\nkaraoke: รีสตาร์ทเพื่อใช้รุ่นใหม่...\n", flush=True)
     if os.name == "nt":
