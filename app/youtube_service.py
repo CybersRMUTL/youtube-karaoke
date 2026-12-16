@@ -153,7 +153,7 @@ def _normalize_search_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 def _yt_search_sync(search_query: str, limit: int = 8) -> list[dict[str, Any]]:
     ydl_opts = {
-        **_quiet_opts(),
+        **_quiet_opts("search"),
         "extract_flat": True,
         "skip_download": True,
         "ignoreerrors": True,
@@ -313,7 +313,7 @@ async def _search_once(query: str, limit: int) -> list[dict[str, Any]]:
     await gate.wait_turn("search")
     items = await asyncio.to_thread(_yt_search_sync, query, limit)
     if items:
-        gate.note_ok()
+        gate.note_ok("search")
     return items
 
 
@@ -381,6 +381,9 @@ class _YtDlpLog:
 
     _seen: dict[str, float] = {}
 
+    def __init__(self, lane: str = "video") -> None:
+        self.lane = lane
+
     def debug(self, msg: str) -> None:
         pass
 
@@ -390,7 +393,7 @@ class _YtDlpLog:
     def _show(self, level: str, msg: str) -> None:
         text = str(msg).replace("ERROR: ", "").replace("WARNING: ", "").strip()
         if gate.looks_blocked(text):
-            gate.note_blocked(text)
+            gate.note_blocked(text, self.lane)
         now = time.monotonic()
         if now - self._seen.get(text, 0.0) < 600:  # the same line over and over says nothing
             return
@@ -406,8 +409,8 @@ class _YtDlpLog:
         self._show("error", msg)
 
 
-def _quiet_opts() -> dict[str, Any]:
-    return {"quiet": True, "noprogress": True, "logger": _YtDlpLog()}
+def _quiet_opts(lane: str = "video") -> dict[str, Any]:
+    return {"quiet": True, "noprogress": True, "logger": _YtDlpLog(lane)}
 
 
 _MIN_NODE = (22, 0)

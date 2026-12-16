@@ -903,10 +903,13 @@ async function runSearch(q) {
     const resp = await fetch(
       `/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(searchMode.value)}`
     );
-    if (!resp.ok) throw new Error("Search failed");
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(typeof err.detail === "string" ? err.detail : "");
+    }
     renderSearchResults(await resp.json());
-  } catch {
-    searchStatus.textContent = "เกิดข้อผิดพลาดในการค้นหา กรุณาลองใหม่";
+  } catch (e) {
+    searchStatus.textContent = e?.message || "เกิดข้อผิดพลาดในการค้นหา กรุณาลองใหม่";
   }
 }
 

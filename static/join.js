@@ -439,14 +439,17 @@ async function runSearch(q) {
   try {
     const mode = encodeURIComponent(searchMode?.value || "auto");
     const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}`);
-    if (!resp.ok) throw new Error();
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(typeof err.detail === "string" ? err.detail : "");
+    }
     const data = await resp.json();
     const items = data.results || [];
     localStorage.setItem("karaoke_guest_last_query", q);
     localStorage.setItem("karaoke_guest_last_results", JSON.stringify(items));
     renderResults(items);
-  } catch {
-    statusEl.textContent = "ค้นหาไม่สำเร็จ กรุณาลองใหม่";
+  } catch (e) {
+    statusEl.textContent = e?.message || "ค้นหาไม่สำเร็จ กรุณาลองใหม่";
   }
 }
 

@@ -22,8 +22,9 @@ def test_a_block_makes_every_request_rest_longer_each_time():
     first = gate.note_blocked("Sign in to confirm you're not a bot")
     assert 0.7 * 120 <= first <= 1.3 * 120
     assert gate.note_blocked("HTTP Error 429") == pytest.approx(first, abs=1)  # same block: no stacking
-    with pytest.raises(gate.YouTubeResting):
-        asyncio.run(gate.wait_turn("search"))
+    for kind in ("info", "download", "subtitles"):
+        with pytest.raises(gate.YouTubeResting):
+            asyncio.run(gate.wait_turn(kind))
 
     gate._load()["rest_until"] = time.time() - 1  # that rest is over
     second = gate.note_blocked("HTTP Error 429")
@@ -185,3 +186,30 @@ def test_lyrics_for_the_song_on_stage_still_ask_during_a_rest(monkeypatch, tmp_p
     except Exception:
         pass  # whatever the lyrics come to: YouTube was asked for the details
     assert asked == ["onstage0001"]
+
+
+def test_a_video_block_leaves_search_working():
+    """YouTube often refuses video pages while its search still answers."""
+    gate.note_blocked("Unable to download webpage: HTTP Error 429")
+    asyncio.run(gate.wait_turn("search"))
+    asyncio.run(gate.wait_turn("link"))
+    assert gate.is_resting("video") and not gate.is_resting("search")
+
+
+def test_a_blocked_search_rests_everything():
+    ys._YtDlpLog("search").error("ERROR: Sign in to confirm you're not a bot")
+    assert gate.is_resting("search") and gate.is_resting("video")
+    with pytest.raises(gate.YouTubeResting):
+        asyncio.run(gate.wait_turn("search"))
+    restart()
+    assert gate.is_resting("search")  # kept across a restart too
+
+
+def test_search_endpoint_says_why_while_search_rests():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    gate.note_blocked("HTTP Error 429", "search")
+    res = TestClient(app).get("/api/search", params={"q": "เพลงที่ไม่มีในเครื่องแน่นอน zzqx"})
+    assert res.status_code == 503 and "พัก" in res.json()["detail"]
