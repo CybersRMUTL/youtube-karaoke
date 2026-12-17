@@ -632,6 +632,13 @@
               </div>
               <button type="button" class="btn-secondary set-control" id="btn-ytdlp" disabled>ตรวจอีกครั้ง</button>
             </div>
+            <div class="setting-row" id="guest-port-row">
+              <div class="setting-info">
+                <label for="guest-port-input">พอร์ตสำหรับแขก</label>
+                <span class="setting-sub" id="guest-port-note" role="status" aria-live="polite">เช่น 80 แล้ว QR ขอเพลงจะไม่มี :8000 ให้พิมพ์ · เปิดเฉพาะหน้าขอเพลง · ว่างไว้ = ไม่เปิด · มีผลหลังสั่ง karaoke ใหม่</span>
+              </div>
+              <input type="number" class="set-control cache-limit-input" id="guest-port-input" min="1" max="65535" step="1" inputmode="numeric" placeholder="ไม่เปิด">
+            </div>
             <div class="setting-row" id="https-mode-row" hidden>
               <div class="setting-info">
                 <label for="https-mode">ใช้ HTTPS กับหน้าไหน</label>

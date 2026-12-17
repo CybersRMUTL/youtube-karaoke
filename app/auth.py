@@ -213,9 +213,27 @@ def has_stale_remember(request: Request) -> bool:
     return bool(token) and not verify_remember_token(token)
 
 
+def guest_port() -> int:
+    """The extra port opened for guests only (app/serve.py --guest-port), 0 when none."""
+    try:
+        return int(os.environ.get("KARAOKE_GUEST_PORT_OPEN") or 0)
+    except ValueError:
+        return 0
+
+
+def on_guest_port(request: Request) -> bool:
+    """Did this request come in on the guests' own port? Nothing there is the host's."""
+    port = guest_port()
+    server = request.scope.get("server") or ()
+    return bool(port) and len(server) > 1 and server[1] == port
+
+
 def is_host_authenticated(request: Request) -> bool:
     """Return True if the request carries a valid Host session cookie, or comes from a
-    device that remembered the passcode while it is still the same."""
+    device that remembered the passcode while it is still the same. Never on the guest
+    port: it serves the request page only."""
+    if on_guest_port(request):
+        return False
     return verify_session_token(request.cookies.get(SESSION_COOKIE_NAME)) or is_remembered(request)
 
 

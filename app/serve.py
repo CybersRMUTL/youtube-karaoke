@@ -10,8 +10,10 @@ HTTPS is served too, on its own port (8443), with a certificate made on this mac
 the key. Everything else (guests, control, QR codes) stays on plain HTTP, so phones never
 see a certificate warning.
 
-    python -m app.serve [--port 8000] [--https-port 8443] [--host 192.168.1.50]
+    python -m app.serve [--port 8000] [--https-port 8443] [--host 192.168.1.50] [--guest-port 80]
     --https-port 0 (or KARAOKE_HTTPS_PORT=0) turns HTTPS off.
+    --guest-port (or KARAOKE_GUEST_PORT, or Control > settings) opens one more port for
+    guests only: the QR code then gives http://<address>/join, with no :8000 to type.
 
 A port another program holds is not taken over: the server moves to the next free one
 (8001, 8002, ... and 8444, ...), says so in Thai, and every link and QR code follows.
@@ -28,6 +30,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import uvicorn
 
@@ -105,7 +108,20 @@ def main(argv: list[str] | None = None) -> None:
         default=int(os.environ.get("KARAOKE_HTTPS_PORT") or 8443),
         help="HTTPS port for a Stage on another machine (0: no HTTPS)",
     )
+    parser.add_argument(
+        "--guest-port",
+        type=int,
+        default=None,
+        help="one more port for the guests' request page only, e.g. 80 (0: none)",
+    )
     args = parser.parse_args(argv)
+    # Set by the command (--guest-port or KARAOKE_GUEST_PORT), so Control's setting
+    # doesn't apply: Control says so.
+    os.environ["KARAOKE_GUEST_PORT_FIXED"] = (
+        "1" if args.guest_port is not None or os.environ.get("KARAOKE_GUEST_PORT") else ""
+    )
+    if args.guest_port is None:
+        args.guest_port = saved_guest_port()
 
     host = args.host or primary_ip()
     if not host:
@@ -138,10 +154,16 @@ def main(argv: list[str] | None = None) -> None:
     args.port = port
 
     https = _https_server(hosts, args.https_port, taken, avoid=port) if args.https_port else None
+    guest = (
+        _guest_server(hosts, args.guest_port, taken, avoid={port, https[2] if https else 0})
+        if args.guest_port
+        else None
+    )
 
     os.environ["KARAOKE_SERVE_HOST"] = host  # links, QR codes and the startup banner
     os.environ["KARAOKE_PORT"] = str(args.port)
     os.environ["KARAOKE_HTTPS_PORT"] = str(https[2] if https else 0)
+    os.environ["KARAOKE_GUEST_PORT_OPEN"] = str(guest[2] if guest else 0)
     config = uvicorn.Config(
         "app.main:app",
         port=args.port,
@@ -150,12 +172,13 @@ def main(argv: list[str] | None = None) -> None:
         timeout_graceful_shutdown=_GRACEFUL_S,
     )
     server = _Main(config)
-    server.ports = [args.port] + ([https[2]] if https else [])
+    extras = [x for x in (https, guest) if x]
+    server.ports = [args.port] + [x[2] for x in extras]
     logging.getLogger("uvicorn.error").addFilter(_QuietCutOffAtShutdown(server))
     from app import app_update
 
     app_update.set_restarter(server.restart)
-    if https is None:
+    if not extras:
         try:
             server.run(sockets=sockets)
         except KeyboardInterrupt:
@@ -164,22 +187,22 @@ def main(argv: list[str] | None = None) -> None:
             server.say_closed()
         _restart_if_asked(server, sockets)
         return
-    server.partner = https[0]
+    server.partners = [x[0] for x in extras]
 
     async def both() -> None:
-        # One process, one app: the room state is in memory and both ports must see it.
-        https_server, https_sockets, _ = https
-        # The main server owns Ctrl+C for both. uvicorn passes the signal on once a
-        # server's own shutdown is done; held until the HTTPS one is done too, or it would
+        # One process, one app: the room state is in memory and every port must see it.
+        # The main server owns Ctrl+C for all. uvicorn passes the signal on once a
+        # server's own shutdown is done; held until the others are done too, or it would
         # cut the HTTPS server off mid-shutdown (a video still going to a Stage on another
         # machine ended with "Exception in ASGI application").
         with server.capture_signals():
-            task = asyncio.create_task(https_server.serve(sockets=https_sockets))
+            tasks = [asyncio.create_task(srv.serve(sockets=socks)) for srv, socks, _ in extras]
             try:
                 await server._serve(sockets)  # the app's startup/shutdown; no signals of its own
             finally:
-                https_server.should_exit = True
-                await task
+                for srv, _, _ in extras:
+                    srv.should_exit = True
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     loop_factory = getattr(config, "get_loop_factory", lambda: None)()
     try:
@@ -191,7 +214,7 @@ def main(argv: list[str] | None = None) -> None:
         pass  # Ctrl+C: both servers already shut down; uvicorn passes the signal on
     finally:
         server.say_closed()
-    _restart_if_asked(server, sockets + https[1])
+    _restart_if_asked(server, sockets + [s for x in extras for s in x[1]])
 
 
 _GRACEFUL_S = 5
@@ -221,9 +244,10 @@ def _restart_if_asked(server: "_Main", sockets: list[socket.socket]) -> None:
 
 
 class _Main(uvicorn.Server):
-    """The server that owns Ctrl+C / TERM: it also tells the HTTPS server to stop."""
+    """The server that owns Ctrl+C / TERM: it also tells the HTTPS and guest servers to
+    stop."""
 
-    partner: uvicorn.Server | None = None
+    partners: list[uvicorn.Server] = []
     restart_requested = False
     ports: list[int] = []
     _closing_said = False
@@ -232,8 +256,8 @@ class _Main(uvicorn.Server):
     def handle_exit(self, sig, frame) -> None:  # type: ignore[override]
         first = not self.should_exit
         super().handle_exit(sig, frame)
-        if self.partner is not None:
-            self.partner.should_exit = True
+        for partner in self.partners:
+            partner.should_exit = True
         if first:
             # Said at once, whatever the server is busy with, and kept in the log.
             print(f"\nkaraoke: กำลังปิดระบบ (พอร์ต {self._ports_text()})…", flush=True)
@@ -261,11 +285,11 @@ class _Main(uvicorn.Server):
         print(f"karaoke: ปิดระบบแล้ว ปล่อยพอร์ต {self._ports_text()} แล้ว", flush=True)
 
     def restart(self) -> None:
-        """Stop both servers; main() then starts this program again (app/app_update.py)."""
+        """Stop every server; main() then starts this program again (app/app_update.py)."""
         self.restart_requested = True
         self.should_exit = True
-        if self.partner is not None:
-            self.partner.should_exit = True
+        for partner in self.partners:
+            partner.should_exit = True
 
 
 class _QuietCutOffAtShutdown(logging.Filter):
@@ -345,6 +369,76 @@ def _https_server(
     config.load()  # builds the TLS context now, so a new certificate can be loaded into it
     tls.set_live(config.ssl, hosts + [primary_ip() or ""])
     return _NoSignals(config), sockets, port
+
+
+_SETTINGS = Path(__file__).resolve().parent.parent / ".cache" / "settings.json"
+
+
+def saved_guest_port() -> int:
+    """The guest port: KARAOKE_GUEST_PORT, else the one set in Control (0: none)."""
+    env = os.environ.get("KARAOKE_GUEST_PORT")
+    if env:
+        try:
+            return max(0, int(env))
+        except ValueError:
+            return 0
+    try:
+        import json
+
+        port = json.loads(_SETTINGS.read_text(encoding="utf-8")).get("guest_port") or 0
+        return int(port) if 0 < int(port) <= 65535 else 0
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
+def _bind_guest(hosts: list[str], port: int) -> list[socket.socket]:
+    """The guest port's sockets. macOS lets a program open a port below 1024 (such as 80)
+    without admin rights only on every network at once (0.0.0.0), so that is tried when
+    the usual addresses are refused."""
+    try:
+        return _bind(hosts, port)
+    except PermissionError:
+        return _bind(["0.0.0.0"], port)
+
+
+def _guest_server(
+    hosts: list[str], wanted: int, taken: dict[int, set[int]], avoid: set[int]
+) -> tuple[uvicorn.Server, list[socket.socket], int] | None:
+    """A server on the guest port, or None (with the reason). The port doesn't move up
+    when busy: the point of it is that guests type this one number."""
+    skip = "ระบบยังใช้ได้ตามปกติ แขกใช้ลิงก์และ QR เดิม (พอร์ตหลัก)"
+    if not 0 < wanted <= 65535:
+        print(f"karaoke: พอร์ตสำหรับแขก {wanted} ใช้ไม่ได้ (ต้องอยู่ระหว่าง 1–65535) {skip}", file=sys.stderr)
+        return None
+    if wanted in avoid:
+        print(f"karaoke: พอร์ตสำหรับแขก {wanted} ซ้ำกับพอร์ตของระบบ ไม่ต้องเปิดเพิ่ม", file=sys.stderr)
+        return None
+    if wanted in taken:
+        print(
+            f"karaoke: เปิดพอร์ตสำหรับแขก {wanted} ไม่ได้ เพราะถูกใช้โดย {_who(wanted, taken)} {skip}",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        sockets = _bind_guest(hosts, wanted)
+    except PermissionError:
+        print(
+            f"karaoke: เปิดพอร์ตสำหรับแขก {wanted} ไม่ได้ เพราะพอร์ตต่ำกว่า 1024 ต้องใช้สิทธิ์ผู้ดูแลระบบ "
+            f"(Linux: root หรือ setcap) {skip}",
+            file=sys.stderr,
+        )
+        return None
+    except OSError as exc:
+        print(f"karaoke: เปิดพอร์ตสำหรับแขก {wanted} ไม่ได้ ({exc.strerror or exc}) {skip}", file=sys.stderr)
+        return None
+    config = uvicorn.Config(
+        "app.main:app",
+        port=wanted,
+        log_level="info",
+        lifespan="off",  # the main server already runs the app's startup work
+        timeout_graceful_shutdown=_GRACEFUL_S,
+    )
+    return _NoSignals(config), sockets, wanted
 
 
 if __name__ == "__main__":

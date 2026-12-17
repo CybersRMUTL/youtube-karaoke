@@ -16,7 +16,7 @@ from typing import Any, Literal
 import qrcode
 import qrcode.image.svg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,8 @@ from app.auth import (
     create_session_token,
     get_host_pin,
     is_host_authenticated,
+    guest_port,
+    on_guest_port,
     require_host,
     verify_pin,
     verify_remember_token,
@@ -129,6 +131,9 @@ async def lifespan(_app: FastAPI):
     print("  log       : .cache/logs/karaoke.log (ทุกข้อความที่ขึ้นในหน้าต่างนี้)")
     print(f"  ควบคุม    : {_page_url('control')}")
     print(f"  ขอเพลง    : {_page_url('join')}")
+    if guest_port():
+        print(f"              (พอร์ต {guest_port()} เปิดเฉพาะหน้าขอเพลง"
+              f" · หน้าขอเพลงที่พอร์ต {os.environ.get('KARAOKE_PORT') or 8000} ยังใช้ได้)")
     print("  เวที(เครื่องนี้, ปรับคีย์ได้): http://localhost:"
           f"{os.environ.get('KARAOKE_PORT') or 8000}/stage")
     if _https_port():
@@ -566,6 +571,9 @@ def _page_url(page: str, request: Request | None = None) -> str:
     on: a page opened over HTTPS must not send phones there."""
     lan_ip = _get_lan_ip()
     path = "/" if page == "home" else f"/{page}"
+    if page == "join" and guest_port():
+        gp = guest_port()
+        return f"http://{lan_ip}{'' if gp == 80 else f':{gp}'}/join"
     if _uses_https(page):
         return f"https://{lan_ip}:{_https_port()}{path}"
     if _https_port() and os.environ.get("KARAOKE_PORT"):
@@ -597,6 +605,26 @@ async def _https_redirect(request: Request, call_next):
     ):
         target = request.url.replace(scheme="https", port=_https_port())
         return RedirectResponse(str(target), status_code=307)
+    return await call_next(request)
+
+
+# What the guest port serves: the request page and what it uses. Any other page (home,
+# Control, Stage) asked for there goes to the request page; host sign-in isn't there.
+_GUEST_PORT_PATHS = ("/join", "/favicon.ico")
+_GUEST_PORT_PREFIXES = ("/static/", "/api/")
+
+
+@app.middleware("http")
+async def _guest_port_gate(request: Request, call_next):
+    if on_guest_port(request):
+        path = request.url.path
+        allowed = path in _GUEST_PORT_PATHS or (
+            path.startswith(_GUEST_PORT_PREFIXES) and not path.startswith("/api/auth/")
+        )
+        if not allowed:
+            if request.method == "GET" and not path.startswith("/api/"):
+                return RedirectResponse("/join", status_code=307)
+            return JSONResponse({"detail": "หน้านี้ไม่ได้เปิดบนพอร์ตสำหรับแขก"}, status_code=404)
     return await call_next(request)
 
 
@@ -1671,6 +1699,36 @@ async def api_tls_status() -> dict[str, Any]:
     return st
 
 
+class GuestPortPayload(BaseModel):
+    port: int = Field(..., ge=0, le=65535)  # 0: no guest port
+
+
+@app.get("/api/system/guest-port", dependencies=[Depends(require_host)])
+async def api_guest_port() -> dict[str, Any]:
+    return _guest_port_status()
+
+
+@app.post("/api/system/guest-port", dependencies=[Depends(require_host)])
+async def api_set_guest_port(payload: GuestPortPayload) -> dict[str, Any]:
+    """The extra port for guests (e.g. 80, so the QR code has no :8000). Opened at the
+    next start of karaoke; kept in .cache/settings.json."""
+    main_ports = {int(os.environ.get("KARAOKE_PORT") or 8000), _https_port()}
+    if payload.port and payload.port in main_ports:
+        raise HTTPException(status_code=400, detail=f"พอร์ต {payload.port} เป็นพอร์ตของระบบอยู่แล้ว")
+    yt_settings.save_setting("guest_port", payload.port)
+    return _guest_port_status()
+
+
+def _guest_port_status() -> dict[str, Any]:
+    saved = yt_settings.read_settings().get("guest_port") or 0
+    return {
+        "saved": int(saved) if isinstance(saved, int) else 0,
+        "open": guest_port(),
+        "from_env": bool(os.environ.get("KARAOKE_GUEST_PORT_FIXED")),
+        "join_url": _page_url("join"),
+    }
+
+
 class HttpsModePayload(BaseModel):
     mode: Literal["off", "stage", "host", "all"]
 
@@ -2002,8 +2060,9 @@ async def api_sfx(payload: SfxPayload) -> dict[str, Any]:
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await state.connect(ws)
-    is_host = verify_session_token(ws.cookies.get(SESSION_COOKIE_NAME)) or verify_remember_token(
-        ws.cookies.get(REMEMBER_COOKIE_NAME)
+    is_host = not on_guest_port(ws) and (  # type: ignore[arg-type]
+        verify_session_token(ws.cookies.get(SESSION_COOKIE_NAME))
+        or verify_remember_token(ws.cookies.get(REMEMBER_COOKIE_NAME))
     )
     try:
         while True:

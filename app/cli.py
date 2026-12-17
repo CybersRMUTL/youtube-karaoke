@@ -5,6 +5,7 @@
     karaoke --port 8080       start on another port (KARAOKE_PORT works too)
     karaoke stop --port 8080
     karaoke --https-port 0    no HTTPS for the Stage (default: HTTPS on 8443)
+    karaoke --guest-port 80   one more port, for the guests' request page only
     karaoke --reload          other options go to uvicorn itself
     karaoke backup <folder>   copy songs and data to a drive (only what is new)
     karaoke restore <folder>  on a new machine: bring a backup back (stops the server)
@@ -41,15 +42,16 @@ def port_from(args: list[str], default: int) -> int:
 
 
 def only_serve_options(args: list[str]) -> bool:
-    """True when every option is one app.serve understands (--port / --host / --https-port);
+    """True when every option is one app.serve understands (--port / --host / --https-port /
+    --guest-port);
     anything else (e.g. --reload) means running uvicorn directly."""
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("--port", "--host", "--https-port"):
+        if a in ("--port", "--host", "--https-port", "--guest-port"):
             i += 2
             continue
-        if not a.startswith(("--port=", "--host=", "--https-port=")):
+        if not a.startswith(("--port=", "--host=", "--https-port=", "--guest-port=")):
             return False
         i += 1
     return True

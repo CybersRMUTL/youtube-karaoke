@@ -222,6 +222,7 @@ btnOpenSettings?.addEventListener("click", () => {
   loadAppUpdateStatus();
   loadYtdlpStatus();
   loadTlsStatus();
+  loadGuestPort();
   loadCacheStatus();
   loadBackup();
 });
@@ -230,6 +231,7 @@ btnOpenSettingsMob?.addEventListener("click", () => {
   loadAppUpdateStatus();
   loadYtdlpStatus();
   loadTlsStatus();
+  loadGuestPort();
   loadCacheStatus();
 });
 btnOpenSfx?.addEventListener("click", () => sfxDialog.showModal());
@@ -1867,6 +1869,53 @@ function renderTls(st, note = "") {
   }
   if (note) serverEl.textContent = `${note} · ${serverEl.textContent}`;
 }
+
+// The extra port for guests (e.g. 80): saved here, opened at the next start of karaoke
+function renderGuestPort(st, note = "") {
+  const input = document.getElementById("guest-port-input");
+  const noteEl = document.getElementById("guest-port-note");
+  if (!input || !noteEl || !st) return;
+  if (document.activeElement !== input) input.value = st.saved ? String(st.saved) : "";
+  let text;
+  if (st.from_env) text = `ตอนนี้ตั้งจากคำสั่ง (karaoke --guest-port หรือ KARAOKE_GUEST_PORT) ${st.open ? `แขกใช้ ${st.join_url}` : "แต่เปิดไม่ได้"} · ค่าที่บันทึกตรงนี้ใช้เมื่อสั่ง karaoke โดยไม่ระบุพอร์ตแขก`;
+  else if (st.open && st.open === st.saved) text = `เปิดอยู่ แขกใช้ ${st.join_url} · เปิดเฉพาะหน้าขอเพลง`;
+  else if (st.saved !== st.open) text = st.saved
+    ? `จะเปิดพอร์ต ${st.saved} เมื่อสั่ง karaoke ใหม่ (ถ้าเปิดไม่ได้ ดูเหตุผลในหน้าต่าง karaoke)`
+    : "จะปิดพอร์ตสำหรับแขกเมื่อสั่ง karaoke ใหม่";
+  else text = "ไม่เปิด · ใส่ เช่น 80 แล้ว QR ขอเพลงจะไม่มี :8000 ให้พิมพ์";
+  noteEl.textContent = (note ? `${note} · ` : "") + text;
+}
+
+async function loadGuestPort() {
+  try {
+    const resp = await fetch("/api/system/guest-port");
+    if (resp.ok) renderGuestPort(await resp.json());
+  } catch {
+    /* the row keeps its hint */
+  }
+}
+
+document.getElementById("guest-port-input")?.addEventListener("change", async (e) => {
+  const raw = e.currentTarget.value.trim();
+  const port = raw === "" ? 0 : Number(raw);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    renderGuestPort({ saved: 0, open: 0 }, "พอร์ตต้องเป็น 1–65535");
+    return;
+  }
+  try {
+    const resp = await fetch("/api/system/guest-port", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ port }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) throw new Error(data?.detail || "บันทึกไม่สำเร็จ");
+    renderGuestPort(data, "✓ บันทึกแล้ว");
+  } catch (err) {
+    const noteEl = document.getElementById("guest-port-note");
+    if (noteEl) noteEl.textContent = err.message || "บันทึกไม่สำเร็จ";
+  }
+});
 
 async function loadTlsStatus() {
   try {
