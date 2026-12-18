@@ -110,3 +110,45 @@ def test_lyric_size_from_control(tmp_path, monkeypatch):
     assert host.post("/api/lyrics", json={"font_scale": 1}).json()["lyrics"]["font_scale"] == 1.0
     assert host.post("/api/lyrics", json={"font_scale": 2.5}).status_code == 422
     asyncio.run(state.update_lyrics(font_scale=1.4))
+
+
+def test_lyric_band_colour_and_opacity_are_saved(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    state = KaraokeStateManager()
+    assert (state.lyrics["band_color"], state.lyrics["band_opacity"]) == ("#121216", 86)  # as before
+
+    snap = asyncio.run(state.update_lyrics(band_color="#1A3B8C", band_opacity=40))
+    assert (snap["lyrics"]["band_color"], snap["lyrics"]["band_opacity"]) == ("#1a3b8c", 40)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert (saved["lyric_band_color"], saved["lyric_band_opacity"]) == ("#1a3b8c", 40)
+    again = KaraokeStateManager()  # after a restart
+    assert (again.lyrics["band_color"], again.lyrics["band_opacity"]) == ("#1a3b8c", 40)
+
+    asyncio.run(state.update_lyrics(band_color="red", band_opacity=250))  # bad colour: ignored
+    assert (state.lyrics["band_color"], state.lyrics["band_opacity"]) == ("#1a3b8c", 100)
+
+
+def test_bad_saved_band_falls_back_to_the_old_band(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"lyric_band_color": "blue", "lyric_band_opacity": "half"}), encoding="utf-8")
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    lyr = KaraokeStateManager().lyrics
+    assert (lyr["band_color"], lyr["band_opacity"]) == ("#121216", 86)
+
+
+def test_lyric_band_from_control(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.auth import get_host_pin
+    from app.main import app, state
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    host = TestClient(app)
+    assert host.post("/api/lyrics", json={"band_opacity": 0}).status_code == 401
+    assert host.post("/api/auth/login", json={"pin": get_host_pin()}).status_code == 200
+    lyr = host.post("/api/lyrics", json={"band_color": "#000000", "band_opacity": 0}).json()["lyrics"]
+    assert (lyr["band_color"], lyr["band_opacity"]) == ("#000000", 0)
+    assert host.post("/api/lyrics", json={"band_color": "black"}).status_code == 422
+    assert host.post("/api/lyrics", json={"band_opacity": 101}).status_code == 422
+    asyncio.run(state.update_lyrics(band_color="#121216", band_opacity=86))

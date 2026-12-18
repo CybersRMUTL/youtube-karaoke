@@ -547,6 +547,23 @@
             </div>
             <div class="setting-row">
               <div class="setting-info">
+                <label for="band-color">สีแถบพื้นหลังซับ</label>
+                <span class="setting-sub">แถบด้านหลังเนื้อเพลงบนจอเวที</span>
+              </div>
+              <div class="btn-group set-control">
+                <input type="color" id="band-color" value="#121216" aria-label="สีแถบพื้นหลังซับ">
+                <button type="button" class="btn-secondary" id="btn-band-reset">ค่าเดิม</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="band-opacity">ความทึบของแถบ <strong id="band-opacity-readout" class="offset-val">86%</strong></label>
+                <span class="setting-sub">0% โปร่งใสทั้งหมด (ตัวหนังสือมีขอบดำ) · 100% ทึบ</span>
+              </div>
+              <input type="range" id="band-opacity" class="set-control" min="0" max="100" step="5" value="86">
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
                 <label for="font-scale">ขนาดตัวหนังสือซับ</label>
                 <span class="setting-sub">ขนาดเนื้อเพลงบนจอเวที · มาตรฐานเท่าจอคาราโอเกะทั่วไป</span>
               </div>

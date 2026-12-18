@@ -588,12 +588,23 @@ body {
   align-items: center;
   justify-content: center;
   padding: 0.9rem max(2rem, 6vw) max(1.2rem, 3vh);
-  background: rgba(18, 18, 22, 0.86);
-  backdrop-filter: var(--material-blur);
-  -webkit-backdrop-filter: var(--material-blur);
-  border-top: 0.5px solid rgba(255, 255, 255, 0.14);
+  /* Colour and opacity from Control > settings (stage.js sets these) */
+  background: var(--band-bg, rgba(18, 18, 22, 0.86));
+  backdrop-filter: var(--band-blur, var(--material-blur));
+  -webkit-backdrop-filter: var(--band-blur, var(--material-blur));
+  border-top: 0.5px solid rgba(255, 255, 255, calc(0.14 * var(--band-alpha, 1)));
   text-align: center;
-  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, calc(0.45 * var(--band-alpha, 1)));
+}
+
+/* A clear or faint band: the words get a dark outline, as on karaoke screens, so they
+   stay readable over a bright picture. */
+.lyrics-overlay[data-band="clear"] .lyric-base,
+.lyrics-overlay[data-band="clear"] .lyric-line.next {
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.95),
+    0 0 4px rgba(0, 0, 0, 0.9),
+    0 2px 6px rgba(0, 0, 0, 0.95);
 }
 
 .lyric-line {

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import secrets
 import time
 import uuid
@@ -30,6 +31,10 @@ LINE_STYLES = ("alternate", "slide", "instant")
 # being sung about 5.5% of the screen's height, as karaoke screens usually show it.
 FONT_SCALES = (1.0, 1.2, 1.4, 1.65)
 DEFAULT_FONT_SCALE = 1.4
+# The band behind the lyrics on the Stage: its colour and how solid it is (0: clear, 100:
+# solid). The defaults are the band as it always was.
+DEFAULT_BAND_COLOR = "#121216"
+DEFAULT_BAND_OPACITY = 86
 
 # Guest reactions (they float up the Stage screen) and when stars can be given.
 REACTIONS = ("👏", "❤️", "🔥", "😂", "🎉")
@@ -74,6 +79,25 @@ def _saved_eq() -> tuple[str, list[float]] | None:
     if not bands or not isinstance(preset, str):
         return None
     return preset, bands
+
+
+def _clean_band_color(value: Any) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value.lower()
+    return None
+
+
+def _clean_band_opacity(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return max(0, min(100, int(round(value))))
+
+
+def _saved_band() -> tuple[str, int]:
+    saved = read_settings()
+    color = _clean_band_color(saved.get("lyric_band_color")) or DEFAULT_BAND_COLOR
+    opacity = _clean_band_opacity(saved.get("lyric_band_opacity"))
+    return color, DEFAULT_BAND_OPACITY if opacity is None else opacity
 
 
 def _saved_font_scale() -> float:
@@ -152,6 +176,8 @@ class KaraokeStateManager:
             "duet_colors": True,  # duet lines coloured by who sings them
             "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
             "font_scale": _saved_font_scale(),  # FONT_SCALES; kept in settings.json
+            "band_color": _saved_band()[0],  # the band behind the lyrics; kept in settings.json
+            "band_opacity": _saved_band()[1],  # 0 clear .. 100 solid
             "lead_ms": _saved_lead_ms(),  # lyrics run this far ahead of the voice; kept in settings.json
             "lang": None,
             "offset_ms": 0,
@@ -695,8 +721,18 @@ class KaraokeStateManager:
         line_style: str | None = None,
         lead_ms: int | None = None,
         font_scale: float | None = None,
+        band_color: str | None = None,
+        band_opacity: int | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
+            color = _clean_band_color(band_color)
+            if color and color != self.lyrics["band_color"]:
+                self.lyrics["band_color"] = color
+                save_setting("lyric_band_color", color)
+            opacity = _clean_band_opacity(band_opacity)
+            if opacity is not None and opacity != self.lyrics["band_opacity"]:
+                self.lyrics["band_opacity"] = opacity
+                save_setting("lyric_band_opacity", opacity)
             if font_scale in FONT_SCALES and font_scale != self.lyrics["font_scale"]:
                 self.lyrics["font_scale"] = font_scale
                 save_setting("lyric_font_scale", font_scale)

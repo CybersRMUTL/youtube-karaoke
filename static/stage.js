@@ -1256,6 +1256,7 @@ async function applyState(st) {
     if (Number(st.lyrics.font_scale) > 0) {
       lyricsOverlay.style.setProperty("--lyric-scale", String(st.lyrics.font_scale));
     }
+    applyLyricBand(st.lyrics.band_color, st.lyrics.band_opacity);
   }
 
   const songChanged =
@@ -1480,6 +1481,21 @@ function setRowText(row, text, fade) {
     row.el.classList.add("swap-in");
   }
   return true;
+}
+
+// The band behind the lyrics: the host's colour and opacity (0 clear .. 100 solid). The
+// blur behind it fades with it, and a faint band gives the words a dark outline.
+function applyLyricBand(color, opacity) {
+  if (!/^#[0-9a-f]{6}$/i.test(color || "") || typeof opacity !== "number") return;
+  const a = Math.max(0, Math.min(100, opacity)) / 100;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  lyricsOverlay.style.setProperty("--band-bg", `rgba(${r}, ${g}, ${b}, ${a})`);
+  lyricsOverlay.style.setProperty("--band-alpha", String(a));
+  lyricsOverlay.style.setProperty(
+    "--band-blur",
+    a < 0.05 ? "none" : `saturate(${Math.round(100 + 80 * Math.min(1, a / 0.8))}%) blur(${Math.round(28 * Math.min(1, a / 0.8))}px)`,
+  );
+  lyricsOverlay.dataset.band = a < 0.5 ? "clear" : "solid";
 }
 
 function resetLyricRows(style) {

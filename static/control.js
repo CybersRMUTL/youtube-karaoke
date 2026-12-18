@@ -84,6 +84,9 @@ const pictureSharpen = document.getElementById("picture-sharpen");
 const duetColors = document.getElementById("duet-colors");
 const lineStyle = document.getElementById("line-style");
 const fontScale = document.getElementById("font-scale");
+const bandColor = document.getElementById("band-color");
+const bandOpacity = document.getElementById("band-opacity");
+const bandOpacityReadout = document.getElementById("band-opacity-readout");
 const leadReadout = document.getElementById("lead-readout");
 const btnLeadMinus = document.getElementById("btn-lead-minus");
 const btnLeadPlus = document.getElementById("btn-lead-plus");
@@ -456,6 +459,13 @@ function renderState(st) {
   }
   if (fontScale && lyr.font_scale && document.activeElement !== fontScale) {
     fontScale.value = String(lyr.font_scale);
+  }
+  if (bandColor && lyr.band_color && document.activeElement !== bandColor) {
+    bandColor.value = lyr.band_color;
+  }
+  if (bandOpacity && typeof lyr.band_opacity === "number" && document.activeElement !== bandOpacity) {
+    bandOpacity.value = String(lyr.band_opacity);
+    bandOpacityReadout.textContent = `${lyr.band_opacity}%`;
   }
   const subsOn = lyr.mode !== "off";
   btnToggleSubs.setAttribute("aria-pressed", String(subsOn));
@@ -1107,6 +1117,25 @@ btnKeyDown.addEventListener("click", () => {
 btnKeyUp.addEventListener("click", () => {
   const cur = roomState?.audio_fx?.pitch_semitones || 0;
   postJson("/api/audio-fx", { pitch_semitones: Math.min(10, cur + 1) });
+});
+
+// The lyric band: the Stage follows while the colour or slider moves (a few times a
+// second), and the setting is saved when let go.
+let bandSendTimer = 0;
+function sendBand(payload, now = false) {
+  clearTimeout(bandSendTimer);
+  if (now) postJson("/api/lyrics", payload);
+  else bandSendTimer = setTimeout(() => postJson("/api/lyrics", payload), 150);
+}
+bandColor?.addEventListener("input", () => sendBand({ band_color: bandColor.value }));
+bandColor?.addEventListener("change", () => sendBand({ band_color: bandColor.value }, true));
+bandOpacity?.addEventListener("input", () => {
+  bandOpacityReadout.textContent = `${bandOpacity.value}%`;
+  sendBand({ band_opacity: Number(bandOpacity.value) });
+});
+bandOpacity?.addEventListener("change", () => sendBand({ band_opacity: Number(bandOpacity.value) }, true));
+document.getElementById("btn-band-reset")?.addEventListener("click", () => {
+  sendBand({ band_color: "#121216", band_opacity: 86 }, true);
 });
 
 fontScale?.addEventListener("change", () => {

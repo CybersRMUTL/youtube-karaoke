@@ -326,6 +326,8 @@ class LyricsPayload(BaseModel):
     line_style: Literal["alternate", "slide", "instant"] | None = None
     lead_ms: int | None = Field(default=None, ge=0, le=1500)
     font_scale: Literal[1.0, 1.2, 1.4, 1.65] | None = None  # state_manager.FONT_SCALES
+    band_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    band_opacity: int | None = Field(default=None, ge=0, le=100)
 
 
 def _get_lan_ip() -> str:
@@ -1510,6 +1512,8 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         line_style=payload.line_style,
         lead_ms=payload.lead_ms,
         font_scale=payload.font_scale,
+        band_color=payload.band_color,
+        band_opacity=payload.band_opacity,
     )
 
 
