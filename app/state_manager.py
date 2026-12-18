@@ -27,10 +27,12 @@ from app.youtube_service import (
 # How Stage moves from one lyric line to the next: "alternate" (two rows sung in turn,
 # like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
 LINE_STYLES = ("alternate", "slide", "instant")
-# Lyric text size on the Stage, times the old size (1.0). 1.4 is the default: the line
-# being sung about 5.5% of the screen's height, as karaoke screens usually show it.
-FONT_SCALES = (1.0, 1.2, 1.4, 1.65)
-DEFAULT_FONT_SCALE = 1.4
+# Lyric text size on the Stage, times the first size (1.0), in steps of 0.1 (Control's
+# −/+). 2.0 is the default: the line being sung about 8% of the screen's height, as big
+# as karaoke screens show it.
+FONT_SCALE_MIN = 1.0
+FONT_SCALE_MAX = 3.0
+DEFAULT_FONT_SCALE = 2.0
 # The band behind the lyrics on the Stage: its colour and how solid it is (0: clear, 100:
 # solid). The defaults are the band as it always was.
 DEFAULT_BAND_COLOR = "#121216"
@@ -100,9 +102,15 @@ def _saved_band() -> tuple[str, int]:
     return color, DEFAULT_BAND_OPACITY if opacity is None else opacity
 
 
+def _clean_font_scale(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(max(FONT_SCALE_MIN, min(FONT_SCALE_MAX, float(value))), 1)
+
+
 def _saved_font_scale() -> float:
-    scale = read_settings().get("lyric_font_scale")
-    return scale if scale in FONT_SCALES else DEFAULT_FONT_SCALE
+    scale = _clean_font_scale(read_settings().get("lyric_font_scale"))
+    return DEFAULT_FONT_SCALE if scale is None else scale
 
 
 def _saved_line_style() -> str:
@@ -175,7 +183,7 @@ class KaraokeStateManager:
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
             "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
-            "font_scale": _saved_font_scale(),  # FONT_SCALES; kept in settings.json
+            "font_scale": _saved_font_scale(),  # 1.0 .. 3.0; kept in settings.json
             "band_color": _saved_band()[0],  # the band behind the lyrics; kept in settings.json
             "band_opacity": _saved_band()[1],  # 0 clear .. 100 solid
             "lead_ms": _saved_lead_ms(),  # lyrics run this far ahead of the voice; kept in settings.json
@@ -733,9 +741,10 @@ class KaraokeStateManager:
             if opacity is not None and opacity != self.lyrics["band_opacity"]:
                 self.lyrics["band_opacity"] = opacity
                 save_setting("lyric_band_opacity", opacity)
-            if font_scale in FONT_SCALES and font_scale != self.lyrics["font_scale"]:
-                self.lyrics["font_scale"] = font_scale
-                save_setting("lyric_font_scale", font_scale)
+            scale = _clean_font_scale(font_scale)
+            if scale is not None and scale != self.lyrics["font_scale"]:
+                self.lyrics["font_scale"] = scale
+                save_setting("lyric_font_scale", scale)
             if line_style in LINE_STYLES and line_style != self.lyrics["line_style"]:
                 self.lyrics["line_style"] = line_style
                 save_setting("lyric_line_style", line_style)

@@ -83,7 +83,14 @@ const pictureUpgrades = document.getElementById("picture-upgrades");
 const pictureSharpen = document.getElementById("picture-sharpen");
 const duetColors = document.getElementById("duet-colors");
 const lineStyle = document.getElementById("line-style");
-const fontScale = document.getElementById("font-scale");
+// Lyric size on the Stage: −/+ on the main page and in settings, steps of 0.1
+const FONT_SCALE_MIN = 1.0;
+const FONT_SCALE_MAX = 3.0;
+const FONT_SCALE_DEFAULT = 2.0;
+// Pressed quickly several times: each press counts from the last one, not from the
+// room state (which comes back a moment later).
+let fontScaleWanted = null;
+let fontScaleTimer = 0;
 const bandColor = document.getElementById("band-color");
 const bandOpacity = document.getElementById("band-opacity");
 const bandOpacityReadout = document.getElementById("band-opacity-readout");
@@ -457,9 +464,7 @@ function renderState(st) {
   if (lineStyle && lyr.line_style && document.activeElement !== lineStyle) {
     lineStyle.value = lyr.line_style;
   }
-  if (fontScale && lyr.font_scale && document.activeElement !== fontScale) {
-    fontScale.value = String(lyr.font_scale);
-  }
+  if (typeof lyr.font_scale === "number") renderFontScale(fontScaleWanted ?? lyr.font_scale);
   if (bandColor && lyr.band_color && document.activeElement !== bandColor) {
     bandColor.value = lyr.band_color;
   }
@@ -1138,8 +1143,39 @@ document.getElementById("btn-band-reset")?.addEventListener("click", () => {
   sendBand({ band_color: "#121216", band_opacity: 86 }, true);
 });
 
-fontScale?.addEventListener("change", () => {
-  postJson("/api/lyrics", { font_scale: Number(fontScale.value) });
+function renderFontScale(scale) {
+  document.querySelectorAll(".font-scale-readout").forEach((el) => {
+    el.textContent = `${scale.toFixed(1)}×`;
+  });
+  document.querySelectorAll('[data-font-step="-1"]').forEach((b) => {
+    b.disabled = scale <= FONT_SCALE_MIN;
+  });
+  document.querySelectorAll('[data-font-step="1"]').forEach((b) => {
+    b.disabled = scale >= FONT_SCALE_MAX;
+  });
+  document.querySelectorAll("[data-font-reset]").forEach((b) => {
+    b.disabled = Math.abs(scale - FONT_SCALE_DEFAULT) < 0.05;
+  });
+}
+
+function setFontScale(scale) {
+  const next = Math.round(Math.max(FONT_SCALE_MIN, Math.min(FONT_SCALE_MAX, scale)) * 10) / 10;
+  fontScaleWanted = next;
+  renderFontScale(next);
+  clearTimeout(fontScaleTimer);
+  fontScaleTimer = setTimeout(() => {
+    fontScaleWanted = null;
+  }, 1500);
+  postJson("/api/lyrics", { font_scale: next });
+}
+document.querySelectorAll("[data-font-step]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const cur = fontScaleWanted ?? roomState?.lyrics?.font_scale ?? FONT_SCALE_DEFAULT;
+    setFontScale(cur + 0.1 * Number(btn.dataset.fontStep));
+  });
+});
+document.querySelectorAll("[data-font-reset]").forEach((btn) => {
+  btn.addEventListener("click", () => setFontScale(FONT_SCALE_DEFAULT));
 });
 
 lineStyle?.addEventListener("change", () => {

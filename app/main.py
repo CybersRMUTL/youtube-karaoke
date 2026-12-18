@@ -325,7 +325,7 @@ class LyricsPayload(BaseModel):
     duet_colors: bool | None = None
     line_style: Literal["alternate", "slide", "instant"] | None = None
     lead_ms: int | None = Field(default=None, ge=0, le=1500)
-    font_scale: Literal[1.0, 1.2, 1.4, 1.65] | None = None  # state_manager.FONT_SCALES
+    font_scale: float | None = Field(default=None, ge=1.0, le=3.0)  # lyric size, steps of 0.1
     band_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     band_opacity: int | None = Field(default=None, ge=0, le=100)
 

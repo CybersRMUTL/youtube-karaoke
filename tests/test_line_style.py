@@ -85,15 +85,17 @@ def test_lyric_size_defaults_to_karaoke_size_and_is_saved(tmp_path, monkeypatch)
     path = tmp_path / "settings.json"
     monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
     state = KaraokeStateManager()
-    assert state.lyrics["font_scale"] == 1.4  # bigger than the old 1.0
+    assert state.lyrics["font_scale"] == 2.0  # twice the first size, as on karaoke screens
 
-    snap = asyncio.run(state.update_lyrics(font_scale=1.0))
-    assert snap["lyrics"]["font_scale"] == 1.0
-    assert json.loads(path.read_text(encoding="utf-8"))["lyric_font_scale"] == 1.0
-    assert KaraokeStateManager().lyrics["font_scale"] == 1.0  # after a restart
+    snap = asyncio.run(state.update_lyrics(font_scale=2.3000000000000003))  # 2.2 + 0.1
+    assert snap["lyrics"]["font_scale"] == 2.3
+    assert json.loads(path.read_text(encoding="utf-8"))["lyric_font_scale"] == 2.3
+    assert KaraokeStateManager().lyrics["font_scale"] == 2.3  # after a restart
 
-    asyncio.run(state.update_lyrics(font_scale=3.0))  # not offered: ignored
-    assert state.lyrics["font_scale"] == 1.0
+    asyncio.run(state.update_lyrics(font_scale=9.0))
+    assert state.lyrics["font_scale"] == 3.0  # held to the largest
+    asyncio.run(state.update_lyrics(font_scale=0.2))
+    assert state.lyrics["font_scale"] == 1.0  # and the smallest
 
 
 def test_lyric_size_from_control(tmp_path, monkeypatch):
@@ -104,12 +106,12 @@ def test_lyric_size_from_control(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
     host = TestClient(app)
-    assert host.post("/api/lyrics", json={"font_scale": 1.65}).status_code == 401
+    assert host.post("/api/lyrics", json={"font_scale": 2.5}).status_code == 401
     assert host.post("/api/auth/login", json={"pin": get_host_pin()}).status_code == 200
-    assert host.post("/api/lyrics", json={"font_scale": 1.65}).json()["lyrics"]["font_scale"] == 1.65
+    assert host.post("/api/lyrics", json={"font_scale": 2.5}).json()["lyrics"]["font_scale"] == 2.5
     assert host.post("/api/lyrics", json={"font_scale": 1}).json()["lyrics"]["font_scale"] == 1.0
-    assert host.post("/api/lyrics", json={"font_scale": 2.5}).status_code == 422
-    asyncio.run(state.update_lyrics(font_scale=1.4))
+    assert host.post("/api/lyrics", json={"font_scale": 3.5}).status_code == 422
+    asyncio.run(state.update_lyrics(font_scale=2.0))
 
 
 def test_lyric_band_colour_and_opacity_are_saved(tmp_path, monkeypatch):

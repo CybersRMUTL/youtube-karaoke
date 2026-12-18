@@ -614,9 +614,9 @@ body {
   line-height: 1.35;
 }
 
-/* --lyric-scale: the host's lyric size (Control > settings), 1.4 unless changed */
+/* --lyric-scale: the host's lyric size (Control's −/+), 2 unless changed */
 .lyrics-overlay {
-  --lyric-scale: 1.4;
+  --lyric-scale: 2;
 }
 
 .lyric-line.active {

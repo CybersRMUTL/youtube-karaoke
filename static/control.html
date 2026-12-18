@@ -263,6 +263,16 @@
             <span class="stage-screens" id="stage-screens" role="status" aria-live="polite"></span>
           </div>
 
+          <div class="text-size-bar" role="group" aria-label="ขนาดตัวหนังสือซับบนจอเวที">
+            <span class="key-bar-label">ตัวหนังสือซับ:</span>
+            <div class="key-fine">
+              <button type="button" class="icon-btn" data-font-step="-1" aria-label="ลดขนาดตัวหนังสือซับ">−</button>
+              <span class="key-val font-scale-readout">2.0×</span>
+              <button type="button" class="icon-btn" data-font-step="1" aria-label="เพิ่มขนาดตัวหนังสือซับ">+</button>
+            </div>
+            <button type="button" class="btn-secondary font-scale-reset" data-font-reset>ขนาดมาตรฐาน</button>
+          </div>
+
           <div class="key-bar" role="group" aria-label="ปรับคีย์เพลง">
             <span class="key-bar-label">คีย์:</span>
             <div class="key-presets">
@@ -564,15 +574,14 @@
             </div>
             <div class="setting-row">
               <div class="setting-info">
-                <label for="font-scale">ขนาดตัวหนังสือซับ</label>
-                <span class="setting-sub">ขนาดเนื้อเพลงบนจอเวที · มาตรฐานเท่าจอคาราโอเกะทั่วไป</span>
+                <span>ขนาดตัวหนังสือซับ</span>
+                <span class="setting-sub">ขนาดเนื้อเพลงบนจอเวที (ปรับที่หน้าหลักได้ด้วย) · มาตรฐาน 2.0× เท่าจอคาราโอเกะทั่วไป</span>
               </div>
-              <select id="font-scale" class="set-control">
-                <option value="1">เล็ก (แบบเดิม)</option>
-                <option value="1.2">กลาง</option>
-                <option value="1.4" selected>มาตรฐาน</option>
-                <option value="1.65">ใหญ่มาก</option>
-              </select>
+              <div class="key-fine set-control" role="group" aria-label="ขนาดตัวหนังสือซับ">
+                <button type="button" class="icon-btn" data-font-step="-1" aria-label="ลดขนาดตัวหนังสือซับ">−</button>
+                <span class="key-val font-scale-readout">2.0×</span>
+                <button type="button" class="icon-btn" data-font-step="1" aria-label="เพิ่มขนาดตัวหนังสือซับ">+</button>
+              </div>
             </div>
             <div class="setting-row">
               <div class="setting-info">
