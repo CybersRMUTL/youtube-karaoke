@@ -116,7 +116,7 @@ async def lifespan(_app: FastAPI):
         asyncio.get_running_loop().create_task(_warm_up_lyric_model())
     restored = state.restore_room(ROOM_PATH)
     if restored:
-        print(f"[Queue] คิวเดิมกลับมา {restored} เพลง (เพลงบนเวทีหยุดไว้ที่เดิม กดเล่นต่อได้)", flush=True)
+        print(f"[Queue] คิวเดิมกลับมา {restored} เพลง (เพลงที่ค้างบนเวทีกลับไปอยู่หัวคิว)", flush=True)
     watcher = asyncio.get_running_loop().create_task(_keep_room_ready())
     backups = asyncio.get_running_loop().create_task(_backup_on_schedule())
     pin = get_host_pin()
@@ -1165,7 +1165,7 @@ async def _keep_room_ready() -> None:
             await state.announce_rating_if_open()
         except Exception as exc:
             print(f"[Rating] announcing failed: {exc}", flush=True)
-        state.save_room()  # where the song on stage is, so a crash resumes near there
+        state.save_room()  # the song on stage too, so a crash puts it back at the top of the queue
         try:
             _prepare_upcoming()
         except Exception as exc:

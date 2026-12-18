@@ -40,13 +40,16 @@ def test_queue_and_song_on_stage_come_back_after_a_restart(tmp_path):
 
     second = KaraokeStateManager()
     assert second.restore_room(path) == 3
+    # The song left on stage waits at the top of the queue; the stage starts empty.
+    assert second.current_song is None
+    assert [q["video_id"] for q in second.queue] == ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+    assert [q["queue_id"] for q in second.queue[1:]] == kept_ids  # guests still own their songs
+    assert second.queue[1]["requested_by"] == "มิ้นท์"
+    assert second.playback["is_playing"] is False
+    # Play starts it from the beginning.
+    asyncio.run(second.update_playback(is_playing=True))
     assert second.current_song["video_id"] == "aaaaaaaaaaa"
-    assert [q["video_id"] for q in second.queue] == ["bbbbbbbbbbb", "ccccccccccc"]
-    assert [q["queue_id"] for q in second.queue] == kept_ids  # guests still own their songs
-    assert second.queue[0]["requested_by"] == "มิ้นท์"
-    assert second.playback["is_playing"] is False  # paused where it was
-    assert second.playback["position"] == pytest.approx(73.0)
-    assert second.playback["seek_to"] == pytest.approx(73.0)
+    assert second.playback["position"] == 0.0
 
 
 def test_queue_is_written_when_it_changes_and_not_otherwise(tmp_path):

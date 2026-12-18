@@ -226,8 +226,9 @@ class KaraokeStateManager:
     # --- The queue survives a restart ----------------------------------------------------
 
     def restore_room(self, path: Path) -> int:
-        """Load the queue and the song on stage kept in `path`, and keep them there from now
-        on. The song comes back paused where it was. Returns how many songs came back."""
+        """Load the queue kept in `path`, and keep it there from now on. The song that was
+        on stage goes back to the top of the queue: the stage starts empty, since no Stage
+        page is open yet to play it. Returns how many songs came back."""
         self._room_path = path
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -246,20 +247,10 @@ class KaraokeStateManager:
             return out
 
         self.queue = [q for q in (clean(i) for i in data.get("queue") or []) if q]
-        self.current_song = clean(data.get("current_song"))
-        if self.current_song is not None:
-            try:
-                pos = max(0.0, float(data.get("position") or 0.0))
-            except (TypeError, ValueError):
-                pos = 0.0
-            self.playback.update(
-                is_playing=False,
-                position=pos,
-                duration=float(self.current_song["duration"]),
-                seek_to=pos,
-            )
-            self.playback["seek_nonce"] += 1
-            self._position_updated_at = time.monotonic()
+        on_stage = clean(data.get("current_song"))
+        if on_stage is not None:
+            self.queue.insert(0, on_stage)
+        self.current_song = None
         self._room_saved = (self._room_json(), self.current_playhead()[1])
         return len(self.queue) + (1 if self.current_song else 0)
 
