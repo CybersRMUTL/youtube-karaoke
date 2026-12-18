@@ -26,6 +26,10 @@ from app.youtube_service import (
 # How Stage moves from one lyric line to the next: "alternate" (two rows sung in turn,
 # like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
 LINE_STYLES = ("alternate", "slide", "instant")
+# Lyric text size on the Stage, times the old size (1.0). 1.4 is the default: the line
+# being sung about 5.5% of the screen's height, as karaoke screens usually show it.
+FONT_SCALES = (1.0, 1.2, 1.4, 1.65)
+DEFAULT_FONT_SCALE = 1.4
 
 # Guest reactions (they float up the Stage screen) and when stars can be given.
 REACTIONS = ("👏", "❤️", "🔥", "😂", "🎉")
@@ -70,6 +74,11 @@ def _saved_eq() -> tuple[str, list[float]] | None:
     if not bands or not isinstance(preset, str):
         return None
     return preset, bands
+
+
+def _saved_font_scale() -> float:
+    scale = read_settings().get("lyric_font_scale")
+    return scale if scale in FONT_SCALES else DEFAULT_FONT_SCALE
 
 
 def _saved_line_style() -> str:
@@ -142,6 +151,7 @@ class KaraokeStateManager:
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
             "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
+            "font_scale": _saved_font_scale(),  # FONT_SCALES; kept in settings.json
             "lead_ms": _saved_lead_ms(),  # lyrics run this far ahead of the voice; kept in settings.json
             "lang": None,
             "offset_ms": 0,
@@ -684,8 +694,12 @@ class KaraokeStateManager:
         duet_colors: bool | None = None,
         line_style: str | None = None,
         lead_ms: int | None = None,
+        font_scale: float | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
+            if font_scale in FONT_SCALES and font_scale != self.lyrics["font_scale"]:
+                self.lyrics["font_scale"] = font_scale
+                save_setting("lyric_font_scale", font_scale)
             if line_style in LINE_STYLES and line_style != self.lyrics["line_style"]:
                 self.lyrics["line_style"] = line_style
                 save_setting("lyric_line_style", line_style)

@@ -1253,6 +1253,9 @@ async function applyState(st) {
 
   if (st.lyrics) {
     currentLyricsConfig = { ...st.lyrics };
+    if (Number(st.lyrics.font_scale) > 0) {
+      lyricsOverlay.style.setProperty("--lyric-scale", String(st.lyrics.font_scale));
+    }
   }
 
   const songChanged =

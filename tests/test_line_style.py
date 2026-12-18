@@ -79,3 +79,34 @@ def test_bad_saved_lyric_lead_falls_back_to_default(tmp_path, monkeypatch):
     path.write_text(json.dumps({"lyric_lead_ms": "soon"}), encoding="utf-8")
     monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
     assert KaraokeStateManager().lyrics["lead_ms"] == 500
+
+
+def test_lyric_size_defaults_to_karaoke_size_and_is_saved(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    state = KaraokeStateManager()
+    assert state.lyrics["font_scale"] == 1.4  # bigger than the old 1.0
+
+    snap = asyncio.run(state.update_lyrics(font_scale=1.0))
+    assert snap["lyrics"]["font_scale"] == 1.0
+    assert json.loads(path.read_text(encoding="utf-8"))["lyric_font_scale"] == 1.0
+    assert KaraokeStateManager().lyrics["font_scale"] == 1.0  # after a restart
+
+    asyncio.run(state.update_lyrics(font_scale=3.0))  # not offered: ignored
+    assert state.lyrics["font_scale"] == 1.0
+
+
+def test_lyric_size_from_control(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.auth import get_host_pin
+    from app.main import app, state
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    host = TestClient(app)
+    assert host.post("/api/lyrics", json={"font_scale": 1.65}).status_code == 401
+    assert host.post("/api/auth/login", json={"pin": get_host_pin()}).status_code == 200
+    assert host.post("/api/lyrics", json={"font_scale": 1.65}).json()["lyrics"]["font_scale"] == 1.65
+    assert host.post("/api/lyrics", json={"font_scale": 1}).json()["lyrics"]["font_scale"] == 1.0
+    assert host.post("/api/lyrics", json={"font_scale": 2.5}).status_code == 422
+    asyncio.run(state.update_lyrics(font_scale=1.4))

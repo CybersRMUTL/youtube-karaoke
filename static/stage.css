@@ -603,8 +603,13 @@ body {
   line-height: 1.35;
 }
 
+/* --lyric-scale: the host's lyric size (Control > settings), 1.4 unless changed */
+.lyrics-overlay {
+  --lyric-scale: 1.4;
+}
+
 .lyric-line.active {
-  font-size: clamp(1.3rem, 2.9vw, 2.65rem);
+  font-size: calc(clamp(1.3rem, 2.9vw, 2.65rem) * var(--lyric-scale));
   font-weight: 700;
 }
 
@@ -712,7 +717,7 @@ body {
 
 .lyric-line.next {
   margin-top: 0.3rem;
-  font-size: clamp(1rem, 1.9vw, 1.4rem);
+  font-size: calc(clamp(1rem, 1.9vw, 1.4rem) * var(--lyric-scale));
   font-weight: 600;
   color: rgba(235, 235, 245, 0.6);
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);

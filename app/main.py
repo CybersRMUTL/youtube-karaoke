@@ -325,6 +325,7 @@ class LyricsPayload(BaseModel):
     duet_colors: bool | None = None
     line_style: Literal["alternate", "slide", "instant"] | None = None
     lead_ms: int | None = Field(default=None, ge=0, le=1500)
+    font_scale: Literal[1.0, 1.2, 1.4, 1.65] | None = None  # state_manager.FONT_SCALES
 
 
 def _get_lan_ip() -> str:
@@ -1508,6 +1509,7 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         duet_colors=payload.duet_colors,
         line_style=payload.line_style,
         lead_ms=payload.lead_ms,
+        font_scale=payload.font_scale,
     )
 
 
