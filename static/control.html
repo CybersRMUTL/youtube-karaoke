@@ -557,8 +557,18 @@
             </div>
             <div class="setting-row">
               <div class="setting-info">
+                <label for="lyric-look">รูปแบบซับ</label>
+                <span class="setting-sub">คลาสสิก: สองบรรทัดเท่ากัน บนชิดซ้าย ล่างชิดขวา ตัวขาวขอบดำเปลี่ยนเป็นสีฟ้าตามจังหวะ มีจุดนับถอยหลังก่อนร้อง</span>
+              </div>
+              <select id="lyric-look" class="set-control">
+                <option value="band" selected>แถบพื้นหลัง (บรรทัดร้องตัวใหญ่)</option>
+                <option value="classic">คาราโอเกะคลาสสิก</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
                 <label for="band-color">สีแถบพื้นหลังซับ</label>
-                <span class="setting-sub">แถบด้านหลังเนื้อเพลงบนจอเวที</span>
+                <span class="setting-sub">แถบด้านหลังเนื้อเพลงบนจอเวที ใช้ได้ทั้งสองรูปแบบ</span>
               </div>
               <div class="btn-group set-control">
                 <input type="color" id="band-color" value="#121216" aria-label="สีแถบพื้นหลังซับ">
@@ -568,7 +578,7 @@
             <div class="setting-row">
               <div class="setting-info">
                 <label for="band-opacity">ความทึบของแถบ <strong id="band-opacity-readout" class="offset-val">86%</strong></label>
-                <span class="setting-sub">0% โปร่งใสทั้งหมด (ตัวหนังสือมีขอบดำ) · 100% ทึบ</span>
+                <span class="setting-sub">0% โปร่งใสทั้งหมด (ตัวหนังสือมีขอบดำ) · 100% ทึบ บังซับที่ฝังมากับวิดีโอได้</span>
               </div>
               <input type="range" id="band-opacity" class="set-control" min="0" max="100" step="5" value="86">
             </div>
@@ -583,7 +593,7 @@
                 <button type="button" class="icon-btn" data-font-step="1" aria-label="เพิ่มขนาดตัวหนังสือซับ">+</button>
               </div>
             </div>
-            <div class="setting-row">
+            <div class="setting-row" id="line-style-row">
               <div class="setting-info">
                 <label for="line-style">การเปลี่ยนบรรทัดซับ</label>
                 <span class="setting-sub">ตัวใหญ่กำลังร้อง ตัวเล็กรอคิว</span>

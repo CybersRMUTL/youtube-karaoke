@@ -324,6 +324,7 @@ class LyricsPayload(BaseModel):
     reset_lrc: bool = False
     duet_colors: bool | None = None
     line_style: Literal["alternate", "slide", "instant"] | None = None
+    look: Literal["band", "classic"] | None = None
     lead_ms: int | None = Field(default=None, ge=0, le=1500)
     font_scale: float | None = Field(default=None, ge=1.0, le=3.0)  # lyric size, steps of 0.1
     band_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -1510,6 +1511,7 @@ async def api_lyrics(payload: LyricsPayload) -> dict[str, Any]:
         reset_lrc=payload.reset_lrc,
         duet_colors=payload.duet_colors,
         line_style=payload.line_style,
+        look=payload.look,
         lead_ms=payload.lead_ms,
         font_scale=payload.font_scale,
         band_color=payload.band_color,

@@ -83,6 +83,8 @@ const pictureUpgrades = document.getElementById("picture-upgrades");
 const pictureSharpen = document.getElementById("picture-sharpen");
 const duetColors = document.getElementById("duet-colors");
 const lineStyle = document.getElementById("line-style");
+const lyricLook = document.getElementById("lyric-look");
+const lineStyleRow = document.getElementById("line-style-row");
 // Lyric size on the Stage: −/+ on the main page and in settings, steps of 0.1
 const FONT_SCALE_MIN = 1.0;
 const FONT_SCALE_MAX = 3.0;
@@ -464,6 +466,11 @@ function renderState(st) {
   if (lineStyle && lyr.line_style && document.activeElement !== lineStyle) {
     lineStyle.value = lyr.line_style;
   }
+  if (lyricLook && lyr.look && document.activeElement !== lyricLook) {
+    lyricLook.value = lyr.look;
+  }
+  // The classic look always sings the rows in turn: its own way of changing lines.
+  if (lineStyleRow) lineStyleRow.hidden = lyr.look === "classic";
   if (typeof lyr.font_scale === "number") renderFontScale(fontScaleWanted ?? lyr.font_scale);
   if (bandColor && lyr.band_color && document.activeElement !== bandColor) {
     bandColor.value = lyr.band_color;
@@ -1180,6 +1187,10 @@ document.querySelectorAll("[data-font-reset]").forEach((btn) => {
 
 lineStyle?.addEventListener("change", () => {
   postJson("/api/lyrics", { line_style: lineStyle.value });
+});
+
+lyricLook?.addEventListener("change", () => {
+  postJson("/api/lyrics", { look: lyricLook.value });
 });
 
 function nudgeLyricLead(delta) {

@@ -27,6 +27,10 @@ from app.youtube_service import (
 # How Stage moves from one lyric line to the next: "alternate" (two rows sung in turn,
 # like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
 LINE_STYLES = ("alternate", "slide", "instant")
+# How the lyrics look on the Stage: "band" (the sung line big over a band, the next one
+# small) or "classic" (two rows the same size, top left and bottom right, outlined text
+# whose colour changes as it is sung, dots counting in, as karaoke machines show them).
+LYRIC_LOOKS = ("band", "classic")
 # Lyric text size on the Stage, times the first size (1.0), in steps of 0.1 (Control's
 # −/+). 2.0 is the default: the line being sung about 8% of the screen's height, as big
 # as karaoke screens show it.
@@ -113,6 +117,11 @@ def _saved_font_scale() -> float:
     return DEFAULT_FONT_SCALE if scale is None else scale
 
 
+def _saved_look() -> str:
+    look = read_settings().get("lyric_look")
+    return look if look in LYRIC_LOOKS else "band"
+
+
 def _saved_line_style() -> str:
     style = read_settings().get("lyric_line_style")
     return style if style in LINE_STYLES else "alternate"
@@ -182,6 +191,7 @@ class KaraokeStateManager:
         self.lyrics: dict[str, Any] = {
             "mode": "auto",  # "auto" | "always" | "off"
             "duet_colors": True,  # duet lines coloured by who sings them
+            "look": _saved_look(),  # LYRIC_LOOKS; kept in settings.json
             "line_style": _saved_line_style(),  # LINE_STYLES; kept in settings.json
             "font_scale": _saved_font_scale(),  # 1.0 .. 3.0; kept in settings.json
             "band_color": _saved_band()[0],  # the band behind the lyrics; kept in settings.json
@@ -718,6 +728,7 @@ class KaraokeStateManager:
         reset_lrc: bool = False,
         duet_colors: bool | None = None,
         line_style: str | None = None,
+        look: str | None = None,
         lead_ms: int | None = None,
         font_scale: float | None = None,
         band_color: str | None = None,
@@ -736,6 +747,9 @@ class KaraokeStateManager:
             if scale is not None and scale != self.lyrics["font_scale"]:
                 self.lyrics["font_scale"] = scale
                 save_setting("lyric_font_scale", scale)
+            if look in LYRIC_LOOKS and look != self.lyrics["look"]:
+                self.lyrics["look"] = look
+                save_setting("lyric_look", look)
             if line_style in LINE_STYLES and line_style != self.lyrics["line_style"]:
                 self.lyrics["line_style"] = line_style
                 save_setting("lyric_line_style", line_style)

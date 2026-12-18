@@ -154,3 +154,37 @@ def test_lyric_band_from_control(tmp_path, monkeypatch):
     assert host.post("/api/lyrics", json={"band_color": "black"}).status_code == 422
     assert host.post("/api/lyrics", json={"band_opacity": 101}).status_code == 422
     asyncio.run(state.update_lyrics(band_color="#121216", band_opacity=86))
+
+
+def test_lyric_look_defaults_to_band_and_is_saved(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", path)
+    state = KaraokeStateManager()
+    assert state.lyrics["look"] == "band"
+
+    snap = asyncio.run(state.update_lyrics(look="classic"))
+    assert snap["lyrics"]["look"] == "classic"
+    assert json.loads(path.read_text(encoding="utf-8"))["lyric_look"] == "classic"
+    assert KaraokeStateManager().lyrics["look"] == "classic"  # after a restart
+
+    asyncio.run(state.update_lyrics(look="neon"))  # unknown: ignored
+    assert state.lyrics["look"] == "classic"
+    path.write_text(json.dumps({"lyric_look": "neon"}), encoding="utf-8")
+    assert KaraokeStateManager().lyrics["look"] == "band"
+
+
+def test_lyric_look_from_control(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.auth import get_host_pin
+    from app.main import app, state
+
+    monkeypatch.setattr(ys, "_SETTINGS_PATH", tmp_path / "settings.json")
+    host = TestClient(app)
+    assert host.post("/api/lyrics", json={"look": "classic"}).status_code == 401
+    assert host.post("/api/auth/login", json={"pin": get_host_pin()}).status_code == 200
+    assert host.post("/api/lyrics", json={"look": "classic"}).json()["lyrics"]["look"] == "classic"
+    assert host.post("/api/lyrics", json={"look": "neon"}).status_code == 422
+    html = host.get("/control").text
+    assert 'id="lyric-look"' in html and 'value="classic"' in html
+    asyncio.run(state.update_lyrics(look="band"))

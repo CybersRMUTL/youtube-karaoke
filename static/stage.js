@@ -49,11 +49,13 @@ const lyricsOverlay = document.getElementById("lyrics-overlay");
 // Two rows of lyrics. Which one is sung (big, sweeping) and which waits (small) depends on
 // the line style chosen in Control: "alternate" sings them in turn, top then bottom, so no
 // text ever moves; "slide" and "instant" always sing the top row and move the next line up.
+// The "classic" look sings them in turn too, both rows the same size.
 const lyricRows = ["lyric-current", "lyric-next"].map((id) => ({
   el: document.getElementById(id),
   base: document.getElementById(`${id}-base`),
   fill: document.getElementById(`${id}-fill`),
   tag: document.getElementById(`${id}-tag`),
+  count: document.getElementById(`${id}-count`),
 }));
 // The row being sung: the sweep draws on these.
 let lyricCurrentEl = lyricRows[0].el;
@@ -1508,7 +1510,30 @@ function resetLyricRows(style) {
     row.el.classList.remove("swap-in");
     row.base.textContent = "";
     row.fill.textContent = "";
+    row.count.hidden = true;
   });
+}
+
+// The classic look counts in to a line after a rest, as karaoke machines do: four dots
+// above where it starts, one going out every COUNT_STEP_MS, the last as the line begins.
+// Only after a rest at least COUNT_AFTER_REST_MS long (and before the first line).
+const COUNT_DOTS = 4;
+const COUNT_STEP_MS = 800;
+const COUNT_AFTER_REST_MS = 4000;
+
+function countDots(lines, upcomingIdx, nowMs) {
+  const line = lines[upcomingIdx];
+  if (!line) return 0;
+  const rest = upcomingIdx === 0 ? Infinity : line.start_ms - lines[upcomingIdx - 1].end_ms;
+  const until = line.start_ms - nowMs;
+  if (rest < COUNT_AFTER_REST_MS || until <= 0 || until > COUNT_DOTS * COUNT_STEP_MS) return 0;
+  return Math.min(COUNT_DOTS, Math.ceil(until / COUNT_STEP_MS));
+}
+
+function showCount(row, dots) {
+  row.count.hidden = dots <= 0;
+  const text = "●".repeat(Math.max(0, dots));
+  if (row.count.textContent !== text) row.count.textContent = text;
 }
 
 // "slide": the line that waited below glides up into the sung row, growing as it goes, and
@@ -1553,13 +1578,44 @@ function slideUp(top, bottom, applyText) {
 
 // Draw one frame of lyrics. sungIdx: the line being sung (or just sung, in a short gap),
 // -1 in a longer rest; upcomingIdx: the next line to come in a rest.
-function renderLyricRows(lines, sungIdx, progress, upcomingIdx) {
-  const style = ["alternate", "slide", "instant"].includes(currentLyricsConfig.line_style)
-    ? currentLyricsConfig.line_style
-    : "alternate";
+function renderLyricRows(lines, sungIdx, progress, upcomingIdx, nowMs) {
+  const style =
+    currentLyricsConfig.look === "classic"
+      ? "classic"
+      : ["alternate", "slide", "instant"].includes(currentLyricsConfig.line_style)
+        ? currentLyricsConfig.line_style
+        : "alternate";
   if (style !== lyricStyleShown) resetLyricRows(style);
   const line = sungIdx >= 0 ? lines[sungIdx] : null;
   const nextLine = sungIdx >= 0 ? lines[sungIdx + 1] || null : lines[upcomingIdx] || null;
+
+  if (style === "classic") {
+    // Line i on row i % 2, the other row already showing the line after it; the text
+    // changes at once, as on a karaoke machine. A rest shows only the coming line.
+    if (line) {
+      const sung = lyricRows[sungIdx % 2];
+      const other = lyricRows[(sungIdx + 1) % 2];
+      setRowRole(sung, true);
+      setRowRole(other, false);
+      singRow(sung);
+      setRowText(sung, line.text, false);
+      setRowText(other, nextLine ? nextLine.text : "", false);
+      setLyricSweep(progress);
+      lyricRows.forEach((row) => showCount(row, 0));
+      showSingers(line, nextLine, sung.el, other.el);
+    } else {
+      const waits = lyricRows[upcomingIdx % 2];
+      const rests = lyricRows[(upcomingIdx + 1) % 2];
+      setRowRole(waits, false);
+      setRowRole(rests, false);
+      setRowText(waits, nextLine.text, false);
+      setRowText(rests, "", false);
+      showCount(waits, countDots(lines, upcomingIdx, nowMs));
+      showCount(rests, 0);
+      showSingers(null, nextLine, rests.el, waits.el);
+    }
+    return;
+  }
 
   if (style === "alternate") {
     if (line) {
@@ -1684,13 +1740,13 @@ function updateLyricsFrame() {
       }
 
       if (activeIdx !== -1) {
-        renderLyricRows(lines, activeIdx, progress, -1);
+        renderLyricRows(lines, activeIdx, progress, -1, nowMs);
         lyricsOverlay.hidden = false;
       } else {
         // Show upcoming line during intro or instrumental gaps (up to 30s)
         const upIdx = lines.findIndex((ln) => ln.start_ms > nowMs && ln.start_ms - nowMs < 30000);
         if (upIdx !== -1) {
-          renderLyricRows(lines, -1, 0, upIdx);
+          renderLyricRows(lines, -1, 0, upIdx, nowMs);
           lyricsOverlay.hidden = false;
         } else {
           lyricsOverlay.hidden = true;

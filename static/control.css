@@ -1189,6 +1189,10 @@ input[type="range"] {
   min-height: 3.1rem;
 }
 
+.setting-row[hidden] {
+  display: none;
+}
+
 .setting-row + .setting-row {
   border-top: 1px solid var(--border);
 }

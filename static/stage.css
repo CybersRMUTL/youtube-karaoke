@@ -734,6 +734,88 @@ body {
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
 }
 
+/* คาราโอเกะคลาสสิก: two rows the same size, the top one at the left and the bottom one at
+   the right; white words with a black outline, turning blue with a white outline as they
+   are sung. The band (its colour and opacity) works as in the other look: solid, it
+   covers subtitles burned into the video. The outline scales with the text. */
+.lyrics-overlay[data-line-style="classic"] {
+  --outline: 0.055em;
+  --classic-sung: #1e9bff;
+}
+.lyrics-overlay[data-line-style="classic"] .lyrics-backdrop {
+  align-items: stretch;
+  padding-inline: max(2rem, 7vw);
+}
+.lyrics-overlay[data-line-style="classic"] .lyric-line,
+.lyrics-overlay[data-line-style="classic"] .lyric-line.next {
+  font-size: calc(clamp(1.3rem, 2.9vw, 2.65rem) * var(--lyric-scale));
+  font-weight: 800;
+  margin: 0.1rem 0;
+  color: #fff;
+  text-shadow: none;
+}
+.lyrics-overlay[data-line-style="classic"] #lyric-current {
+  align-self: flex-start;
+  text-align: start;
+}
+.lyrics-overlay[data-line-style="classic"] #lyric-next {
+  align-self: flex-end;
+  text-align: end;
+}
+.lyrics-overlay[data-line-style="classic"] .lyric-line .lyric-base {
+  color: #fff;
+  text-shadow:
+    calc(-1 * var(--outline)) calc(-1 * var(--outline)) 0 #000,
+    0 calc(-1 * var(--outline)) 0 #000,
+    var(--outline) calc(-1 * var(--outline)) 0 #000,
+    calc(-1 * var(--outline)) 0 0 #000,
+    var(--outline) 0 0 #000,
+    calc(-1 * var(--outline)) var(--outline) 0 #000,
+    0 var(--outline) 0 #000,
+    var(--outline) var(--outline) 0 #000,
+    0 0.08em 0.18em rgba(0, 0, 0, 0.6);
+}
+.lyrics-overlay[data-line-style="classic"] .lyric-line .lyric-fill {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--classic-sung);
+  filter: none;
+  text-shadow:
+    calc(-1 * var(--outline)) calc(-1 * var(--outline)) 0 #fff,
+    0 calc(-1 * var(--outline)) 0 #fff,
+    var(--outline) calc(-1 * var(--outline)) 0 #fff,
+    calc(-1 * var(--outline)) 0 0 #fff,
+    var(--outline) 0 0 #fff,
+    calc(-1 * var(--outline)) var(--outline) 0 #fff,
+    0 var(--outline) 0 #fff,
+    var(--outline) var(--outline) 0 #fff;
+}
+/* Duets: the colour the words turn says who sings them. */
+.lyrics-overlay[data-line-style="classic"] .lyric-line[data-singer="m"] .lyric-fill { color: #1e9bff; }
+.lyrics-overlay[data-line-style="classic"] .lyric-line[data-singer="f"] .lyric-fill { color: #ff2d6f; }
+.lyrics-overlay[data-line-style="classic"] .lyric-line[data-singer="both"] .lyric-fill { color: #b347ff; }
+.lyrics-overlay[data-line-style="classic"] .lyric-line.next[data-singer]::before {
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000;
+}
+.lyrics-overlay[data-line-style="classic"] .lyric-line.next[data-singer="m"] { color: #64d2ff; }
+.lyrics-overlay[data-line-style="classic"] .lyric-line.next[data-singer="f"] { color: #ff8fa6; }
+.lyrics-overlay[data-line-style="classic"] .lyric-line.next[data-singer="both"] { color: #d6a6ff; }
+
+/* The count-in: dots above where the coming line starts, going out one by one. */
+.lyric-count {
+  position: absolute;
+  inset-inline-start: 0;
+  bottom: 100%;
+  font-size: 0.5em;
+  letter-spacing: 0.35em;
+  line-height: 1;
+  color: var(--classic-sung, #1e9bff);
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 4px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+}
+.lyric-count[hidden] { display: none; }
+
 /* Audio Unlock Overlay */
 .unlock-overlay {
   position: absolute;
