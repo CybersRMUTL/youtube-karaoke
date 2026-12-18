@@ -734,8 +734,7 @@ body {
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
 }
 
-/* คาราโอเกะคลาสสิก: two rows the same size, the top one at the left and the bottom one at
-   the right; white words with a black outline, turning blue with a white outline as they
+/* คาราโอเกะคลาสสิก: two rows the same size, both centred; white words with a black outline, turning blue with a white outline as they
    are sung. The band (its colour and opacity) works as in the other look: solid, it
    covers subtitles burned into the video. The outline scales with the text. */
 .lyrics-overlay[data-line-style="classic"] {
@@ -743,7 +742,6 @@ body {
   --classic-sung: #1e9bff;
 }
 .lyrics-overlay[data-line-style="classic"] .lyrics-backdrop {
-  align-items: stretch;
   padding-inline: max(2rem, 7vw);
 }
 .lyrics-overlay[data-line-style="classic"] .lyric-line,
@@ -753,14 +751,6 @@ body {
   margin: 0.1rem 0;
   color: #fff;
   text-shadow: none;
-}
-.lyrics-overlay[data-line-style="classic"] #lyric-current {
-  align-self: flex-start;
-  text-align: start;
-}
-.lyrics-overlay[data-line-style="classic"] #lyric-next {
-  align-self: flex-end;
-  text-align: end;
 }
 .lyrics-overlay[data-line-style="classic"] .lyric-line .lyric-base {
   color: #fff;

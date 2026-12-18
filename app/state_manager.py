@@ -28,7 +28,7 @@ from app.youtube_service import (
 # like a karaoke machine), "slide" (the next line glides up), "instant" (the old swap).
 LINE_STYLES = ("alternate", "slide", "instant")
 # How the lyrics look on the Stage: "band" (the sung line big over a band, the next one
-# small) or "classic" (two rows the same size, top left and bottom right, outlined text
+# small) or "classic" (two rows the same size, centred, outlined text
 # whose colour changes as it is sung, dots counting in, as karaoke machines show them).
 LYRIC_LOOKS = ("band", "classic")
 # Lyric text size on the Stage, times the first size (1.0), in steps of 0.1 (Control's
