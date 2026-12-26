@@ -890,6 +890,7 @@ def test_playlist_songs_get_prepared_one_step_at_a_time_when_the_room_is_idle(mo
     monkeypatch.setattr(app_main, "ai_is_busy", lambda: False)
     monkeypatch.setattr(app_main, "is_downloading", lambda: False)
     monkeypatch.setattr(app_main, "downloads_backing_off", lambda: False)
+    monkeypatch.setattr(app_main, "get_playlist_prefetch", lambda: True)
     monkeypatch.setattr(app_main.lyric_align_service, "is_available", lambda: True)
     monkeypatch.setattr(
         app_main.lyric_align_service, "get_emissions_path",

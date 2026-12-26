@@ -80,6 +80,7 @@ const lyricsMode = document.getElementById("lyrics-mode");
 const foreignLyrics = document.getElementById("foreign-lyrics");
 const videoQuality = document.getElementById("video-quality");
 const pictureUpgrades = document.getElementById("picture-upgrades");
+const playlistPrefetch = document.getElementById("playlist-prefetch");
 const pictureSharpen = document.getElementById("picture-sharpen");
 const duetColors = document.getElementById("duet-colors");
 const lineStyle = document.getElementById("line-style");
@@ -533,6 +534,9 @@ function renderState(st) {
   }
   if (pictureUpgrades && typeof st.picture_upgrades === "boolean" && document.activeElement !== pictureUpgrades) {
     pictureUpgrades.value = st.picture_upgrades ? "on" : "off";
+  }
+  if (playlistPrefetch && typeof st.playlist_prefetch === "boolean" && document.activeElement !== playlistPrefetch) {
+    playlistPrefetch.value = st.playlist_prefetch ? "on" : "off";
   }
   if (pictureSharpen && typeof st.picture_sharpen === "boolean" && document.activeElement !== pictureSharpen) {
     pictureSharpen.value = st.picture_sharpen ? "on" : "off";
@@ -1223,6 +1227,9 @@ pictureSharpen?.addEventListener("change", () => {
 
 pictureUpgrades?.addEventListener("change", () => {
   postJson("/api/video-quality", { upgrades: pictureUpgrades.value === "on" });
+});
+playlistPrefetch?.addEventListener("change", () => {
+  postJson("/api/video-quality", { playlist_prefetch: playlistPrefetch.value === "on" });
 });
 
 foreignLyrics?.addEventListener("change", () => {

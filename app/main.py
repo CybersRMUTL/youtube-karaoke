@@ -75,6 +75,8 @@ from app.youtube_service import (
     set_video_height,
     set_picture_upgrades,
     get_picture_upgrades,
+    set_playlist_prefetch,
+    get_playlist_prefetch,
     set_picture_sharpen,
     get_picture_sharpen,
     upgrade_picture,
@@ -227,6 +229,7 @@ class ForeignLyricsPayload(BaseModel):
 class VideoQualityPayload(BaseModel):
     height: int | None = None
     upgrades: bool | None = None  # sharper picture for songs already downloaded lower
+    playlist_prefetch: bool | None = None  # download idle playlist songs in the background
     sharpen: bool | None = None  # coarse videos upscaled live on the Stage
 
 
@@ -1011,6 +1014,8 @@ def _prepare_playlist_song() -> None:
         if vid in room or _song_prepared(vid, karaoke):
             continue
         if not is_media_cached(vid):
+            if not get_playlist_prefetch():
+                continue  # don't hit YouTube in the background unless host turned it on
             now = time.monotonic()
             if downloads_backing_off() or now < _next_playlist_download:
                 continue  # songs already downloaded can still be separated meanwhile
@@ -1650,6 +1655,8 @@ async def api_video_quality(payload: VideoQualityPayload) -> dict[str, Any]:
             set_video_height(payload.height)
     if payload.upgrades is not None and payload.upgrades != get_picture_upgrades():
         set_picture_upgrades(payload.upgrades)
+    if payload.playlist_prefetch is not None and payload.playlist_prefetch != get_playlist_prefetch():
+        set_playlist_prefetch(payload.playlist_prefetch)
     if payload.sharpen is not None and payload.sharpen != get_picture_sharpen():
         set_picture_sharpen(payload.sharpen)
     snap = state.snapshot()

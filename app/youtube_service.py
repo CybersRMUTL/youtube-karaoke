@@ -449,11 +449,25 @@ def _js_runtimes() -> dict[str, dict[str, str]]:
     return found
 
 
+_POT_SERVER_HOME = CACHE_DIR / "bgutil-ytdlp-pot-provider" / "server"
+
+
+def _pot_extractor_args() -> dict[str, Any]:
+    """Use local bgutil PO Token script (Node.js) when built in .cache/, to reduce
+    YouTube anonymous bot blocks without needing a signed-in account."""
+    if (_POT_SERVER_HOME / "build" / "generate_once.js").is_file():
+        return {"youtubepot-bgutilscript": {"server_home": [str(_POT_SERVER_HOME)]}}
+    return {}
+
+
 def _base_ydl_opts() -> dict[str, Any]:
     opts: dict[str, Any] = {**_quiet_opts(), "remote_components": ["ejs:github"]}
     runtimes = _js_runtimes()
     if runtimes:
         opts["js_runtimes"] = runtimes
+    pot_args = _pot_extractor_args()
+    if pot_args:
+        opts["extractor_args"] = pot_args
     return opts
 
 
@@ -682,6 +696,21 @@ def set_picture_upgrades(enabled: bool) -> None:
     global _picture_upgrades
     _picture_upgrades = bool(enabled)
     _save_setting("picture_upgrades", _picture_upgrades)
+
+
+# Pre-downloading idle playlist songs in the background is off by default so the server
+# doesn't silently send YouTube traffic when nobody is queuing those songs.
+_playlist_prefetch = _read_settings().get("playlist_prefetch", False) is True
+
+
+def get_playlist_prefetch() -> bool:
+    return _playlist_prefetch
+
+
+def set_playlist_prefetch(enabled: bool) -> None:
+    global _playlist_prefetch
+    _playlist_prefetch = bool(enabled)
+    _save_setting("playlist_prefetch", _playlist_prefetch)
 
 
 # Coarse videos (360p, 480p) are upscaled and sharpened live by the Stage's GPU: no
