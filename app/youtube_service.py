@@ -1681,7 +1681,7 @@ def invalidate_subtitles(video_id: str) -> None:
 
 
 # Bump when the way lyrics are chosen changes, so results kept on disk are made again.
-_LYRICS_CACHE_VERSION = 1
+_LYRICS_CACHE_VERSION = 2
 
 
 def _lyrics_path(video_id: str) -> Path:
