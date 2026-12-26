@@ -255,13 +255,14 @@ def _phonetic_sim(a: str, b: str) -> float:
         return 1.0
     sm = difflib.SequenceMatcher(None, na, nb)
     ratio = sm.ratio()
-    # Partial containment bonus when Whisper merged two short lines into one segment.
+    # Partial containment bonus ONLY when a real phrase (>=8 chars) is contained inside a
+    # moderately longer merged segment (<=2.5x length) via contiguous blocks (>=3 chars).
     shorter, longer = (na, nb) if len(na) <= len(nb) else (nb, na)
-    if len(shorter) >= 4 and len(longer) > len(shorter) * 1.35:
+    if len(shorter) >= 8 and 1.35 * len(shorter) < len(longer) <= 2.5 * len(shorter):
         blocks = sm.get_matching_blocks()
-        matched = sum(bl.size for bl in blocks)
+        matched = sum(bl.size for bl in blocks if bl.size >= 3)
         contain = matched / len(shorter)
-        return max(ratio, contain * 0.88)
+        return max(ratio, contain * 0.85)
     return ratio
 
 
@@ -383,14 +384,30 @@ def fuse_lyrics_with_whisper(
             seen_norm.add(n)
             unique_texts.append(t)
 
+    # Drop cross-segment consecutive duplicate loops (e.g. "เกิด", "เกิด", "เกิด" in a row)
+    dedup_segs: list[dict[str, Any]] = []
+    for seg in whisper_segments:
+        norm_t = _phonetic_norm(seg.get("text") or "")
+        if not norm_t:
+            continue
+        if dedup_segs and _phonetic_norm(dedup_segs[-1].get("text") or "") == norm_t:
+            continue
+        dedup_segs.append(seg)
+    whisper_segments = dedup_segs
+
     repeats_filled = 0
     asr_filled = 0
     additions: list[dict[str, Any]] = []
+    first_song_ms = min(int(ln["start_ms"]) for ln in out) if out else 0
 
     for seg in whisper_segments:
         ws, we = int(seg["start_ms"]), int(seg["end_ms"])
         wtxt = (seg.get("text") or "").strip()
-        if we - ws < 700 or len(_phonetic_norm(wtxt)) < 4:
+        wnorm = _phonetic_norm(wtxt)
+        if we - ws < 1000 or we - ws > 12000 or len(wnorm) < 8:
+            continue
+        # Don't turn pre-song concert banter/MC chatter into lyrics
+        if first_song_ms > 15000 and we < first_song_ms - 5000:
             continue
         # Check how much of this sung segment is already covered by any existing line
         covered = sum(
@@ -399,8 +416,8 @@ def fuse_lyrics_with_whisper(
         )
         if covered / max(1, we - ws) >= 0.35:
             continue
-        # Require a meaningful uncovered singing window (>= 1000 ms)
-        if (we - ws) - covered < 1000:
+        # Require a meaningful uncovered singing window (>= 1200 ms)
+        if (we - ws) - covered < 1200:
             continue
 
         # Try matching against known downloaded lines (e.g. an omitted repeated chorus)
@@ -418,7 +435,7 @@ def fuse_lyrics_with_whisper(
                 best_sim = sim
                 best_txt = pair_txt
 
-        if best_txt and best_sim >= 0.48:
+        if best_txt and best_sim >= 0.58:
             additions.append(
                 {
                     "start_ms": ws,
@@ -429,7 +446,7 @@ def fuse_lyrics_with_whisper(
                 }
             )
             repeats_filled += 1
-        else:
+        elif len(wnorm) >= 10:
             additions.append(
                 {
                     "start_ms": ws,

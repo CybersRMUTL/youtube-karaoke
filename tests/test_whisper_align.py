@@ -143,3 +143,19 @@ def test_netinfo_skips_vpn_interface(monkeypatch):
     assert netinfo._ip_is_on_vpn("10.212.134.151") is True
     assert netinfo._ip_is_on_vpn("192.168.1.217") is False
     assert netinfo._lan_ip_from_ifconfig() == "192.168.1.217"
+
+
+def test_short_concert_shouts_do_not_match_long_lyrics():
+    assert _phonetic_sim("ทุกชุด!", "แต่เจอกับเธอมันจังงัง เกิดอยากเอาใจเธอที่สุด") < 0.3
+    assert _phonetic_sim("โยกได้โยก แดนได้โยก", "ยิ้มยังไงจะเท่ มันจะเท่ควรจะเท่ไหมเนี่ย") < 0.3
+    downloaded = [
+        {"start_ms": 36680, "end_ms": 38640, "text": "แต่ก่อนไม่เคยเอาใจใคร", "timing": "ctc"},
+        {"start_ms": 44660, "end_ms": 48640, "text": "แต่เจอกับเธอมันจังงัง เกิดอยากเอาใจเธอที่สุด"},
+    ]
+    whisper_segs = [
+        {"start_ms": 3000, "end_ms": 4800, "text": "ทุกชุด!"},
+        {"start_ms": 6000, "end_ms": 8000, "text": "โยกได้โยก แดนได้โยก"},
+        {"start_ms": 201000, "end_ms": 203000, "text": "เกิด"},
+        {"start_ms": 203000, "end_ms": 205000, "text": "เกิด"},
+    ]
+    assert fuse_lyrics_with_whisper(downloaded, whisper_segs) is None

@@ -1992,6 +1992,14 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                     aligned = await asyncio.to_thread(
                         la.align_near_for_video, video_id, lines, emissions
                     )
+                elif aligned and status == "partial":
+                    # Partial match (e.g. live concert): use the partial anchors as a
+                    # guide and search nearby for the remaining missed lines.
+                    near = await asyncio.to_thread(
+                        la.align_near_for_video, video_id, aligned[0], emissions
+                    )
+                    if near and near[1].get("lines", 0) > aligned[1].get("lines", 0):
+                        aligned = near
                 if aligned:
                     lines, ctc_info = aligned
 
