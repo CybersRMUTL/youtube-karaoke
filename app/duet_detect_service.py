@@ -29,7 +29,16 @@ _HOP_MS = 20
 _MIN_PERIODICITY = 0.45
 
 
-def has_duet_hint(title: str = "", lrc_track: str = "") -> bool:
+def has_duet_hint(
+    title: str = "",
+    lrc_track: str = "",
+    artist: str = "",
+    artists: list[str] | None = None,
+) -> bool:
+    if artists and len([a for a in artists if str(a).strip()]) >= 2:
+        return True
+    if artist and ("," in artist or _DUET_HINT_RE.search(artist)):
+        return True
     combined = f"{title} {lrc_track}"
     return bool(
         _DUET_HINT_RE.search(combined)
@@ -159,13 +168,17 @@ def detect_duet_singers(
     lo_med = float(np.median(lo_group))
     hi_med = float(np.median(hi_group))
     sep_semitones = 12.0 * math.log2(hi_med / max(1.0, lo_med))
+    total_var = float(np.var(st_vals))
+    eta2 = best_var / max(1e-6, total_var)
 
-    # Require genuine male vs female separation (stricter when title has no duet marker)
+    # Require genuine male vs female separation.
+    # Singing male tenors reach ~240 Hz (unlike spoken ~150 Hz), while female singers sit
+    # at ~310-450 Hz. Without a metadata duet hint, also require strong bimodality (eta2).
     if duet_hint:
-        if sep_semitones < 3.5 or lo_med > 240.0 or hi_med < 210.0:
+        if sep_semitones < 3.5 or lo_med > 250.0 or hi_med < 210.0:
             return None
     else:
-        if sep_semitones < 6.5 or lo_med > 190.0 or hi_med < 260.0:
+        if sep_semitones < 5.5 or lo_med > 245.0 or hi_med < 310.0 or eta2 < 0.65:
             return None
 
     thr_hz = 100.0 * (2.0 ** (best_thr / 12.0))

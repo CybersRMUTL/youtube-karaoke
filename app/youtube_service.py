@@ -2053,9 +2053,12 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
             mono, complete = await asyncio.to_thread(load_vocal_prefix, video_id)
             if complete and mono is not None and len(mono) > 0:
                 hint_info = _song_hint(video_id) or {}
+                saved_info = _load_saved_info(video_id) or {}
                 duet_hint = has_duet_hint(
-                    hint_info.get("title") or "",
+                    hint_info.get("title") or saved_info.get("title") or "",
                     result.get("lrc_track") or "",
+                    artist=str(saved_info.get("artist") or ""),
+                    artists=saved_info.get("artists") if isinstance(saved_info.get("artists"), list) else None,
                 )
                 duet = await asyncio.to_thread(
                     detect_duet_singers, lines, mono, SAMPLE_RATE, duet_hint
