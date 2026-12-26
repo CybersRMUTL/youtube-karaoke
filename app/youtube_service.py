@@ -1964,6 +1964,20 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
                     )
                 if aligned:
                     lines, ctc_info = aligned
+
+        whisper_info = None
+        from app import whisper_align_service as wa
+
+        if wa.is_available() and result.get("source") != "whisper_asr":
+            w_segs = await asyncio.to_thread(wa.load_transcript, video_id)
+            if w_segs is None:
+                if data and _alignment_requester:
+                    _alignment_requester(video_id)
+            elif w_segs:
+                fused = await asyncio.to_thread(wa.fuse_lyrics_with_whisper, lines, w_segs)
+                if fused:
+                    lines, whisper_info = fused
+
         refined = await asyncio.to_thread(refine_lines_with_vocals, lines, db, frame_ms)
     except Exception as exc:
         print(f"[Lyrics] Vocal refinement failed for {video_id}: {exc}", flush=True)
@@ -1971,13 +1985,15 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
     if refined:
         lines, info = refined
         info["frame_ms"] = frame_ms
-    elif ctc_info:
+    elif ctc_info or whisper_info:
         info = {}
     else:
         return result
     out = {**result, "lines": lines, "auto_offset_ms": 0, "vocal_refined": info}
     if ctc_info:
         out["pronunciation_aligned"] = ctc_info
+    if whisper_info:
+        out["whisper_fused"] = whisper_info
     return out
 
 
@@ -2070,6 +2086,17 @@ async def get_subtitles(
         return cached_sub[1]
     saved = _load_saved_lyrics(cache_key)
     if saved:  # chosen and timed before: no need to ask YouTube or LRCLIB again
+        from app import whisper_align_service as wa
+
+        if (
+            saved.get("has_subtitles")
+            and not saved.get("whisper_fused")
+            and saved.get("source") != "whisper_asr"
+            and wa.is_available()
+            and _ai_stems_ready(video_id)
+            and _alignment_requester
+        ):
+            _alignment_requester(video_id)
         _sub_cache[cache_key] = (now, saved)
         return saved
 
@@ -2365,6 +2392,31 @@ async def _fetch_subtitles_uncached(
             "available_languages": available,
             "lines": lines,
         }
+
+    # 6. Fallback: Whisper vocal transcription (when no external lyrics exist)
+    from app import lyric_align_service as la
+    from app import whisper_align_service as wa
+
+    if wa.is_available() and "whisper_asr" not in bad:
+        w_segs = await asyncio.to_thread(wa.load_transcript, video_id)
+        if w_segs is None:
+            if _ai_stems_ready(video_id) and _alignment_requester:
+                _alignment_requester(video_id)
+        else:
+            w_lines = wa.whisper_only_lines(w_segs)
+            if len(w_lines) >= 3:
+                return {
+                    "video_id": video_id,
+                    "has_subtitles": True,
+                    "language": la.language_of(video_id),
+                    "source": "whisper_asr",
+                    "source_key": "whisper_asr",
+                    "duration_match": "exact",
+                    "auto_offset_ms": 0,
+                    "lrc_track": "ถอดเสียงจากคลิป (AI Whisper)",
+                    "available_languages": available,
+                    "lines": w_lines,
+                }
 
     return {
         "video_id": video_id,

@@ -642,16 +642,37 @@ def align_with_status(
             if knots and t_ms <= knots[-1][0]:
                 t_ms = knots[-1][0] + 1
             knots.append([t_ms, round(sum(width[:ci]) / total, 4)])
+        # A free start can let the first characters stretch back over silence/bleed
+        # (seconds of nothing, then the rest of the line): start where the singing does.
+        cut = 0
+        for j in range(1, len(knots)):
+            if knots[j][1] > 0.4:
+                break
+            if knots[j][0] - knots[j - 1][0] > NEAR_MAX_GAP_MS:
+                cut = j
+        knots = knots[cut:]
         if not knots:
             continue
         sung_end = max((a0 + int(last[-1]) + 1) * FRAME_MS, knots[-1][0] + FRAME_MS)
-        knots.append([sung_end, 1.0])
+        # Mixed-language lines (e.g. Thai + trailing English words dropped from Thai vocab):
+        # don't snap sweep to 1.0 at the last Thai char; extend across the trailing words.
+        last_frac = knots[-1][1]
+        if last_frac < 0.85 and len(knots) >= 2:
+            matched_dur = max(400, sung_end - knots[0][0])
+            tail_frac = 1.0 - last_frac
+            tail_ms = max(400, min(4000, int(matched_dur * tail_frac / max(0.2, last_frac))))
+            knots.append([sung_end, round(min(0.95, last_frac + 0.04), 4)])
+            final_end = sung_end + tail_ms
+            knots.append([final_end, 1.0])
+        else:
+            final_end = sung_end
+            knots.append([sung_end, 1.0])
         knots[0][1] = 0.0
         out.append(
             {
                 **ln,
                 "start_ms": knots[0][0],
-                "end_ms": sung_end + LINE_HOLD_MS,
+                "end_ms": final_end + LINE_HOLD_MS,
                 "sweep": knots,
                 "timing": "ctc",
                 "words": [],

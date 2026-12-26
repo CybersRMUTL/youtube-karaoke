@@ -52,6 +52,7 @@ from app.auth import (
 )
 from app import backup_service
 from app import lyric_align_service
+from app import whisper_align_service
 from app.library_service import Library
 from app import app_update, loudness_service, youtube_account, youtube_gate, ytdlp_version
 from app import youtube_service as yt_settings
@@ -1240,10 +1241,18 @@ _alignment_lock = asyncio.Lock()
 
 
 def _request_lyric_alignment(video_id: str) -> None:
-    """Start pronunciation alignment for a separated song (once), in the background."""
-    if video_id in _alignment_jobs or not lyric_align_service.is_available():
+    """Start pronunciation alignment + Whisper vocal transcription (once), in the background."""
+    if video_id in _alignment_jobs:
         return
-    if lyric_align_service.get_emissions_path(video_id).exists():
+    need_ctc = (
+        lyric_align_service.is_available()
+        and not lyric_align_service.get_emissions_path(video_id).exists()
+    )
+    need_whisper = (
+        whisper_align_service.is_available()
+        and not whisper_align_service.get_transcript_path(video_id).exists()
+    )
+    if not need_ctc and not need_whisper:
         return
     _alignment_jobs.add(video_id)
     asyncio.get_running_loop().create_task(_run_lyric_alignment(video_id))
@@ -1251,10 +1260,22 @@ def _request_lyric_alignment(video_id: str) -> None:
 
 async def _run_lyric_alignment(video_id: str) -> None:
     try:
-        async with _alignment_lock:  # one song at a time: the model is large
-            ok = await asyncio.to_thread(lyric_align_service.compute_emissions, video_id)
-        if ok:
-            # Subtitles re-time from the audio; open Stage/Control pages reload them.
+        updated = False
+        async with _alignment_lock:  # one song at a time: the models are large
+            if (
+                lyric_align_service.is_available()
+                and not lyric_align_service.get_emissions_path(video_id).exists()
+            ):
+                if await asyncio.to_thread(lyric_align_service.compute_emissions, video_id):
+                    updated = True
+            if (
+                whisper_align_service.is_available()
+                and not whisper_align_service.get_transcript_path(video_id).exists()
+            ):
+                if await asyncio.to_thread(whisper_align_service.transcribe_vocals, video_id):
+                    updated = True
+        if updated:
+            # Subtitles re-time / fuse from the audio; open Stage/Control pages reload them.
             _subtitles_changed(video_id)
             await state.broadcast({"type": "ai_vocal_ready", "video_id": video_id})
     except Exception as exc:

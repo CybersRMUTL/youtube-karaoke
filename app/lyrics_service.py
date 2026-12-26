@@ -1017,6 +1017,18 @@ def refine_lines_with_vocals(
                 out["end_ms"] = min(nxt, sung_to) if nxt is not None else sung_to
         new_lines.append(out)
 
+    # A loudness-refined line shifted earlier must never overlap the preceding line
+    # (e.g. a CTC-timed line that kept its original end_ms).
+    for i in range(1, len(new_lines)):
+        prev_ln, cur_ln = new_lines[i - 1], new_lines[i]
+        if prev_ln["end_ms"] > cur_ln["start_ms"]:
+            prev_ln["end_ms"] = max(prev_ln["start_ms"] + 100, cur_ln["start_ms"])
+            if prev_ln.get("sweep") and prev_ln["sweep"][-1][0] > prev_ln["end_ms"]:
+                sw = [kn for kn in prev_ln["sweep"] if kn[0] < prev_ln["end_ms"]]
+                if sw:
+                    sw.append([prev_ln["end_ms"], 1.0])
+                    prev_ln["sweep"] = sw
+
     moved = [abs(v) for v in shift.values()]
     info = {
         "lines": len(shift),

@@ -113,6 +113,7 @@ def remove_ai_cache(video_id: str) -> None:
     get_fine_vocal_path(video_id).unlink(missing_ok=True)
     for p in CACHE_DIR.glob(f"{video_id}.ctc*.npy"):  # lyric alignment emissions (per language)
         p.unlink(missing_ok=True)
+    (CACHE_DIR / f"{video_id}.whisper.json").unlink(missing_ok=True)
     (CACHE_DIR / f"{video_id}.inst.mp3").unlink(missing_ok=True)  # legacy whole-song output
 
 
