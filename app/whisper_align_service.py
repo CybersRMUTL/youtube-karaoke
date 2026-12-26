@@ -186,6 +186,11 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
         started = time.monotonic()
         import mlx_whisper
 
+        # Thai UTF-8 uses 3 bytes per char (all sharing 0xE0 0xB8/0xB9), so zlib compresses
+        # normal Thai lyrics to ratio ~2.3-3.1! Using English's 2.2 threshold silently drops
+        # almost all real Thai singing. Use 3.8 for Thai and rely on _is_hallucination().
+        cr_limit = 3.8 if lang == "th" else 2.5
+
         segments: list[dict[str, Any]] = []
         for a, b in windows:
             clip = audio_16k[int(a * WHISPER_SR) : int(b * WHISPER_SR)]
@@ -198,14 +203,14 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
                 temperature=(0.0, 0.2),
                 word_timestamps=False,
                 condition_on_previous_text=False,
-                no_speech_threshold=0.85,
-                compression_ratio_threshold=2.2,
+                no_speech_threshold=0.92,
+                compression_ratio_threshold=cr_limit,
             )
             for s in res.get("segments") or []:
                 txt = re.sub(r"\s+", " ", (s.get("text") or "")).strip()
                 if not txt or _is_hallucination(txt):
                     continue
-                if float(s.get("compression_ratio") or 0.0) >= 2.2:
+                if float(s.get("compression_ratio") or 0.0) >= cr_limit:
                     continue
                 s0 = int(round((a + float(s.get("start") or 0.0)) * 1000))
                 s1 = int(round((a + float(s.get("end") or 0.0)) * 1000))
