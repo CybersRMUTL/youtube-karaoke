@@ -175,7 +175,10 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
     if not complete or mono is None or len(mono) == 0:
         return False
 
-    lang = lang or la.language_of(video_id)
+    # Let Whisper auto-detect language per window unless explicitly forced, so English
+    # songs on Thai channels (e.g. "SHA-LA-LA-LA : Pookie") are transcribed as English
+    # rather than hallucinated as Thai.
+    whisper_lang = lang  # None = auto-detect
     audio_16k = resample_poly(mono, WHISPER_SR // 100, SAMPLE_RATE // 100).astype(np.float32)
     dur_s = len(audio_16k) / float(WHISPER_SR)
     windows = _voiced_windows(video_id, dur_s)
@@ -187,10 +190,9 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
         import mlx_whisper
 
         # Thai UTF-8 uses 3 bytes per char (all sharing 0xE0 0xB8/0xB9), so zlib compresses
-        # normal Thai lyrics to ratio ~2.3-3.1! Using English's 2.2 threshold silently drops
-        # almost all real Thai singing. Use 3.8 for Thai and rely on _is_hallucination().
-        cr_limit = 3.8 if lang == "th" else 2.5
-
+        # normal Thai lyrics to ratio ~2.3-3.1. Use 3.8 so Thai singing isn't dropped,
+        # and rely on _is_hallucination() to catch repetition loops in any language.
+        detected_langs: list[str] = []
         segments: list[dict[str, Any]] = []
         for a, b in windows:
             clip = audio_16k[int(a * WHISPER_SR) : int(b * WHISPER_SR)]
@@ -199,18 +201,21 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
             res = mlx_whisper.transcribe(
                 clip,
                 path_or_hf_repo=MODEL_NAME,
-                language=lang,
+                language=whisper_lang,
                 temperature=(0.0, 0.2),
                 word_timestamps=False,
                 condition_on_previous_text=False,
                 no_speech_threshold=0.92,
-                compression_ratio_threshold=cr_limit,
+                compression_ratio_threshold=3.8,
             )
+            win_lang = str(res.get("language") or whisper_lang or "th")
+            detected_langs.append(win_lang)
+            seg_cr_limit = 3.8 if win_lang == "th" else 2.6
             for s in res.get("segments") or []:
                 txt = re.sub(r"\s+", " ", (s.get("text") or "")).strip()
                 if not txt or _is_hallucination(txt):
                     continue
-                if float(s.get("compression_ratio") or 0.0) >= cr_limit:
+                if float(s.get("compression_ratio") or 0.0) >= seg_cr_limit:
                     continue
                 s0 = int(round((a + float(s.get("start") or 0.0)) * 1000))
                 s1 = int(round((a + float(s.get("end") or 0.0)) * 1000))
@@ -225,9 +230,14 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
                         continue
                 segments.append({"start_ms": s0, "end_ms": s1, "text": txt})
 
+        main_lang = (
+            max(set(detected_langs), key=detected_langs.count)
+            if detected_langs
+            else (lang or "auto")
+        )
         payload = {
             "model": MODEL_NAME,
-            "lang": lang,
+            "lang": main_lang,
             "segments": segments,
         }
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -235,7 +245,7 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
         print(
-            f"[Whisper Align] {video_id} ({lang}): {len(segments)} segments in "
+            f"[Whisper Align] {video_id} ({main_lang}): {len(segments)} segments in "
             f"{time.monotonic() - started:.1f}s ({len(windows)} voiced windows)",
             flush=True,
         )

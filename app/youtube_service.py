@@ -1977,26 +1977,36 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
             ]
         ctc_info = None
         if la.is_available() and not result.get("pronunciation_aligned"):
-            emissions = await asyncio.to_thread(la.load_emissions, video_id)
+            # Match the CTC model to the actual lyrics script (e.g. an English song on a
+            # Thai channel like "SHA-LA-LA-LA : Pookie" needs the English model, not Thai).
+            if _lines_in_script(lines, "latin") and not _lines_in_script(lines, "thai"):
+                ctc_lang = "en"
+            elif _lines_in_script(lines, "thai"):
+                ctc_lang = "th"
+            else:
+                ctc_lang = la.language_of(video_id)
+            if ctc_lang != la.language_of(video_id):
+                la.set_video_language(video_id, ctc_lang)
+            emissions = await asyncio.to_thread(la.load_emissions, video_id, ctc_lang)
             if emissions is None:
                 if data and _alignment_requester:
                     _alignment_requester(video_id)  # ready in a few seconds; pushes a reload
             else:
                 aligned, status = await asyncio.to_thread(
-                    la.align_for_video, video_id, lines, emissions
+                    la.align_for_video, video_id, lines, emissions, ctc_lang
                 )
                 if not aligned and status == "weak":
                     # Too little heard to place lines anywhere in the song (a concert:
                     # crowd, echo). Lines are roughly placed by now, so look for each
                     # one near its place instead.
                     aligned = await asyncio.to_thread(
-                        la.align_near_for_video, video_id, lines, emissions
+                        la.align_near_for_video, video_id, lines, emissions, ctc_lang
                     )
                 elif aligned and status == "partial":
                     # Partial match (e.g. live concert): use the partial anchors as a
                     # guide and search nearby for the remaining missed lines.
                     near = await asyncio.to_thread(
-                        la.align_near_for_video, video_id, aligned[0], emissions
+                        la.align_near_for_video, video_id, aligned[0], emissions, ctc_lang
                     )
                     if near and near[1].get("lines", 0) > aligned[1].get("lines", 0):
                         aligned = near
