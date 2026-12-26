@@ -100,3 +100,46 @@ def test_whisper_only_lines():
     assert len(lines) == 2
     assert lines[0]["end_ms"] == 3200
     assert lines[1]["start_ms"] == 3200
+
+
+def test_parse_plain_lyrics_strips_headers_and_supports_lrc():
+    from app.lyrics_service import parse_plain_lyrics
+
+    plain = """
+    [Verse 1]
+    ลมอ่อนพัดโชยมา
+    น้ำตาก็ไหลริน
+
+    Chorus:
+    เหลือเพียงกลิ่นหัวใจ
+    """
+    lines = parse_plain_lyrics(plain, total_duration_ms=120_000)
+    assert [ln["text"] for ln in lines] == [
+        "ลมอ่อนพัดโชยมา",
+        "น้ำตาก็ไหลริน",
+        "เหลือเพียงกลิ่นหัวใจ",
+    ]
+    assert lines[0]["start_ms"] < lines[1]["start_ms"] < lines[2]["start_ms"]
+
+    # If host pastes LRC format, parse_plain_lyrics preserves exact timestamps
+    lrc = "[00:10.00]บรรทัดหนึ่ง\n[00:15.50]บรรทัดสอง\n[00:20.00]บรรทัดสาม\n"
+    lrc_lines = parse_plain_lyrics(lrc, total_duration_ms=120_000)
+    assert lrc_lines[0]["start_ms"] == 10_000
+    assert lrc_lines[1]["start_ms"] == 15_500
+
+
+def test_netinfo_skips_vpn_interface(monkeypatch):
+    from app import netinfo
+
+    fake_ifconfig = (
+        "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+        "\tinet 127.0.0.1 netmask 0xff000000\n"
+        "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\tinet 192.168.1.217 netmask 0xffffff00 broadcast 192.168.1.255\n"
+        "utun8: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1340\n"
+        "\tinet 10.212.134.151 --> 10.212.134.151 netmask 0xffffffff\n"
+    )
+    monkeypatch.setattr(netinfo.subprocess, "check_output", lambda *a, **kw: fake_ifconfig)
+    assert netinfo._ip_is_on_vpn("10.212.134.151") is True
+    assert netinfo._ip_is_on_vpn("192.168.1.217") is False
+    assert netinfo._lan_ip_from_ifconfig() == "192.168.1.217"

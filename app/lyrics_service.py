@@ -104,6 +104,43 @@ def apply_singer_marks(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+_PLAIN_HEADER_RE = re.compile(
+    r"^\s*(?:\[[^\]]{1,30}\]|[-=_*•·~]{3,}|(?:verse|chorus|pre-?chorus|bridge|intro|outro|hook|rap)\s*\d*\s*:?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def parse_plain_lyrics(text: str, total_duration_ms: int | None = None) -> list[dict[str, Any]]:
+    """Parse plain (untimed) lyrics into evenly spaced lines for CTC/Whisper alignment.
+    If the text actually contains LRC timestamps ([mm:ss]), parses it as LRC instead."""
+    if not text or not text.strip():
+        return []
+    if len(_LRC_TIME_RE.findall(text)) >= 3:
+        return parse_lrc(text, total_duration_ms)
+
+    raw_lines: list[str] = []
+    for raw in text.splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line or _PLAIN_HEADER_RE.match(line) or _SKIP_VOCAL_RE.match(line):
+            continue
+        raw_lines.append(line)
+    if not raw_lines:
+        return []
+
+    dur_ms = int(total_duration_ms) if total_duration_ms and total_duration_ms > 5000 else 210_000
+    step = dur_ms / (len(raw_lines) + 1)
+    entries = [
+        {
+            "start_ms": int(step * (i + 0.5)),
+            "end_ms": int(step * (i + 1.5)),
+            "text": txt,
+            "words": [],
+        }
+        for i, txt in enumerate(raw_lines)
+    ]
+    return apply_singer_marks(entries)
+
+
 def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list[dict[str, Any]]:
     """Parse standard and enhanced LRC text into karaoke lines."""
     entries: list[dict[str, Any]] = []
@@ -356,8 +393,9 @@ async def search_lrclib(
     target_duration: int | None = None,
     target_artist: str = "",
     script: str | None = "auto",
+    include_plain: bool = False,
 ) -> list[dict[str, Any]]:
-    """Search LRCLIB for synced LRC lyrics and rank by title + artist match + duration proximity."""
+    """Search LRCLIB for synced LRC lyrics (and optionally plainLyrics) and rank by match."""
     clean_q = clean_song_title(query)
     if not clean_q:
         return []
@@ -381,11 +419,13 @@ async def search_lrclib(
         for q_str in queries_to_try:
             items = await _query_lrclib(q_str, client)
             for item in items:
-                if item.get("syncedLyrics") and item.get("id") is not None:
+                has_text = bool(item.get("syncedLyrics")) or (include_plain and bool(item.get("plainLyrics")))
+                if has_text and item.get("id") is not None:
                     raw_by_id[int(item["id"])] = item
-            # Stop early only if we found a strong title match (and artist match when artist is known)
+            # Stop early only if we found a strong synced title match (and artist match when artist is known)
             if any(
-                _title_match_score(query_parts, it.get("trackName") or "", it.get("artistName") or "") >= 0.8
+                it.get("syncedLyrics")
+                and _title_match_score(query_parts, it.get("trackName") or "", it.get("artistName") or "") >= 0.8
                 and (
                     not has_artist_hint
                     or _artist_match_score(
@@ -402,8 +442,9 @@ async def search_lrclib(
 
     candidates: list[dict[str, Any]] = []
     for item in raw_by_id.values():
-        synced = item.get("syncedLyrics")
-        if not synced:
+        synced = item.get("syncedLyrics") or ""
+        plain = item.get("plainLyrics") or ""
+        if not synced and not (include_plain and plain):
             continue
         track_name = item.get("trackName") or ""
         artist_name = item.get("artistName") or ""
@@ -424,6 +465,8 @@ async def search_lrclib(
                 "artist_score": artist_score,
                 "combined_score": combined_score,
                 "synced_lyrics": synced,
+                "plain_lyrics": plain,
+                "is_plain": not bool(synced),
             }
         )
 
@@ -450,10 +493,15 @@ async def search_lrclib(
     # English unless the host chose the original language. "auto": Thai titles need Thai.
     if script == "auto":
         script = "thai" if query_thai else None
-    candidates = [c for c in candidates if text_in_script(c["synced_lyrics"], script)]
+    candidates = [
+        c
+        for c in candidates
+        if text_in_script(c["synced_lyrics"] or c["plain_lyrics"], script)
+    ]
 
     candidates.sort(
         key=lambda c: (
+            1 if c["is_plain"] else 0,
             -round(c["combined_score"], 3),
             c["duration_diff"] if c["duration_diff"] is not None else 9999,
             c["id"],

@@ -205,10 +205,9 @@
 
         <div class="np-subs" id="np-subs" hidden>
           <span class="np-sub-source" id="np-sub-source" role="status" aria-live="polite"></span>
-          <button type="button" class="btn-secondary np-sub-btn" id="btn-sub-bad"
-            title="เนื้อเพลงเป็นคนละเพลงหรือผิดเยอะ: ไม่ใช้ซับนี้อีก และหาจากแหล่งอื่นให้ทันที (ถ้าแค่ขึ้นเร็วหรือช้า ใช้จูนเวลาซับ)">⚠ เนื้อเพลงผิด หาใหม่</button>
-          <button type="button" class="btn-ghost np-sub-btn" id="btn-sub-reset" hidden
-            title="กลับไปใช้ทุกแหล่งซับสำหรับเพลงนี้"></button>
+          <button type="button" class="btn-secondary np-sub-btn" id="btn-sub-paste">📝 วางเนื้อเพลงเอง</button>
+          <button type="button" class="btn-secondary np-sub-btn" id="btn-sub-bad">⚠ เนื้อเพลงผิด หาใหม่</button>
+          <button type="button" class="btn-ghost np-sub-btn" id="btn-sub-reset" hidden></button>
         </div>
 
         <div class="seek-row">
@@ -926,6 +925,26 @@
       <p class="setting-sub" id="yt-account-result" role="status" aria-live="polite"></p>
       <div class="yt-actions">
         <button type="button" class="btn-secondary danger-text" id="btn-yt-forget" hidden>ยกเลิกการเชื่อมบัญชี</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="custom-lyrics-dialog" class="settings-dialog yt-dialog" closedby="any" aria-labelledby="custom-lyrics-title">
+    <div class="dialog-header">
+      <h2 id="custom-lyrics-title">วางเนื้อเพลงเอง</h2>
+      <form method="dialog">
+        <button type="submit" class="btn-ghost" aria-label="ปิดหน้าต่าง">✕ ปิด</button>
+      </form>
+    </div>
+    <div class="yt-dialog-body">
+      <p class="setting-sub" id="custom-lyrics-song"></p>
+      <p class="setting-sub">ก๊อปเนื้อเพลงเปล่าๆ (ไม่ต้องมีเวลา) หรือไฟล์ LRC มาวางได้เลย ระบบจะใช้ AI จับเวลากับเสียงร้องให้อัตโนมัติและบันทึกไว้ใช้ครั้งต่อไป</p>
+      <label class="visually-hidden" for="custom-lyrics-text">เนื้อเพลง</label>
+      <textarea id="custom-lyrics-text" class="custom-lyrics-textarea" rows="12" placeholder="วางเนื้อเพลงที่นี่ (ขึ้นบรรทัดใหม่แต่ละท่อน)..."></textarea>
+      <p class="setting-sub" id="custom-lyrics-status" role="status" aria-live="polite"></p>
+      <div class="yt-actions">
+        <button type="button" class="btn-primary" id="btn-custom-lyrics-save">บันทึกและจับเวลาอัตโนมัติ</button>
+        <button type="button" class="btn-secondary danger-text" id="btn-custom-lyrics-clear" hidden>ลบเนื้อที่วางเอง</button>
       </div>
     </div>
   </dialog>

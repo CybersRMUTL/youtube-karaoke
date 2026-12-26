@@ -64,7 +64,10 @@ from app.youtube_service import (
     VIDEO_HEIGHTS,
     set_song_hint_provider,
     clear_bad_subtitles,
+    clear_custom_lyrics,
+    get_custom_lyrics,
     mark_subtitles_bad,
+    set_custom_lyrics,
     cached_video_height,
     download_state,
     get_video_height,
@@ -831,6 +834,41 @@ async def api_clear_subtitles_bad(video_id: str) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     clear_bad_subtitles(video_id)
+    return await _resubtitle(video_id)
+
+
+class CustomLyricsPayload(BaseModel):
+    text: str = Field(..., min_length=1, max_length=25000)
+
+
+@app.get("/api/lyrics/{video_id}/custom")
+async def api_get_custom_lyrics(video_id: str) -> dict[str, Any]:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"video_id": video_id, "text": get_custom_lyrics(video_id) or ""}
+
+
+@app.post("/api/lyrics/{video_id}/custom", dependencies=[Depends(require_host)])
+async def api_set_custom_lyrics(video_id: str, payload: CustomLyricsPayload) -> dict[str, Any]:
+    """Save host-pasted plain (or LRC) lyrics and align them to the song's vocals."""
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    set_custom_lyrics(video_id, payload.text)
+    _request_lyric_alignment(video_id)
+    return await _resubtitle(video_id)
+
+
+@app.delete("/api/lyrics/{video_id}/custom", dependencies=[Depends(require_host)])
+async def api_clear_custom_lyrics(video_id: str) -> dict[str, Any]:
+    try:
+        validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    clear_custom_lyrics(video_id)
     return await _resubtitle(video_id)
 
 

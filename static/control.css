@@ -2465,3 +2465,17 @@ input.switch:focus {
 .font-scale-readout {
   min-inline-size: 2.6rem;
 }
+
+.custom-lyrics-textarea {
+  width: 100%;
+  min-height: 220px;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.16));
+  background: var(--bg-input, rgba(0, 0, 0, 0.28));
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}

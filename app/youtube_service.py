@@ -31,6 +31,7 @@ from app.lyrics_service import (
     compute_auto_offset_ms,
     get_lrclib_by_id,
     parse_lrc,
+    parse_plain_lyrics,
     refine_lines_with_vocals,
     apply_singer_marks,
     search_lrclib,
@@ -2066,6 +2067,60 @@ def clear_bad_subtitles(video_id: str) -> None:
     invalidate_subtitles(video_id)
 
 
+# --- Custom lyrics pasted by the host (timed automatically via CTC / Whisper) -----------
+_CUSTOM_LYRICS_PATH = CACHE_DIR / "custom_lyrics.json"
+_custom_lyrics: dict[str, str] | None = None
+
+
+def _load_custom_lyrics() -> dict[str, str]:
+    global _custom_lyrics
+    if _custom_lyrics is None:
+        try:
+            raw = json.loads(_CUSTOM_LYRICS_PATH.read_text(encoding="utf-8"))
+            _custom_lyrics = {k: str(v) for k, v in raw.items() if isinstance(v, str) and v.strip()}
+        except (OSError, ValueError, AttributeError):
+            _custom_lyrics = {}
+    return _custom_lyrics
+
+
+def _save_custom_lyrics() -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _CUSTOM_LYRICS_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_load_custom_lyrics(), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, _CUSTOM_LYRICS_PATH)
+    except OSError as exc:
+        print(f"[Subtitles] could not save custom lyrics: {exc}", flush=True)
+
+
+def get_custom_lyrics(video_id: str) -> str | None:
+    return _load_custom_lyrics().get(video_id)
+
+
+def set_custom_lyrics(video_id: str, text: str) -> None:
+    """Save host-pasted lyrics for a song and rebuild its timed subtitles."""
+    validate_video_id(video_id)
+    cleaned = text.strip()
+    if not cleaned:
+        clear_custom_lyrics(video_id)
+        return
+    _load_custom_lyrics()[video_id] = cleaned
+    _save_custom_lyrics()
+    # Unmark "custom" from bad sources if it was previously flagged
+    marks = _load_bad_subs().get(video_id)
+    if marks and "custom" in marks:
+        marks.remove("custom")
+        _save_bad_subs()
+    invalidate_subtitles(video_id)
+
+
+def clear_custom_lyrics(video_id: str) -> None:
+    validate_video_id(video_id)
+    if _load_custom_lyrics().pop(video_id, None) is not None:
+        _save_custom_lyrics()
+    invalidate_subtitles(video_id)
+
+
 async def get_subtitles(
     video_id: str,
     lang: str | None = None,
@@ -2229,6 +2284,24 @@ async def _fetch_subtitles_uncached(
                 "lines": lines,
             }
 
+    # 1.5 Custom lyrics pasted by the Host (timed automatically by CTC / Whisper)
+    custom_text = get_custom_lyrics(video_id)
+    if custom_text and "custom" not in bad:
+        lines = parse_plain_lyrics(custom_text, yt_duration_ms)
+        if lines:
+            return {
+                "video_id": video_id,
+                "has_subtitles": True,
+                "language": "custom",
+                "source": "custom",
+                "source_key": "custom",
+                "duration_match": "exact",
+                "auto_offset_ms": 0,
+                "lrc_track": "เนื้อเพลงที่วางเอง (จับเวลาอัตโนมัติ)",
+                "available_languages": available,
+                "lines": lines,
+            }
+
     # Every source below must give lyrics in the script the room reads for this song: a
     # Thai song in Thai, a foreign song in English (or its own language, if the host chose
     # that). Better no lyrics than lyrics in the wrong language. A track the host picked
@@ -2367,6 +2440,66 @@ async def _fetch_subtitles_uncached(
         }
     if lrc_pick:
         return await _lrclib_result(lrc_pick[1], lrc_pick[2])
+
+    # 4.5 LRCLIB plainLyrics (untimed clean lyrics, timed automatically via CTC / Whisper)
+    if title:
+        plain_candidates: list[dict[str, Any]] = []
+        credit = _youtube_song_query(info)
+        plain_queries = (
+            [(credit[0], credit[1] or channel_hint)] if credit else []
+        ) + [(title, channel_hint)]
+        seen_plain_ids: set[int] = set()
+        for pq, pa_hint in plain_queries:
+            try:
+                hits = await search_lrclib(
+                    pq,
+                    target_duration=yt_duration or None,
+                    target_artist=pa_hint,
+                    script=script,
+                    include_plain=True,
+                )
+            except Exception:
+                continue
+            for c in hits:
+                cid = int(c.get("id") or 0)
+                if (
+                    cid not in seen_plain_ids
+                    and c.get("is_plain")
+                    and c.get("plain_lyrics")
+                    and f"lrclib_plain:{cid}" not in bad
+                ):
+                    seen_plain_ids.add(cid)
+                    plain_candidates.append(c)
+        from app import lyric_align_service as la
+
+        emissions = (
+            await asyncio.to_thread(la.load_emissions, video_id) if la.is_available() else None
+        )
+        for best in plain_candidates[:3]:
+            lines = parse_plain_lyrics(best["plain_lyrics"], yt_duration_ms)
+            if len(lines) < 4:
+                continue
+            status = "unverified"
+            if emissions is not None:
+                _res, status = await asyncio.to_thread(
+                    la.align_for_video, video_id, lines, emissions
+                )
+                if status == "no_match":
+                    continue
+            if status in ("not_thai", "unverified") and not _lrc_artist_confirmed(best, info):
+                continue
+            return {
+                "video_id": video_id,
+                "has_subtitles": True,
+                "language": "lrc",
+                "source": "lrclib_plain",
+                "source_key": f"lrclib_plain:{best.get('id')}",
+                "duration_match": best.get("duration_match") or "unknown",
+                "auto_offset_ms": 0,
+                "lrc_track": f"{best['track_name']} — {best['artist_name']} (จับเวลาอัตโนมัติ)",
+                "available_languages": available,
+                "lines": lines,
+            }
 
     # 5. Fallback: YouTube Automatic Captions (ASR)
     auto_pick = _pick_subtitle_track(info, lang, allow_auto=True)

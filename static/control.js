@@ -110,8 +110,15 @@ const btnTapSync = document.getElementById("btn-tap-sync");
 const lrcSourceBadge = document.getElementById("lrc-source-badge");
 const npSubs = document.getElementById("np-subs");
 const npSubSource = document.getElementById("np-sub-source");
+const btnSubPaste = document.getElementById("btn-sub-paste");
 const btnSubBad = document.getElementById("btn-sub-bad");
 const btnSubReset = document.getElementById("btn-sub-reset");
+const customLyricsDialog = document.getElementById("custom-lyrics-dialog");
+const customLyricsSong = document.getElementById("custom-lyrics-song");
+const customLyricsText = document.getElementById("custom-lyrics-text");
+const customLyricsStatus = document.getElementById("custom-lyrics-status");
+const btnCustomLyricsSave = document.getElementById("btn-custom-lyrics-save");
+const btnCustomLyricsClear = document.getElementById("btn-custom-lyrics-clear");
 const lrcSearchInput = document.getElementById("lrc-search-input");
 const btnLrcSearch = document.getElementById("btn-lrc-search");
 const lrcResultsList = document.getElementById("lrc-results");
@@ -1325,6 +1332,70 @@ btnSubReset?.addEventListener("click", async () => {
   renderSubMark("กำลังโหลดซับใหม่…");
   await fetch(`/api/subtitles/${encodeURIComponent(vid)}/bad`, { method: "DELETE" });
   await refreshSubtitleMeta(vid, null);
+});
+
+btnSubPaste?.addEventListener("click", async () => {
+  const song = roomState?.current_song;
+  if (!song || !customLyricsDialog) return;
+  customLyricsSong.textContent = song.title || "";
+  customLyricsStatus.textContent = "";
+  customLyricsText.value = "";
+  btnCustomLyricsClear.hidden = true;
+  customLyricsDialog.showModal();
+  try {
+    const resp = await fetch(`/api/lyrics/${encodeURIComponent(song.video_id)}/custom`);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.text) {
+        customLyricsText.value = data.text;
+        btnCustomLyricsClear.hidden = false;
+      }
+    }
+  } catch {
+    // ignore fetch error on prefill
+  }
+  customLyricsText.focus();
+});
+
+btnCustomLyricsSave?.addEventListener("click", async () => {
+  const song = roomState?.current_song;
+  if (!song) return;
+  const text = customLyricsText.value.trim();
+  if (!text) {
+    customLyricsStatus.textContent = "กรุณาวางเนื้อเพลงก่อนบันทึก";
+    return;
+  }
+  btnCustomLyricsSave.disabled = true;
+  customLyricsStatus.textContent = "กำลังบันทึกและจับเวลากับเสียงร้อง…";
+  try {
+    const resp = await fetch(`/api/lyrics/${encodeURIComponent(song.video_id)}/custom`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!resp.ok) throw new Error();
+    customLyricsDialog.close();
+    renderSubMark("กำลังจับเวลาเนื้อเพลง…");
+    await refreshSubtitleMeta(song.video_id, null);
+  } catch {
+    customLyricsStatus.textContent = "บันทึกไม่สำเร็จ กรุณาลองใหม่";
+  } finally {
+    btnCustomLyricsSave.disabled = false;
+  }
+});
+
+btnCustomLyricsClear?.addEventListener("click", async () => {
+  const song = roomState?.current_song;
+  if (!song) return;
+  btnCustomLyricsClear.disabled = true;
+  try {
+    await fetch(`/api/lyrics/${encodeURIComponent(song.video_id)}/custom`, { method: "DELETE" });
+    customLyricsDialog.close();
+    renderSubMark("กำลังโหลดซับเดิม…");
+    await refreshSubtitleMeta(song.video_id, null);
+  } finally {
+    btnCustomLyricsClear.disabled = false;
+  }
 });
 
 btnTapSync.addEventListener("click", () => {
