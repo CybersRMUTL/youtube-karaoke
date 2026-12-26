@@ -16,9 +16,11 @@ import re
 from typing import Any
 
 _DUET_HINT_RE = re.compile(
-    r"(?:\bfeat\.?|\bft\.?|\bfeaturing\b|\bduet\b|\bwith\b|\bvs\.?\b|\s[x&×]\s|ร้องคู่|เพลงคู่)",
+    r"(?:\bfeat\.?|\bft\.?|\bfeaturing\b|\bduet\b|\bwith\b|\bvs\.?\b|\s[x&×+]\s|ร้องคู่|เพลงคู่|\sและ\s)",
     re.IGNORECASE,
 )
+# Multiple artists listed with a comma after "-" / "—" / ":" (e.g. "มาทำไม - เบิร์ด ธงไชย, จินตหรา พูนลาภ")
+_COMMA_ARTISTS_RE = re.compile(r"[-–—:]\s*[^,\[\](|]{2,40},\s*[^,\[\](|]{2,40}")
 
 _MIN_F0_HZ = 80.0
 _MAX_F0_HZ = 520.0
@@ -28,7 +30,12 @@ _MIN_PERIODICITY = 0.45
 
 
 def has_duet_hint(title: str = "", lrc_track: str = "") -> bool:
-    return bool(_DUET_HINT_RE.search(f"{title} {lrc_track}"))
+    combined = f"{title} {lrc_track}"
+    return bool(
+        _DUET_HINT_RE.search(combined)
+        or _COMMA_ARTISTS_RE.search(title)
+        or _COMMA_ARTISTS_RE.search(lrc_track)
+    )
 
 
 def _estimate_frame_f0(frame, sr: int, min_lag: int, max_lag: int) -> float | None:

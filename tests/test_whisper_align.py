@@ -167,6 +167,7 @@ def test_duet_detect_splits_male_and_female_sine_waves():
 
     assert has_duet_hint("Bodyslam - คิดฮอด feat.ศิริพร อำไพพงษ์")
     assert has_duet_hint("Song A x Artist B")
+    assert has_duet_hint("มาทำไม - เบิร์ด ธงไชย, จินตหรา พูนลาภ 【OFFICIAL MV】")
     assert not has_duet_hint("ซ่อนกลิ่น - PALMY")
 
     sr = 16000
