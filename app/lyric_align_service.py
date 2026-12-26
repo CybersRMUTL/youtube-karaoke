@@ -296,11 +296,12 @@ def _forced_align(emissions, tokens: list[int], blank: int):
 
 
 def _line_tokens(text: str, vocab: dict[str, int]) -> tuple[list[int], list[int]]:
-    """Model tokens of a lyric line and, for each, the character index it came from."""
+    """Model tokens of a lyric line and, for each, the character index it came from.
+    Backing vocals in brackets are skipped when main text exists outside them, but if the
+    entire line is wrapped in parentheses (e.g. spoken intro), match on its inner text."""
     toks, pos = [], []
     depth = 0
     for ci, ch in enumerate(text):
-        # Text in brackets is backing vocals / ad-libs: often inaudible, never matched on.
         if ch in "([":
             depth += 1
         elif ch in ")]":
@@ -308,6 +309,11 @@ def _line_tokens(text: str, vocab: dict[str, int]) -> tuple[list[int], list[int]
         elif depth == 0 and ch.lower() in vocab and ch not in ("|", " "):
             toks.append(vocab[ch.lower()])  # the English model's letters are lowercase
             pos.append(ci)
+    if not toks and ("(" in text or "[" in text):
+        for ci, ch in enumerate(text):
+            if ch not in "()[]| " and ch.lower() in vocab:
+                toks.append(vocab[ch.lower()])
+                pos.append(ci)
     return toks, pos
 
 

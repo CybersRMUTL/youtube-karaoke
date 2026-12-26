@@ -253,8 +253,12 @@ def transcribe_vocals(video_id: str, lang: str | None = None) -> bool:
 
 
 def _phonetic_norm(text: str) -> str:
-    """Normalize Thai + Latin text for phonetic singing comparison."""
-    s = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text or "")
+    """Normalize Thai + Latin text for phonetic singing comparison.
+    Strips parenthetical backing vocals when main text exists, but keeps the inner text
+    if the entire line is wrapped in parentheses (e.g. '(ฮัลโหล แม่ให้วาง...)')."""
+    raw = text or ""
+    stripped = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", raw)
+    s = stripped if _PUNCT_SPACE_RE.sub("", stripped) else raw
     s = _THAI_TONES_RE.sub("", s)
     s = s.translate(_THAI_FOLD)
     s = _PUNCT_SPACE_RE.sub("", s).lower()
@@ -308,6 +312,7 @@ def fuse_lyrics_with_whisper(
     # Pass 1: Repair non-CTC lines using Whisper segments.
     # Group consecutive non-CTC lines that map to the same Whisper segment so we can
     # slice the segment proportionally when Whisper merged 2 short lines into 1.
+    first_ctc_idx = next((i for i, ln in enumerate(out) if ln.get("timing") == "ctc"), len(out))
     seg_claims: dict[int, list[int]] = {}
     for i, ln in enumerate(out):
         if ln.get("timing") == "ctc":
@@ -316,7 +321,7 @@ def fuse_lyrics_with_whisper(
         if len(_phonetic_norm(txt)) < 3:
             continue
         exp_mid = (int(ln["start_ms"]) + int(ln["end_ms"])) // 2
-        max_dist = 12000 if has_ctc else 45000
+        max_dist = 45000 if (not has_ctc or i < first_ctc_idx) else 12000
         best_j, best_score = -1, 0.0
         for j, seg in enumerate(whisper_segments):
             seg_mid = (int(seg["start_ms"]) + int(seg["end_ms"])) // 2
@@ -324,7 +329,7 @@ def fuse_lyrics_with_whisper(
             if dist > max_dist:
                 continue
             sim = _phonetic_sim(txt, seg["text"])
-            thr = 0.36 if dist <= 5000 else 0.44
+            thr = 0.36 if dist <= 5000 else (0.55 if dist > 12000 else 0.44)
             if sim < thr:
                 continue
             # Prefer closer segment when similarity is similar

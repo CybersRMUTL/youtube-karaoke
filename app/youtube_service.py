@@ -1681,7 +1681,7 @@ def invalidate_subtitles(video_id: str) -> None:
 
 
 # Bump when the way lyrics are chosen changes, so results kept on disk are made again.
-_LYRICS_CACHE_VERSION = 2
+_LYRICS_CACHE_VERSION = 3
 
 
 def _lyrics_path(video_id: str) -> Path:
@@ -2407,7 +2407,13 @@ async def _fetch_subtitles_uncached(
             }
 
     async def _lrclib_result(best: dict[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any]:
-        aligned = await _align_with_vocal_map(video_id, lines)
+        # Only run coarse loudness-based tempo/section scaling (align_lines_to_vocals)
+        # when CTC pronunciation alignment won't run: a wrong loudness scale (e.g. 0.82x)
+        # corrupts the studio tempo used to interpolate unmatched lines between CTC anchors.
+        from app import lyric_align_service as la
+
+        has_ctc = la.is_available() and await asyncio.to_thread(la.load_emissions, video_id) is not None
+        aligned = None if has_ctc else await _align_with_vocal_map(video_id, lines)
         if aligned:
             lines, align_info = aligned
             auto_offset = 0
