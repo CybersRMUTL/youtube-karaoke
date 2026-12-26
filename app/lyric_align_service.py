@@ -58,6 +58,23 @@ MAX_FRAMES_PER_TOKEN = 25  # 0.5 s per character, + 1 s: longer is not one sung 
 
 # Thai combining marks take no width of their own: they don't move the highlight.
 _COMBINING = set("ัิีึืุู็่้๊๋์ํ")
+_NARROW = set("ilI1!.,':;าเไใ")
+
+
+def _char_widths(text: str) -> list[float]:
+    """Approximate rendered horizontal width per character so the CSS pixel sweep matches
+    where words actually sit (including spaces and narrow glyphs)."""
+    out: list[float] = []
+    for ch in text:
+        if ch in _COMBINING:
+            out.append(0.0)
+        elif ch == " ":
+            out.append(0.45)
+        elif ch in _NARROW:
+            out.append(0.6)
+        else:
+            out.append(1.0)
+    return out
 
 _model_lock = threading.Lock()
 # transformers' lazy imports break when two threads import it for the first time at once
@@ -632,8 +649,8 @@ def align_with_status(
         first, last, _conf = res
         ln = lines[i]
         text = ln.get("text") or ""
-        width = [0 if ch in _COMBINING or ch == " " else 1 for ch in text]
-        total = max(1, sum(width))
+        width = _char_widths(text)
+        total = max(1.0, sum(width))
         knots: list[list[float]] = []
         for j, ci in enumerate(chain_pos[c]):
             if width[ci] == 0:
@@ -887,8 +904,8 @@ def align_near(
             continue
         first, last, _conf = res
         text = ln.get("text") or ""
-        width = [0 if ch in _COMBINING or ch == " " else 1 for ch in text]
-        total = max(1, sum(width))
+        width = _char_widths(text)
+        total = max(1.0, sum(width))
         knots: list[list[float]] = []
         for j, ci in enumerate(pos):
             if width[ci] == 0:

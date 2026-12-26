@@ -1397,7 +1397,7 @@ let sweepRows = null; // [{l, t, r, b}] per visual row, relative to the line box
 let sweepRowsKey = "";
 
 function measureSweepRows() {
-  const key = `${lyricCurrentBase.textContent}|${lyricCurrentEl.clientWidth}`;
+  const key = `${lyricCurrentBase.textContent}|${lyricCurrentEl.clientWidth}|${lyricCurrentEl.clientHeight}`;
   if (key === sweepRowsKey && sweepRows) return sweepRows;
   const box = lyricCurrentEl.getBoundingClientRect();
   const rows = [];
@@ -1430,15 +1430,17 @@ function setLyricSweep(progress) {
   let left = progress * total;
   const parts = [];
   rows.forEach((row, i) => {
-    const w = Math.min(row.r - row.l, Math.max(0, left));
-    left -= row.r - row.l;
+    const rowW = row.r - row.l;
+    const w = Math.min(rowW, Math.max(0, left));
+    left -= rowW;
     if (w <= 0) return;
     // Room above the first row and below the last for Thai marks and the glow; between
     // rows the edge stays on the row, so the next row's marks aren't lit early.
     const t = i === 0 ? row.t - 12 : row.t;
     const b = i === rows.length - 1 ? row.b + 12 : row.b;
     const x0 = row.l - 12;
-    parts.push(`M${x0.toFixed(1)} ${t.toFixed(1)}H${(row.l + w).toFixed(1)}V${b.toFixed(1)}H${x0.toFixed(1)}Z`);
+    const x1 = w >= rowW - 0.5 ? row.r + 12 : row.l + w;
+    parts.push(`M${x0.toFixed(1)} ${t.toFixed(1)}H${x1.toFixed(1)}V${b.toFixed(1)}H${x0.toFixed(1)}Z`);
   });
   lyricCurrentFill.style.clipPath = parts.length ? `path('${parts.join("")}')` : "inset(0 100% 0 0)";
 }
