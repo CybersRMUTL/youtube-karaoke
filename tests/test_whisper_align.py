@@ -159,3 +159,28 @@ def test_short_concert_shouts_do_not_match_long_lyrics():
         {"start_ms": 203000, "end_ms": 205000, "text": "เกิด"},
     ]
     assert fuse_lyrics_with_whisper(downloaded, whisper_segs) is None
+
+
+def test_duet_detect_splits_male_and_female_sine_waves():
+    import numpy as np
+    from app.duet_detect_service import detect_duet_singers, has_duet_hint
+
+    assert has_duet_hint("Bodyslam - คิดฮอด feat.ศิริพร อำไพพงษ์")
+    assert has_duet_hint("Song A x Artist B")
+    assert not has_duet_hint("ซ่อนกลิ่น - PALMY")
+
+    sr = 16000
+    t = np.arange(sr * 12, dtype=np.float32) / sr
+    # 6 lines of 140 Hz (male), then 6 lines of 320 Hz (female)
+    mono = np.where(t < 6.0, np.sin(2 * np.pi * 140.0 * t), np.sin(2 * np.pi * 320.0 * t)).astype(np.float32)
+    lines = [{"start_ms": i * 1000, "end_ms": (i + 1) * 1000, "text": f"line {i}"} for i in range(12)]
+    res = detect_duet_singers(lines, mono, sr, duet_hint=True)
+    assert res is not None
+    tagged, info = res
+    assert [ln["singer"] for ln in tagged[:6]] == ["m"] * 6
+    assert [ln["singer"] for ln in tagged[6:]] == ["f"] * 6
+    assert info["m"] == 6 and info["f"] == 6
+
+    # Solo song (constant 160 Hz) must NOT be tagged
+    solo = np.sin(2 * np.pi * 160.0 * t).astype(np.float32)
+    assert detect_duet_singers(lines, solo, sr, duet_hint=False) is None

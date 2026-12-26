@@ -2042,6 +2042,29 @@ async def _refine_with_vocals(video_id: str, result: dict[str, Any]) -> dict[str
         out["pronunciation_aligned"] = ctc_info
     if whisper_info:
         out["whisper_fused"] = whisper_info
+
+    # Automatically tag male / female duet lines from vocal pitch when the lyrics don't
+    # already carry (ช)/(ญ) marks (~0.2 s per song, pure numpy on the separated vocal stem).
+    if lines and not any(ln.get("singer") for ln in lines):
+        try:
+            from app.ai_vocal_service import SAMPLE_RATE, load_vocal_prefix
+            from app.duet_detect_service import detect_duet_singers, has_duet_hint
+
+            mono, complete = await asyncio.to_thread(load_vocal_prefix, video_id)
+            if complete and mono is not None and len(mono) > 0:
+                hint_info = _song_hint(video_id) or {}
+                duet_hint = has_duet_hint(
+                    hint_info.get("title") or "",
+                    result.get("lrc_track") or "",
+                )
+                duet = await asyncio.to_thread(
+                    detect_duet_singers, lines, mono, SAMPLE_RATE, duet_hint
+                )
+                if duet:
+                    out["lines"], out["duet_detected"] = duet
+        except Exception as exc:
+            print(f"[Lyrics] Duet detection failed for {video_id}: {exc}", flush=True)
+
     return out
 
 
