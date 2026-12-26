@@ -37,6 +37,8 @@ SPOT_MIN_PER_TOKEN = -6.0  # weaker matches are not this line
 SPOT_OVERLAP_FRAMES = 5  # chosen lines may overlap by 100 ms
 ORDER_NEXT_BONUS = 4.0  # the next line of the file follows: very likely
 ORDER_FWD_BONUS = 1.0  # a later line of the file follows (something was skipped)
+ORDER_BACK_PENALTY = -6.0  # repeating/reordering needs a strong real match (not a short stray word)
+SPOT_MIN_TOKENS = 7  # shorter lines ("หายใจ", "โอ้โอ", "ฮื้อ") false-match everywhere; fill them between neighbours
 SPOT_MIN_HEARD = 0.4  # share of the line's characters the model must hear in the span
 MIN_FOUND_FRACTION = 0.4
 WRONG_SONG_FOUND_FRACTION = 0.12  # fewer found lines than this, with clear audio: wrong song
@@ -505,7 +507,7 @@ def align_with_status(
     for ln in lines:
         text = ln.get("text") or ""
         toks, pos = _line_tokens(text, vocab)
-        if len(toks) < 3:
+        if len(toks) < SPOT_MIN_TOKENS:
             chain_of_line.append(None)
             continue
         if text in texts:
@@ -620,7 +622,11 @@ def align_with_status(
         if hi <= 0:
             continue
         j = line_of[:hi]
-        bonus = np.where(j + 1 == i, ORDER_NEXT_BONUS, np.where(j < i, ORDER_FWD_BONUS, 0.0))
+        bonus = np.where(
+            j + 1 == i,
+            ORDER_NEXT_BONUS,
+            np.where(j < i, ORDER_FWD_BONUS, ORDER_BACK_PENALTY),
+        )
         v = best_val[:hi] + w + bonus
         b = int(np.argmax(v))
         if v[b] > best_val[a]:
